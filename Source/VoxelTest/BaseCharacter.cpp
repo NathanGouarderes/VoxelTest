@@ -271,8 +271,16 @@ FVector ABaseCharacter::GetCenterEyesLooking() const
 
 void ABaseCharacter::CarveSphere(float Radius)
 {
-	const FVector Target = GetCenterEyesLooking();
+	CarveSphereServer(Radius);
+}
 
+void ABaseCharacter::CarveSphereServer_Implementation(float Radius)
+{
+	if (Radius > 200)
+	{
+		return;
+	}
+	const FVector Target = GetCenterEyesLooking();
 	TArray<AActor*> Found;
 	UGameplayStatics::GetAllActorsOfClass(GetWorld(), AChunckManager::StaticClass(), Found);
 	if (Found.Num() == 0)
@@ -284,6 +292,18 @@ void ABaseCharacter::CarveSphere(float Radius)
 	if (AChunckManager* Manager = Cast<AChunckManager>(Found[0]))
 	{
 		Manager->CarveSphereAt(Target, Radius);
+	}
+}
+
+bool ABaseCharacter::CarveSphereServer_Validate(float Radius)
+{
+	if (Radius > 0 && Radius <= 200)
+	{
+		return true;
+	}
+	else
+	{
+		return false;
 	}
 }
 

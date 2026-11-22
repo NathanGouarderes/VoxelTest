@@ -1,6 +1,6 @@
 #include "../Public/VoxelAIModule.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogVoxelAI, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogVoxelAISimulation, Log, All);
 
 
 void FVoxelAIModule::StartupModule()

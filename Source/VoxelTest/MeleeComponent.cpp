@@ -5,7 +5,8 @@
 #include "GameFramework/Character.h"
 #include "BaseCharacter.h"
 #include "FVoxelQueryScope.h"
-
+#include "UVoxelBodyAsset.h"
+#include "Components/UVoxelBodyComponent.h"
 
 // Sets default values for this component's properties
 UMeleeComponent::UMeleeComponent()
@@ -15,7 +16,7 @@ UMeleeComponent::UMeleeComponent()
 	PrimaryComponentTick.bCanEverTick = true;           // le composant PEUT tiquer
 	PrimaryComponentTick.bStartWithTickEnabled = false; // mais seulement pendant un coup
 	PrimaryComponentTick.TickGroup = TG_PostUpdateWork; // après l'animation
-
+	SetIsReplicatedByDefault(true);
 	// ...
 }
 
@@ -55,6 +56,10 @@ void UMeleeComponent::PunchRight()
 	FreezeAim();
 	const float Duration = Owner->PlayAnimMontage(PunchRightMontage);
 	FVector HandPosition = Owner->GetMesh()->GetSocketLocation("hand_r");
+	if (StrikePitch != 0)
+	{
+		ServerPlayStike(StrikePitch);
+	}
 	UE_LOG(LogTemp, Log, TEXT("Punch : duree = %.2f s"), Duration);
 }
 
@@ -242,70 +247,82 @@ void UMeleeComponent::ProcessSegments()
 		return;
 	}
 
-	// Passe 1 : terrain
+	const AActor* OwnerActor = GetOwner();
+	if (!OwnerActor || !OwnerActor->HasAuthority())   // seul le serveur detecte et decide
+	{
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::ProcessSegments() --> Acteur n'ayant aucune autorité"));
+		PendingSegments.Reset();
+		return;
+	}
+
+	// Passe 1 : terrain (inchangee)
 	ABaseCharacter* Character = Cast<ABaseCharacter>(GetOwner());
 	AChunckManager* Manager = Character ? Character->GetChunkManager() : nullptr;
 	FIntVector HittedVoxel;
 	bool bCarve = false;
 	if (Manager && !bTerrainHitThisStrike)
 	{
-		FVoxelQueryScope Query(*Manager);   // verrou pris une seule fois pour tous les segments
+		FVoxelQueryScope Query(*Manager);
 		for (const FStrikeSegment& S : PendingSegments)
 		{
 			const FVector Dir = (S.B - S.A).GetSafeNormal();
 			const FVoxelSweepHit Hit = Query.Sweep(S.A, S.B + Dir * FistRadius);
 			DrawDebugLine(GetWorld(), S.A, S.B, FColor::Red, false, 1.f, SDPG_Foreground, 2.f);
-
 			if (Hit.bHit)
 			{
 				bTerrainHitThisStrike = true;
 				HittedVoxel = Hit.Voxel;
 				bCarve = true;
-				UE_LOG(LogTemp, Log, TEXT("Terrain touche : point=%s normale=%s voxel=%s dedans=%d"),
-					*Hit.Point.ToString(), *Hit.Normal.ToString(), *Hit.Voxel.ToString(), Hit.bStartedInside);
 				DrawDebugPoint(GetWorld(), Hit.Point, 14.f, FColor::Green, false, 3.f, SDPG_Foreground);
-
-				break;   // un seul impact terrain par coup, pour l'instant
-			}
-		}
-	}   // ← le verrou est relâché ici
-	if (bCarve)
-	{
-		Manager->CarveVoxelsAt(HittedVoxel, FistRadius);
-	}
-
-	// Passe 2 : corps 
-
-	if (bStrikeBlocked || RemainingEnergy <= 0)
-	{
-		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::ProcessSegments() --> bStrikeBlocked || RemainingEnergy <= 0"));
-		PendingSegments.Reset();
-		return;
-	}
-	for (TObjectIterator<UVoxelBodyComponent> It; It; ++It)
-	{
-		UVoxelBodyComponent* Target = *It;
-		if (Target->GetWorld() != GetWorld() || Target->GetOwner() == GetOwner())
-		{
-			continue;   // autre monde (CDO, éditeur), ou mon propre corps
-		}
-		int32 Removed = 0;
-		for (const FStrikeSegment& StrikeSegment : PendingSegments)
-		{
-			Removed += Target->CarveCapsuleWorld(StrikeSegment.A, StrikeSegment.B, FistRadius, StrikePressure, RemainingEnergy, bStrikeBlocked);
-			UE_LOG(LogTemp, Warning, TEXT("UMeleeComponent::ProcessSegments() --> StrikePressure : %d, RemainingEnergy : %d, bStrikeBlocked %d"), StrikePressure, RemainingEnergy, bStrikeBlocked);
-			if (bStrikeBlocked || RemainingEnergy <= 0)
-			{
 				break;
 			}
 		}
+	}
+	if (bCarve)
+	{
+		Manager->CarveSphereVoxels(HittedVoxel, FMath::Max(1, FMath::CeilToInt(FistRadius / Manager->VoxelSize)));
+	}
+
+	// Passe 2 : corps
+	for (TObjectIterator<UVoxelBodyComponent> It; It; ++It)
+	{
+		if (bStrikeBlocked || RemainingEnergy <= 0)
+		{
+			break;                                    // le poing est arrete : plus aucun corps
+		}
+		UVoxelBodyComponent* Target = *It;
+		if (Target->GetWorld() != GetWorld() || Target->GetOwner() == GetOwner())
+		{
+			continue;                                 // autre monde, ou mon propre corps
+		}
+
+		FVoxelBodyEditEntry Entry;
+		Target->BeginStrikeEntry(Entry, FistRadius, StrikePressure, RemainingEnergy);
+
+		int32 NumSegments = 0;
+		for (int32 i = 0; i < PendingSegments.Num(); ++i)   // i = Step
+		{
+			NumSegments += Target->DecideStrikeSegment(PendingSegments[i].A, PendingSegments[i].B, FistRadius, i, Entry);
+		}
+		if (NumSegments == 0)
+		{
+			continue;                                 // corps non touche : aucune ligne
+		}
+
+		int32 EnergyOut = RemainingEnergy;
+		bool bBlocked = false;
+		const int32 Removed = Target->SubmitStrike(Entry, EnergyOut, bBlocked);
+		RemainingEnergy = EnergyOut;                  // devient l'EnergyIn du corps suivant / du tick suivant
+		bStrikeBlocked = bBlocked;
+
 		if (Removed > 0)
 		{
-			UE_LOG(LogTemp, Log, TEXT("UMeleeComponent::ProcessSegments() --> Corps %s : %d cellules retirees"), *GetNameSafe(Target->GetOwner()), Removed);
+			UE_LOG(LogTemp, Log, TEXT("ProcessSegments : corps %s, %d cellules retirees, energie restante %d"),
+				*GetNameSafe(Target->GetOwner()), Removed, RemainingEnergy);
 		}
 	}
 
-	PendingSegments.Reset();   // vide le tableau sans libérer sa mémoire
+	PendingSegments.Reset();
 }
 
 void UMeleeComponent::FreezeAim()
@@ -319,10 +336,7 @@ void UMeleeComponent::FreezeAim()
 
 	const float RawPitch = Owner->GetBaseAimRotation().Pitch;
 	StrikePitch = FMath::Clamp(FRotator::NormalizeAxis(RawPitch), AimPitchMin, AimPitchMax);
-	FQuat PitchAchor = FRotator(StrikePitch, 0.0f, 0.0f).Quaternion();
-	const FQuat MeshRel = Owner->GetMesh()->GetRelativeRotation().Quaternion();
-	AimQuatCS = MeshRel.Inverse() * PitchAchor * MeshRel;
-	AimRotationCS = AimQuatCS.Rotator();
+	ApplyAimPitch(StrikePitch);
 	UE_LOG(LogTemp, Log, TEXT("FreezeAim : brut=%.1f fige=%.1f"), RawPitch, StrikePitch);
 }
 
@@ -332,4 +346,47 @@ FVector UMeleeComponent::SampleAimed(float Time) const
 	const FVector Hand = Trajectory->SampleAt(Time);
 	const FVector Pivot = PivotTrajectory->SampleAt(Time);
 	return Pivot + AimQuatCS.RotateVector(Hand - Pivot);
+}
+
+void UMeleeComponent::ServerPlayStike_Implementation(float Pitch)
+{
+	if (Pitch < AimPitchMin || Pitch > AimPitchMax)
+	{
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::ServerPlayStike_Implementation --> Pitch < AimPitchMin || Pitch > AimPitchMax"));
+		return;
+
+	}
+	ACharacter* Owner = Cast<ACharacter>(GetOwner());
+	if (!Owner || !PunchRightMontage)
+	{
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::ServerPlayStike_Implementation --> !Owner || !PunchRightMontage"));
+		return;
+	}
+	UAnimInstance* AnimInstance = Owner->GetMesh()->GetAnimInstance();
+	if (AnimInstance && AnimInstance->Montage_IsPlaying(PunchRightMontage))
+	{
+		return;
+	}
+	StrikePitch = Pitch;
+	ApplyAimPitch(StrikePitch);
+	Owner->PlayAnimMontage(PunchRightMontage);
+}
+
+bool UMeleeComponent::ServerPlayStike_Validate(float Pitch)
+{
+	return FMath::IsFinite(Pitch);
+}
+
+void UMeleeComponent::ApplyAimPitch(float Pitch)
+{
+	const ACharacter* Owner = Cast<ACharacter>(GetOwner());
+	if (!Owner)
+	{
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::FreezeAim() --> !Owner"));
+		return;
+	}
+	FQuat PitchAchor = FRotator(Pitch, 0.0f, 0.0f).Quaternion();
+	const FQuat MeshRel = Owner->GetMesh()->GetRelativeRotation().Quaternion();
+	AimQuatCS = MeshRel.Inverse() * PitchAchor * MeshRel;
+	AimRotationCS = AimQuatCS.Rotator();
 }

@@ -10,6 +10,8 @@
 #include "RealtimeMeshSimple.h"
 #include "RealtimeMeshComponent.h"
 #include "Kismet/KismetMathLibrary.h"
+#include "DebugMacro.h"
+#include <AI/NavigationSystemBase.h>
 
 // Sets default values
 AVoxelChunck::AVoxelChunck()
@@ -147,8 +149,11 @@ void AVoxelChunck::ApplyMesh(FChunckMeshData&& MeshData)
 		if (bHasSectionGroup)
 		{
 			RealtimeMeshSimple->RemoveSectionGroup(GroupKey);
+			SetActorEnableCollision(false);
+			FNavigationSystem::UpdateComponentData(*RealtimeMeshComponent);
 			bHasSectionGroup = false;
 		}
+		SetActorEnableCollision(false);
 		bIsDirty = false;
 		bIsQueued = false;
 		return;
@@ -161,13 +166,15 @@ void AVoxelChunck::ApplyMesh(FChunckMeshData&& MeshData)
 		const FRealtimeMeshSectionKey SectionKey = FRealtimeMeshSectionKey::CreateForPolyGroup(GroupKey, 0);
 		RealtimeMeshSimple->UpdateSectionConfig(SectionKey, FRealtimeMeshSectionConfig(), true);
 		bHasSectionGroup = true;
+		SetActorEnableCollision(true);
+		FNavigationSystem::UpdateComponentData(*RealtimeMeshComponent);
 	}
 	else
 	{
 		// Chemin rapide : reutilise l'infrastructure existante au lieu de la recreer.
 		RealtimeMeshSimple->UpdateSectionGroup(GroupKey, MoveTemp(MeshData.Streams));
+		FNavigationSystem::UpdateComponentData(*RealtimeMeshComponent);
 	}
-
 	bIsDirty = false;
 	bIsQueued = false;
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "FVoxelDataStructure.h"
+#include "Structs/FVoxelBodyEditJournal.h"
 #include "UVoxelBodyComponent.generated.h"
 
 class UVoxelBodyAsset;
@@ -37,17 +38,27 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Voxel")
 	TObjectPtr<UStaticMesh> MeshCube;
+	UPROPERTY(Replicated)
+	FVoxelBodyEditJournal VoxelBodyJournalEdit;
+	int32 NexBodySeq = 0;
 
 	// Reconstruit l'ISM d'un os depuis InstanceGrid. Renvoie son nombre d'instances.
 	int32 RebuildBoneVisual(int32 Slot);
 	int32 CarveSphere(int32 I0, int32 J0, int32 K0, int32 Radius);
-	int32 CarveCapsuleWorld(const FVector& AWorld, const FVector& BWorld, float RadiusCm,
-		int32 Pressure, int32& InOutEnergy, bool& bOutBlocked);
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	void BeginStrikeEntry(FVoxelBodyEditEntry& Entry, float RadiusCm, int32 Pressure, int32 EnergyIn) const;
+	int32 DecideStrikeSegment(const FVector& AWorld, const FVector& BWorld, float RadiusCm, int32 Step, FVoxelBodyEditEntry& Entry) const;
+	int32 SubmitStrike(FVoxelBodyEditEntry& EditEntry, int32& OutEnergy, bool& OutBlocked);
+	int32 ApplyStrikeEntry(const FVoxelBodyEditEntry& Entry, int32& OutEnergy, bool& bOutBlocked);
+	void ReceiveReplicatedStrike(const FVoxelBodyEditEntry& Entry);
 	void DrawCarveDebugSphere(int32 I0, int32 J0, int32 K0, int32 Radius);
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	bool AreArraysCoherent() const;
+	void CollectStrikeHits(const FVoxelBodySegment& Segment, double R, double R2, TArray<FCellHit>& OutHits) const;
+	void FlushReplicatedStrikes();
 
 private:
 	// ----- Partie données : client ET serveur -----
@@ -81,4 +92,10 @@ private:
 	UPROPERTY()
 	TArray<bool> DirtyBones;
 	TMap<int32, FBrickDelta> Delta;
+	UPROPERTY(EditAnywhere, Category = "VoxelBody|Network", meta = (ClampMin = "1"))
+	int32 MaxReplicatedStrikesPerFrame = 8;
+	int32 NextBodySeq = 0;                            // SERVEUR : prochain Seq attribue
+	int32 NextStrikeSeqToApply = 0;                   // CLIENT : prochain Seq a appliquer (meme depart que NextBodySeq)
+	TMap<int32, FVoxelBodyEditEntry> PendingStrikes;  // CLIENT : lignes recues, indexees par Seq
+	
 };

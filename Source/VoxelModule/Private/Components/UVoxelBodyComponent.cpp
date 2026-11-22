@@ -7,14 +7,35 @@
 #include "Engine/StaticMesh.h"
 #include "Animation/Skeleton.h"
 #include "DebugMacro.h"
+#include "Net/UnrealNetwork.h"
+
 
 DEFINE_LOG_CATEGORY_STATIC(LogVoxelBody, Log, All);
+
+namespace
+{
+	// Boite a parcourir = boite de la capsule (A,B en cellules, rayon R en cellules) ∩ boite de l'os.
+	// Partagee par la decision ET l'application : meme formule, memes entrees -> meme reponse.
+	bool ComputeSlotBox(const FVector& A, const FVector& B, double R,
+		const FIntVector& SlotLo, const FIntVector& SlotHi, FIntVector& OutLo, FIntVector& OutHi)
+	{
+		OutLo.X = FMath::Max(FMath::FloorToInt32(FMath::Min(A.X, B.X) - R), SlotLo.X);
+		OutHi.X = FMath::Min(FMath::CeilToInt32(FMath::Max(A.X, B.X) + R), SlotHi.X);
+		OutLo.Y = FMath::Max(FMath::FloorToInt32(FMath::Min(A.Y, B.Y) - R), SlotLo.Y);
+		OutHi.Y = FMath::Min(FMath::CeilToInt32(FMath::Max(A.Y, B.Y) + R), SlotHi.Y);
+		OutLo.Z = FMath::Max(FMath::FloorToInt32(FMath::Min(A.Z, B.Z) - R), SlotLo.Z);
+		OutHi.Z = FMath::Min(FMath::CeilToInt32(FMath::Max(A.Z, B.Z) + R), SlotHi.Z);
+		return OutLo.X <= OutHi.X && OutLo.Y <= OutHi.Y && OutLo.Z <= OutHi.Z;   // vide = la capsule ne recoupe pas l'os
+	}
+}
 
 UVoxelBodyComponent::UVoxelBodyComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+	SetIsReplicatedByDefault(true);
+	VoxelBodyJournalEdit.TargetVoxelBody = this;
 	NathanDebug(TEXT("UVoxelBodyComponent"));
 }
 
@@ -58,6 +79,8 @@ void UVoxelBodyComponent::BeginPlay()
 
 void UVoxelBodyComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	FlushReplicatedStrikes();
 	int32 RebuildCountThisFrame = 0;
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	for (int32 Slot = 0; Slot < Body->BoneNames.Num(); Slot++)
@@ -67,14 +90,315 @@ void UVoxelBodyComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 			RebuildBoneVisual(Slot);
 			DirtyBones[Slot] = false;
 			RebuildCountThisFrame++;
-			SetComponentTickEnabled(false); //sera remis à true à la prochaine destruction
 		}
 	}
 	if (RebuildCountThisFrame != 0)
 	{
 		NathanDebug(TEXT("RebuildCountThisFrame : %d"), RebuildCountThisFrame);
 	}
+	if (PendingStrikes.Num() == 0)
+	{
+		SetComponentTickEnabled(false); //sera remis à true à la prochaine destruction
+	}
 }
+
+void UVoxelBodyComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);    // garde les proprietes repliquees d'AActor
+	DOREPLIFETIME(UVoxelBodyComponent, VoxelBodyJournalEdit);             // le journal est envoye a tous les clients
+}
+
+
+
+bool UVoxelBodyComponent::AreArraysCoherent() const
+{
+	if (!Body)
+	{
+		return false;
+	}
+	int32 NumSlots = Body->BoneNames.Num();
+	const bool bOk = SlotMin.Num() == NumSlots && SlotMax.Num() == NumSlots && BoneCSPerSlot.Num() == NumSlots
+		&& DirtyBones.Num() == NumSlots && CellsMaxIntegrity.Num() == NumSlots
+		&& InstanceGrid.Num() == Body->GetSlotGrid().Num() && InstanceGrid.Num() > 0;   // > 0 : grille construite
+	if (!bOk)
+	{
+		UE_LOG(LogVoxelBody, Error, TEXT("%s : tableaux incoherents ou grille non construite"), *GetNameSafe(GetOwner()));
+	}
+	return bOk;
+}
+
+void UVoxelBodyComponent::BeginStrikeEntry(FVoxelBodyEditEntry& Entry, float RadiusCm, int32 Pressure, int32 EnergyIn) const
+{
+	Entry = FVoxelBodyEditEntry();
+	Entry.EnergyIn = EnergyIn;
+	Entry.StrikePressure = Pressure;
+	const double CellSize = Body ? Body->CellSize : 0.0;
+	Entry.HitRadius = (CellSize > 0.0) ? FMath::Max(1, FMath::RoundToInt32(RadiusCm / CellSize * 16)) : 0;
+}
+
+int32 UVoxelBodyComponent::DecideStrikeSegment(const FVector& AWorld, const FVector& BWorld, float RadiusCm, int32 Step, FVoxelBodyEditEntry& Entry) const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority())             // seul le serveur decide
+	{
+		UE_LOG(LogTemp, Error, TEXT("UVoxelBodyComponent::DecideStrikeSegment --> !Owner || !Owner->HasAuthority()"));
+		return 0;
+	}
+	if (!Target || Entry.HitRadius <= 0 || !AreArraysCoherent())
+	{
+		UE_LOG(LogTemp, Error, TEXT("UVoxelBodyComponent::DecideStrikeSegment --> !Target || Entry.HitRadius <= 0 || !AreArraysCoherent()"));
+
+		return 0;
+	}
+	const FBoxSphereBounds& Bounds = Target->Bounds;
+	if (FMath::PointDistToSegment(Bounds.Origin, AWorld, BWorld) > Bounds.SphereRadius + RadiusCm)
+	{
+		return 0;
+	}
+	const double CellSize = Body->CellSize;
+	const double Q = (double)16;
+	const double R = Entry.HitRadius / Q;             // rayon QUANTIFIE, en cellules : le meme que l'application
+	int32 Added = 0;
+
+	for (int32 Slot = 0; Slot < SlotToBoneIndex.Num(); ++Slot)
+	{
+		if (SlotToBoneIndex[Slot] == INDEX_NONE || SlotMin[Slot].X > SlotMax[Slot].X)
+		{
+			continue;                                 // os non resolu, ou sans cellule
+		}
+
+		// Transport : monde -> repere de l'os -> pose de repos -> cellules. SEULE lecture de la pose.
+		const FTransform BoneWorld = Target->GetBoneTransform(SlotToBoneIndex[Slot]);
+		const FVector A = (BoneCSPerSlot[Slot].TransformPosition(BoneWorld.InverseTransformPosition(AWorld)) - Body->Origin) / CellSize;
+		const FVector B = (BoneCSPerSlot[Slot].TransformPosition(BoneWorld.InverseTransformPosition(BWorld)) - Body->Origin) / CellSize;
+
+		// Quantification : ce sont CES entiers qui seront appliques, ici comme chez les clients.
+		const FIntVector Aq(FMath::RoundToInt32(A.X * Q), FMath::RoundToInt32(A.Y * Q), FMath::RoundToInt32(A.Z * Q));
+		const FIntVector Bq(FMath::RoundToInt32(B.X * Q), FMath::RoundToInt32(B.Y * Q), FMath::RoundToInt32(B.Z * Q));
+
+		// Test de la boite sur les valeurs quantifiees : meme reponse que l'application.
+		FIntVector Lo, Hi;
+		if (!ComputeSlotBox(FVector(Aq) / Q, FVector(Bq) / Q, R, SlotMin[Slot], SlotMax[Slot], Lo, Hi))
+		{
+			continue;                                 // la capsule ne recoupe pas cet os
+		}
+
+		FVoxelBodySegment Seg;
+		Seg.A = Aq;
+		Seg.B = Bq;
+		Seg.Slot = Slot;                              // os dans lequel rejouer
+		Seg.Step = Step;                              // segment monde d'origine
+		Entry.VoxelBodySegments.Add(Seg);              // ajoutes par Step croissant : groupes contigus
+		++Added;
+	}
+	return Added;
+}
+
+int32 UVoxelBodyComponent::SubmitStrike(FVoxelBodyEditEntry& Entry, int32& OutEnergy, bool& bOutBlocked)
+{
+	Entry.EnergyIn = OutEnergy;
+	bOutBlocked = false;
+	AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority() || Entry.VoxelBodySegments.Num() == 0)
+	{
+		UE_LOG(LogTemp, Error, TEXT("UVoxelBodyComponent::SubmitStrike --> !Owner || !Owner->HasAuthority() || Entry.VoxelBodySegments.Num() == 0"));
+		return 0;
+	}
+	Entry.Seq = NextBodySeq++;
+	const int32 Removed = ApplyStrikeEntry(Entry, OutEnergy, bOutBlocked);
+	FVoxelBodyEditEntry& Line = VoxelBodyJournalEdit.Items.Add_GetRef(Entry);
+	VoxelBodyJournalEdit.MarkItemDirty(Line);
+	return Removed;
+}
+
+void UVoxelBodyComponent::CollectStrikeHits(const FVoxelBodySegment& Seg, double R, double R2, TArray<FCellHit>& OutHits) const
+{
+	int32 Slot = Seg.Slot;
+	if (!SlotMin.IsValidIndex(Slot) || SlotMin[Slot].X > SlotMax[Slot].X)
+	{
+		return;                                       // slot invalide (ligne corrompue) ou os sans cellule
+	}
+	const double Q = (double)16;
+	const FVector A = FVector(Seg.A) / Q;
+	const FVector B = FVector(Seg.B) / Q;
+	FIntVector Lo, Hi;
+	if (!ComputeSlotBox(A, B, R, SlotMin[Slot], SlotMax[Slot], Lo, Hi))
+	{
+		UE_LOG(LogTemp, Error, TEXT("UVoxelBodyComponent::CollectStrikeHits --> !ComputeSlotBox(A, B, R, SlotMin[Slot], SlotMax[Slot], Lo, Hi)"));
+		return;
+	}
+	const TArray<uint8>& SlotGrid = Body->GetSlotGrid();
+	FVector AB = B - A;
+	const double AB2 = AB.SizeSquared();
+	for (int32 K = Lo.Z; K <= Hi.Z; ++K)
+		for (int32 J = Lo.Y; J <= Hi.Y; ++J)
+			for (int32 I = Lo.X; I <= Hi.X; ++I)
+			{
+				const int32 Index = Body->CellIndex(I, J, K);
+				if (SlotGrid[Index] != Slot || InstanceGrid[Index].Material.Id == 0)
+				{
+					continue;                         // autre os, air, ou deja detruite
+				}
+				const FVector P(I + 0.5, J + 0.5, K + 0.5);   // centre de la cellule
+				const double T = (AB2 > 0.0) ? FMath::Clamp(FVector::DotProduct(P - A, AB) / AB2, 0.0, 1.0) : 0.0;
+				const double Dist2 = FVector::DistSquared(P, A + T * AB);
+				if (Dist2 > R2)
+				{
+					continue;                         // hors de la capsule
+				}
+				FCellHit Hit;
+				Hit.Index = Index;
+				Hit.Slot = Slot;
+				Hit.Cell = FIntVector(I, J, K);
+				Hit.T = T;
+				Hit.W = 1.0 - FMath::Sqrt(Dist2) / R;
+				OutHits.Add(Hit);
+			}
+}
+
+int32 UVoxelBodyComponent::ApplyStrikeEntry(const FVoxelBodyEditEntry& Entry, int32& OutEnergy, bool& bOutBlocked)
+{
+	OutEnergy = Entry.EnergyIn;
+	bOutBlocked = false;
+	if (!AreArraysCoherent() || Entry.HitRadius <= 0)
+	{
+		return 0;
+	}
+	const double R = Entry.HitRadius / (double)16;   // meme rayon que la decision
+	const double R2 = R * R;
+	const TArray<FVoxelBodySegment>& Segs = Entry.VoxelBodySegments;
+	int32 NumRemoved = 0;
+	bool bAnyChange = false;
+	TArray<FCellHit> Hits;
+	Hits.Reserve(1024);
+
+	int32 First = 0;
+	while (First < Segs.Num() && OutEnergy > 0 && !bOutBlocked)  // un tour = un Step, dans l'ordre
+	{
+		const int32 Step = Segs[First].Step;
+		int32 Last = First;
+		while (Last < Segs.Num() && Segs[Last].Step == Step)
+		{
+			++Last;                                   // [First, Last) = tous les os de ce Step
+		}
+
+		Hits.Reset();                                 // le tri par T ne vaut qu'A L'INTERIEUR d'un Step
+		for (int32 s = First; s < Last; ++s)
+		{
+			CollectStrikeHits(Segs[s], R, R2, Hits);
+		}
+		First = Last;
+		if (Hits.IsEmpty())
+		{
+			continue;
+		}
+
+		// De l'avant vers l'arriere. Depart par l'index : ordre total, identique partout.
+		Hits.Sort([](const FCellHit& L, const FCellHit& Rh)
+			{
+				return (L.T != Rh.T) ? (L.T < Rh.T) : (L.Index < Rh.Index);
+			});
+
+		for (const FCellHit& H : Hits)                // ta boucle d'origine, sur l'energie de la ligne
+		{
+			FVoxelDataStructure& Cell = InstanceGrid[H.Index];
+			const int32 MaxIntegrity = CellsMaxIntegrity[H.Slot];
+			const int32 Damage = Cell.Flags;
+			const int32 Remaining = MaxIntegrity * (255 - Damage) / 255;
+			const int32 Want = FMath::FloorToInt32(Entry.StrikePressure * H.W);
+			const int32 Absorbed = FMath::Min3(Want, Remaining, OutEnergy);
+
+			if (Absorbed <= 0)
+			{
+				if (H.W >= 0.5)
+				{
+					bOutBlocked = true;               // le coeur du poing n'a rien entame : arret
+					break;
+				}
+				continue;                             // bord du poing : on passe
+			}
+
+			OutEnergy -= Absorbed;
+			DirtyBones[H.Slot] = true;
+			bAnyChange = true;
+
+			if (Absorbed >= Remaining)
+			{
+				Cell.Material.Id = 0;                 // detruite
+				Cell.Flags = 0;
+				++NumRemoved;
+
+				// Debug seulement : lit la pose, mais n'influence aucune donnee.
+				if (bDebugDrawRemovedCells && Target && GetNetMode() != NM_DedicatedServer)
+				{
+					const FVector RestPos = Body->Origin + FVector(H.Cell.X + 0.5, H.Cell.Y + 0.5, H.Cell.Z + 0.5) * Body->CellSize;
+					const FTransform BoneWorld = Target->GetBoneTransform(SlotToBoneIndex[H.Slot]);
+					const FVector WorldPos = BoneWorld.TransformPosition(BoneCSPerSlot[H.Slot].InverseTransformPosition(RestPos));
+					DrawDebugPoint(GetWorld(), WorldPos, 6.f, FColor::Yellow, false, 5.f, SDPG_Foreground);
+				}
+			}
+			else
+			{
+				Cell.Flags = (uint8)FMath::Min(254, Damage + FMath::Max(1, Absorbed * 255 / MaxIntegrity));
+				if (H.W >= 0.5)
+				{
+					bOutBlocked = true;               // la cellule a tenu
+					break;
+				}
+			}
+
+			if (OutEnergy <= 0)
+			{
+				break;                                // plus d'energie
+			}
+		}
+	}
+
+	NumAlive -= NumRemoved;
+	if (bAnyChange && GetNetMode() != NM_DedicatedServer)
+	{
+		SetComponentTickEnabled(true);                // reconstruction visuelle en fin de frame
+	}
+	return NumRemoved;
+}
+
+void UVoxelBodyComponent::ReceiveReplicatedStrike(const FVoxelBodyEditEntry& Entry)
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		return;                                       // le serveur a deja applique dans SubmitStrike
+	}
+	if (Entry.Seq < NextStrikeSeqToApply)
+	{
+		return;                                       // doublon
+	}
+	PendingStrikes.Add(Entry.Seq, Entry);             // rangee par Seq
+	SetComponentTickEnabled(true);                    // le flush se fait dans le tick
+}
+
+void UVoxelBodyComponent::FlushReplicatedStrikes()
+{
+	if (PendingStrikes.Num() == 0 || InstanceGrid.Num() == 0)
+	{
+		return;                                       // rien en attente, ou grille pas encore construite (BeginPlay)
+	}
+	int32 Applied = 0;
+	while (Applied < MaxReplicatedStrikesPerFrame)
+	{
+		FVoxelBodyEditEntry Entry;
+		if (!PendingStrikes.RemoveAndCopyValue(NextStrikeSeqToApply, Entry))
+		{
+			break;                                    // trou : la suivante n'est pas arrivee
+		}
+		int32 Energy = 0;
+		bool bBlocked = false;
+		ApplyStrikeEntry(Entry, Energy, bBlocked);    // memes entrees que le serveur -> meme corps
+		++NextStrikeSeqToApply;
+		++Applied;
+	}
+}
+
 
 USkeletalMeshComponent* UVoxelBodyComponent::ResolveSkeletalTarget()
 {
@@ -399,175 +723,7 @@ int32 UVoxelBodyComponent::CarveSphere(int32 I0, int32 J0, int32 K0, int32 Radiu
 	return NumRemoved;
 }
 
-int32 UVoxelBodyComponent::CarveCapsuleWorld(const FVector& AWorld, const FVector& BWorld, float RadiusCm,
-	int32 Pressure, int32& InOutEnergy, bool& bOutBlocked)
-{
-	if (!Body || !Target || InOutEnergy <= 0)
-	{
-		return 0;
-	}
 
-	// Phase large : la capsule passe-t-elle à portée du corps ?
-	const FBoxSphereBounds& Bounds = Target->Bounds;
-	if (FMath::PointDistToSegment(Bounds.Origin, AWorld, BWorld) > Bounds.SphereRadius + RadiusCm)
-	{
-		return 0;
-	}
-
-	// Garde-fou : tous les tableaux par os doivent avoir la même taille
-	const TArray<uint8>& SlotGrid = Body->GetSlotGrid();
-	const int32 NumSlots = SlotToBoneIndex.Num();
-	if (SlotMin.Num() != NumSlots || SlotMax.Num() != NumSlots || BoneCSPerSlot.Num() != NumSlots
-		|| DirtyBones.Num() != NumSlots || CellsMaxIntegrity.Num() != NumSlots
-		|| InstanceGrid.Num() != SlotGrid.Num())
-	{
-		UE_LOG(LogVoxelBody, Error, TEXT("CarveCapsuleWorld %s : tableaux incoherents | Slots=%d SlotMin=%d SlotMax=%d BoneCS=%d Dirty=%d MaxIntegrity=%d Instance=%d SlotGrid=%d"),
-			*GetNameSafe(GetOwner()), NumSlots, SlotMin.Num(), SlotMax.Num(), BoneCSPerSlot.Num(),
-			DirtyBones.Num(), CellsMaxIntegrity.Num(), InstanceGrid.Num(), SlotGrid.Num());
-		return 0;
-	}
-
-	const double CellSize = Body->CellSize;
-	const double R = RadiusCm / CellSize;   // rayon en cellules
-	const double R2 = R * R;
-
-	// ---------- 1. COLLECTE : on ne modifie rien, on note seulement ce qui est touché ----------
-	TArray<FCellHit> Hits;
-	Hits.Reserve(1024);
-
-	for (int32 Slot = 0; Slot < NumSlots; ++Slot)
-	{
-		if (SlotToBoneIndex[Slot] == INDEX_NONE || SlotMin[Slot].X > SlotMax[Slot].X)
-		{
-			continue;   // os non résolu, ou sans aucune cellule
-		}
-
-		// Transport du segment : monde -> repère de l'os -> pose de repos -> cellules
-		const FTransform BoneWorld = Target->GetBoneTransform(SlotToBoneIndex[Slot]);
-		const FVector A = (BoneCSPerSlot[Slot].TransformPosition(BoneWorld.InverseTransformPosition(AWorld)) - Body->Origin) / CellSize;
-		const FVector B = (BoneCSPerSlot[Slot].TransformPosition(BoneWorld.InverseTransformPosition(BWorld)) - Body->Origin) / CellSize;
-
-		// Boîte à parcourir = boîte de la capsule ∩ boîte de l'os
-		const int32 I0 = FMath::Max(FMath::FloorToInt(FMath::Min(A.X, B.X) - R), SlotMin[Slot].X);
-		const int32 I1 = FMath::Min(FMath::CeilToInt(FMath::Max(A.X, B.X) + R), SlotMax[Slot].X);
-		const int32 J0 = FMath::Max(FMath::FloorToInt(FMath::Min(A.Y, B.Y) - R), SlotMin[Slot].Y);
-		const int32 J1 = FMath::Min(FMath::CeilToInt(FMath::Max(A.Y, B.Y) + R), SlotMax[Slot].Y);
-		const int32 K0 = FMath::Max(FMath::FloorToInt(FMath::Min(A.Z, B.Z) - R), SlotMin[Slot].Z);
-		const int32 K1 = FMath::Min(FMath::CeilToInt(FMath::Max(A.Z, B.Z) + R), SlotMax[Slot].Z);
-		if (I0 > I1 || J0 > J1 || K0 > K1)
-		{
-			continue;   // la capsule ne recoupe pas cet os
-		}
-
-		const FVector AB = B - A;
-		const double AB2 = AB.SizeSquared();
-
-		for (int32 K = K0; K <= K1; ++K)
-			for (int32 J = J0; J <= J1; ++J)
-				for (int32 I = I0; I <= I1; ++I)
-				{
-					const int32 Index = Body->CellIndex(I, J, K);
-					if (SlotGrid[Index] != Slot || InstanceGrid[Index].Material.Id == 0)
-					{
-						continue;   // autre os, air, ou déjà détruite
-					}
-
-					const FVector P(I + 0.5, J + 0.5, K + 0.5);   // centre de la cellule, en cellules
-					const double T = (AB2 > 0.0) ? FMath::Clamp(FVector::DotProduct(P - A, AB) / AB2, 0.0, 1.0) : 0.0;
-					const FVector C = A + T * AB;                 // point de l'axe le plus proche
-					const double Dist2 = FVector::DistSquared(P, C);
-					if (Dist2 > R2)
-					{
-						continue;   // hors de la capsule
-					}
-
-					FCellHit Hit;
-					Hit.Index = Index;
-					Hit.Slot = Slot;
-					Hit.Cell = FIntVector(I, J, K);
-					Hit.T = T;
-					Hit.W = 1.0 - FMath::Sqrt(Dist2) / R;
-					Hits.Add(Hit);   // copie : Hit peut disparaître à la fin du tour
-				}
-	}
-
-	if (Hits.IsEmpty())
-	{
-		return 0;
-	}
-
-	// ---------- 2. TRI : de l'avant vers l'arrière, dans l'ordre où le poing rencontre les cellules ----------
-	Hits.Sort([](const FCellHit& L, const FCellHit& R) { return L.T < R.T; });
-
-	// ---------- 3. APPLICATION : l'énergie est dépensée d'abord sur les cellules de devant ----------
-	int32 NumRemoved = 0;
-	bool bAnyChange = false;
-
-	for (const FCellHit& H : Hits)
-	{
-		FVoxelDataStructure& Cell = InstanceGrid[H.Index];
-		const int32 MaxIntegrity = CellsMaxIntegrity[H.Slot];                // une valeur par OS
-		const int32 Damage = Cell.Flags;                                     // 0..255 : fraction déjà perdue
-		const int32 Remaining = MaxIntegrity * (255 - Damage) / 255;        // énergie qu'il reste pour la détruire
-		const int32 Want = FMath::FloorToInt32(Pressure * H.W);             // ce que le poing inflige ici
-		const int32 Absorbed = FMath::Min3(Want, Remaining, InOutEnergy);
-
-		if (Absorbed <= 0)
-		{
-			if (H.W >= 0.5)
-			{
-				bOutBlocked = true;   // une cellule du cœur n'a rien cédé : le poing s'arrête
-				break;
-			}
-			continue;                 // bord du poing : trop peu de pression, on passe
-		}
-
-		InOutEnergy -= Absorbed;
-		DirtyBones[H.Slot] = true;
-		bAnyChange = true;
-
-		if (Absorbed >= Remaining)
-		{
-			Cell.Material.Id = 0;     // détruite
-			Cell.Flags = 0;
-			++NumRemoved;
-
-			if (bDebugDrawRemovedCells)
-			{
-				// Position dans le monde, calculée seulement pour le debug
-				const FVector RestPos = Body->Origin + FVector(H.Cell.X + 0.5, H.Cell.Y + 0.5, H.Cell.Z + 0.5) * CellSize;
-				const FTransform BoneWorld = Target->GetBoneTransform(SlotToBoneIndex[H.Slot]);
-				const FVector WorldPos = BoneWorld.TransformPosition(BoneCSPerSlot[H.Slot].InverseTransformPosition(RestPos));
-				DrawDebugPoint(GetWorld(), WorldPos, 6.f, FColor::Yellow, false, 5.f, SDPG_Foreground);
-			}
-		}
-		else
-		{
-			// Au moins +1 : sinon un petit coup sur une cellule solide ne laisserait aucune trace
-			Cell.Flags = (uint8)FMath::Min(254, Damage + FMath::Max(1, Absorbed * 255 / MaxIntegrity));
-			if (H.W >= 0.5)
-			{
-				bOutBlocked = true;   // la cellule a tenu : le poing ne va pas plus loin
-				break;
-			}
-		}
-
-		if (InOutEnergy <= 0)
-		{
-			break;                    // plus d'énergie : une seule boucle, un seul break
-		}
-	}
-
-	if (NumRemoved > 0)
-	{
-		NumAlive -= NumRemoved;
-	}
-	if (bAnyChange && GetNetMode() != NM_DedicatedServer)
-	{
-		SetComponentTickEnabled(true);   // la reconstruction se fera à la fin de l'image
-	}
-	return NumRemoved;
-}
 
 void UVoxelBodyComponent::DrawCarveDebugSphere(int32 I0, int32 J0, int32 K0, int32 Radius)
 {

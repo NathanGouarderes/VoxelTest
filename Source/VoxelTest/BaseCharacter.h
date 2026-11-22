@@ -62,6 +62,8 @@ public:
 	FKiWeb GetCurrentKiWeb();
 	UFUNCTION(Exec)
 	void CarveSphere(float Radius);
+	UFUNCTION(Server, Reliable, WithValidation)
+	void CarveSphereServer(float Radius);
 	UFUNCTION(Exec)
 	void TreeDebugScatter(float RadiusMeters);
 	UFUNCTION(Exec)

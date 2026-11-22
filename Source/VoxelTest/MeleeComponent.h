@@ -55,6 +55,9 @@ public:
 	void ProcessSegments();
 	void FreezeAim();
 	FVector SampleAimed(float Time) const;
+	void ApplyAimPitch(float Pitch);
+	UFUNCTION(Server, Reliable, WithValidation)
+	void ServerPlayStike(float Pitch);
 	TSharedPtr<const FStrikeTrajectory> GetOrBakeTrajectory(const UAnimMontage* Montage, FName BoneName);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Melee")

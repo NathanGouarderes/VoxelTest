@@ -18,6 +18,7 @@
 #include "Engine/StaticMesh.h"
 #include "Structs/FVoxelRayHit.h"
 #include "Structs/FDesiredSetBuilder.h"
+#include "Structs/FVoxelEditJournal.h"
 #include "ChunckManager.generated.h"
 
 class ChunckGenWorker;
@@ -230,16 +231,18 @@ public:
 	void ApplyClusterVolumeMesh(FIntVector ClusterCoord, int32 LOD, FChunckMeshData&& MeshData);
 	bool AreClusterChunksAllSolidNoLock(const FIntVector& ChunkOrigin, int32 NbChunk, int32 LOD) const;
 
-	void CarveSphereAt(const FVector& WorldCenter, float RadiusMeters);
-	void CarveVoxelsAt(const FIntVector& WorldVoxel, float RadiusMeters);
-
-
 	void TelemetryStamp(const FIntVector& Coord, double FChunkJobTelemetry::* Field, double Value);
 	void TelemetryReportAndClear(const FIntVector& Coord, int32 LOD);
 
 	FIntVector WorldToVoxelGlobal(FVector World) const;
 	FIntVector VoxelGlobalToChunk(FIntVector VoxelLocation) const;
 	int32 VoxelGlobalToLocalIndex0(FIntVector G, FIntVector CC) const;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	void CarveSphereAt(const FVector& WorldCenter, float RadiusMeters); //SERVEUR : Point d'entree en metres, puis délégue
+	void CarveSphereVoxels(const FIntVector& CenterWorld, int32 RadiusVoxel); //SERVEUR : Décide, crée l'opération, la numérote, l'applique et l'écrit dans le journal
+	void ApplyBrushOpToWorld(const FVoxelBrushOp& Op); //TOUTES LES MACHINES : Applique l'opération décidée dans CarveSphereVoxel (couche d'édition, voxels chargées, et rebuild données)
+	void ReceiveReplicatedBrushOp(const FVoxelBrushOp& Op); //CLIENT : Appelee par le journal a la reception : range l'operation, ne l'applique pas encore.
 
 	void SetVoxelAt(const FIntVector& VoxelGlobal, const FVoxelDataStructure& NewValue);
 	bool SetVoxelAtNoLock(const FIntVector& VoxelGlobal, const FVoxelDataStructure& NewValue, FIntVector& OutChunkCoord, int32& OutChunkLOD);
@@ -267,6 +270,10 @@ public:
 	bool   bFillLogged = false;
 	UPROPERTY(EditAnywhere, Category = "Voxel | Debug")
 	bool bJobTelemetry = false;
+	UPROPERTY(Replicated)
+	FVoxelEditJournal EditJournal;
+	UPROPERTY(EditAnywhere, Category = "Voxel | Network", meta = (ClampMin = "1"))
+	int32 MaxReplicatedOpsPerFrame = 16;
 
 	/** Demi-côté d'une boîte, en chunks de son niveau. DOIT être pair (alignement des trous). */
 	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "2"))
@@ -351,7 +358,7 @@ public:
 
 	//void UpdateVisibleChunks(const FVector& PlayerLocation);
 	UPROPERTY(EditAnywhere, Category = "Voxel | FieldOfView")
-	int32 HorizontalViewDistance = 40;
+	int32 HorizontalViewDistance = 50;
 	UPROPERTY(EditAnywhere, Category = "Voxel | FieldOfView")
 
 	int32 VerticalViewDistance = 20;
@@ -360,7 +367,7 @@ public:
 	void TrySafeSpawn();
 
 	UPROPERTY(EditAnywhere, Category = "Voxel | LOD")
-	TArray<float> LODDistances = { 3000.0f, 6500.0f, 7000.0f, 144000.0f };
+	TArray<float> LODDistances = { 3000.0f, 6500.0f, 10000.0f, 144000.0f };
 	UPROPERTY(EditAnywhere, Category = "Voxel | LOD")
 	int MaxLOD = 3;
 
@@ -547,6 +554,12 @@ FPipelineStats PipeLast;       // cliche de la derniere ligne de log
 double PipeLastLogTime = 0.0;
 int32 PipeFrames = 0;          // frames ecoulees depuis la derniere ligne
 int32 LastClusterBudget = 0;
+
+private:
+	void FlushReplicatedBrushOps();	//CIENT : Applique dans l'ordre des Seq ce qui est prêt et est appélé chaque Tick
+	TMap<int32, FVoxelBrushOp> PendingReplicatedOps; //CLIENT : Opérations reçues mais pas encore appliquées
+	int32 NextSeqToApply = 0; //Client Prochaine Seq à appliquer. DOIT valoir la vaneul initiale de NextBrushSeq sur le serveur donc si dans le header de FVoxelBrushOp NextBrushSeq = 0 ici NextSeqToApply = 0;
+
 
 };
 

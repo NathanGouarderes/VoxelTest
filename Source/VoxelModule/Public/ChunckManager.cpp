@@ -17,6 +17,7 @@
 #include "Structs/FtreeScatter.h"
 #include "DrawDebugHelpers.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Net/UnrealNetwork.h"
 
 
 #define PI (3.1415926535897932f)
@@ -42,6 +43,9 @@ AChunckManager::AChunckManager() :
     bNeedUpdate = false;
     NumThreads = FPlatformMisc::NumberOfCoresIncludingHyperthreads();
     CurrentMeshJob = 0;
+    bReplicates = true; // sans ca, aucune propriete de cet acteur ne part sur le reseau
+    bAlwaysRelevant = true; // pertinent pour TOUS les clients, a toute distance (sinon coupe a 150 m)
+    EditJournal.LocalChunkManager = this; // le journal saura quel manager prevenir a la reception
 }
 
 // Called when the game starts or when spawned
@@ -243,6 +247,7 @@ void AChunckManager::Tick(float DeltaTime)
         DrawClipmapDebug();
     }
     ResolveVoxelWorldIfNeeded();
+    FlushReplicatedBrushOps();
     UpdatePlayerChunkState();
     ProcessDesiredResults();
     bDesiredRequested |= ShouldRebuildVisibility();
@@ -520,7 +525,6 @@ void AChunckManager::FillChunck(EChunkVariant Variant, FIntVector Coord, int32 L
 
         if (const FChunkEditLayer* Layer = VoxelWorld->EditLayers.Find(Coord))
         {
-            NathanDebug(TEXT("Le Chunk (%d, %d? %d) est édité"), Coord.X, Coord.Y, Coord.Z);
             Job.Edits = Layer->Edits;
             Job.BrushOps = Layer->BrushOps;
         }
@@ -1110,6 +1114,7 @@ void AChunckManager::ApplyClusterVolumeMesh(FIntVector ClusterCoord, int32 LOD, 
         RMC->RegisterComponent();
         RMC->AttachToComponent(RootComponent, FAttachmentTransformRules::KeepWorldTransform);
         RMC->SetWorldLocation(ClusterOrigin);
+        RMC->SetCanEverAffectNavigation(false);
 
         // Le composant fabrique et possede son mesh. Un NewObject<URealtimeMeshSimple>
         // produirait un objet orphelin que le composant ignorerait.
@@ -1209,6 +1214,154 @@ bool AChunckManager::ResolveVoxelWorldIfNeeded()
     if (Found.Num() > 0) VoxelWorld = Cast<AVoxelWorld>(Found[0]);
     return IsValid(VoxelWorld);
 }
+
+void AChunckManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);    // garde les proprietes repliquees d'AActor
+    DOREPLIFETIME(AChunckManager, EditJournal);             // le journal est envoye a tous les clients
+}
+
+void AChunckManager::CarveSphereAt(const FVector& WorldCenter, float RadiusMeters)
+{
+    const FIntVector CenterVoxel = WorldToVoxelGlobal(WorldCenter);                             // cm -> voxel global
+    const int32 RadiusVoxels = FMath::Max(1, FMath::CeilToInt(RadiusMeters * 100.f / VoxelSize)); // m -> cm -> voxels, une seule fois
+    CarveSphereVoxels(CenterVoxel, RadiusVoxels);                                               // a partir d'ici, tout est en voxels
+}
+
+void AChunckManager::CarveSphereVoxels(const FIntVector& CenterVoxel, int32 RadiusVoxels)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_CarveSphereVoxels);    // visible dans Unreal Insights
+
+    if (!HasAuthority())                                        // seul le serveur (ou le Standalone) decide
+    {
+        UE_LOG(LogTemp, Warning, TEXT("CarveSphereVoxels appele sans autorite : ignore (passe par un RPC serveur)"));
+        return;                                                 // un client qui creuserait seul divergerait
+    }
+    if (!IsValid(VoxelWorld) || RadiusVoxels <= 0)              // monde pas pret ou rayon absurde
+    {
+        return;                                                 // on sort AVANT de consommer un Seq : pas de trou dans la numerotation
+    }
+
+    FVoxelBrushOp Op;                                           // l'operation qui sera appliquee ici ET chez chaque client
+    Op.Type = EVoxelBrushType::Sphere;                          // forme
+    Op.CenterVoxel = CenterVoxel;                               // centre en voxels globaux
+    Op.RadiusVoxels = RadiusVoxels;                             // rayon en voxels
+    Op.MaterialId = 0;                                          // 0 = air : on creuse
+    Op.Seq = NextBrushSeq++;                                    // numero unique et croissant, donne par le serveur seul
+
+    ApplyBrushOpToWorld(Op);                                    // le serveur applique tout de suite (collision a jour)
+
+    FVoxelEditEntry& Entry = EditJournal.Items.AddDefaulted_GetRef();   // nouvelle ligne au journal, par reference
+    Entry.Op = Op;                                              // on y copie l'operation
+    EditJournal.MarkItemDirty(Entry);                           // OBLIGATOIRE : sans ca, le moteur ne voit pas la ligne
+}
+
+void AChunckManager::ApplyBrushOpToWorld(const FVoxelBrushOp& Op)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_ApplyBrushOpToWorld);  // visible dans Unreal Insights
+
+    if (!IsValid(VoxelWorld))                                   // garde : les deux appelants verifient deja, on reste prudent
+    {
+        return;
+    }
+
+    const FIntVector& C = Op.CenterVoxel;                       // alias court du centre
+    const int32 R = Op.RadiusVoxels;                            // alias court du rayon
+
+    // Boite englobante de la sphere, en coordonnees chunk. FloorDivInt : correct pour les negatifs.
+    const FIntVector ChunkMin(FloorDivInt(C.X - R, ChunkSize), FloorDivInt(C.Y - R, ChunkSize), FloorDivInt(C.Z - R, ChunkSize));
+    const FIntVector ChunkMax(FloorDivInt(C.X + R, ChunkSize), FloorDivInt(C.Y + R, ChunkSize), FloorDivInt(C.Z + R, ChunkSize));
+
+    const int64 R2 = (int64)R * (int64)R;                       // rayon au carre, en 64 bits : pas de debordement
+
+    TMap<FIntVector, int32> TouchedChunks;                      // chunks reellement modifies -> leur LOD (pour le routage du rebuild)
+
+    {
+        FScopeLock Lock(&VoxelWorld->ChunckMutex);              // les workers lisent Chuncks et EditLayers : on verrouille
+
+        for (int32 cz = ChunkMin.Z; cz <= ChunkMax.Z; ++cz)     // parcours de la boite, chunk par chunk
+            for (int32 cy = ChunkMin.Y; cy <= ChunkMax.Y; ++cy)
+                for (int32 cx = ChunkMin.X; cx <= ChunkMax.X; ++cx)
+                {
+                    const FIntVector CC(cx, cy, cz);            // coordonnee du chunk courant
+
+                    if (IsChunkGuaranteedEmpty(CC))             // au-dessus de toute surface possible : rien a creuser
+                    {
+                        continue;
+                    }
+
+                    // Distance du centre a la boite du chunk (0 sur un axe si le centre est dedans sur cet axe).
+                    const int32 MinX = cx * ChunkSize, MaxX = MinX + ChunkSize - 1;   // bornes voxel du chunk en X
+                    const int32 MinY = cy * ChunkSize, MaxY = MinY + ChunkSize - 1;   // en Y
+                    const int32 MinZ = cz * ChunkSize, MaxZ = MinZ + ChunkSize - 1;   // en Z
+                    const int64 DX = (C.X < MinX) ? (MinX - C.X) : (C.X > MaxX ? C.X - MaxX : 0);
+                    const int64 DY = (C.Y < MinY) ? (MinY - C.Y) : (C.Y > MaxY ? C.Y - MaxY : 0);
+                    const int64 DZ = (C.Z < MinZ) ? (MinZ - C.Z) : (C.Z > MaxZ ? C.Z - MaxZ : 0);
+                    if (DX * DX + DY * DY + DZ * DZ > R2)       // la sphere ne touche pas ce chunk (coins de la boite)
+                    {
+                        continue;                               // ~48 % de chunks en moins : moins d'EditLayers, moins de rejeu
+                    }
+
+                    FChunkEditLayer& Layer = VoxelWorld->EditLayers.FindOrAdd(CC);  // couche d'edition : la verite persistante
+                    Layer.BrushOps.Add(Op);                     // le worker la rejouera a chaque (re)generation, a tout LOD
+                    ++Layer.Revision;                           // la couche a change
+
+                    FChunckDataStructure* Data = VoxelWorld->Chuncks.Find(CC);  // chunk charge sur CETTE machine ?
+                    if (!Data || Data->Voxels.Num() == 0)       // pas charge : la couche suffit, il naitra avec le cratere
+                    {
+                        continue;
+                    }
+                    if (ApplyBrushOp(Data->Voxels.Edit(), CC, Data->LOD, ChunkSize, Op))  // modifie ses voxels a SON LOD
+                    {
+                        TouchedChunks.Add(CC, Data->LOD);       // a reconstruire
+                        Data->bIsAllSolid = false;              // la preuve "plein" ne tient plus
+                    }
+                }
+    }   // verrou relache ici : DispatchChunkRebuilds le reprend
+
+    DispatchChunkRebuilds(TouchedChunks);                       // chunks touches + leurs voisins (padding du mesher)
+}
+
+void AChunckManager::ReceiveReplicatedBrushOp(const FVoxelBrushOp& Op)
+{
+    if (HasAuthority())                                         // le serveur a deja applique dans CarveSphereVoxels
+    {
+        return;                                                 // garde de securite : ne jamais appliquer deux fois
+    }
+    if (Op.Seq < NextSeqToApply)                                // deja applique (ligne recue deux fois)
+    {
+        return;
+    }
+    PendingReplicatedOps.Add(Op.Seq, Op);                       // rangee par numero ; appliquee plus tard, dans l'ordre
+}
+
+void AChunckManager::FlushReplicatedBrushOps()
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_FlushReplicatedBrushOps);   // visible dans Unreal Insights
+
+    if (HasAuthority() || PendingReplicatedOps.Num() == 0)      // serveur, ou rien en attente
+    {
+        return;
+    }
+    if (!IsValid(VoxelWorld))                                   // le journal peut arriver avant que le monde soit resolu
+    {
+        return;                                                 // on garde tout en attente, on reessaiera a la frame suivante
+    }
+
+    int32 Applied = 0;                                          // compteur du budget de cette frame
+    while (Applied < MaxReplicatedOpsPerFrame)                  // plafond : un late joiner avec 5 000 ops ne gele pas l'image
+    {
+        FVoxelBrushOp Op;                                       // copie locale de l'operation
+        if (!PendingReplicatedOps.RemoveAndCopyValue(NextSeqToApply, Op))   // la suivante dans l'ordre est-elle la ?
+        {
+            break;                                              // non : un trou, la ligne n'est pas encore arrivee, on attend
+        }
+        ApplyBrushOpToWorld(Op);                                // exactement le chemin du serveur
+        ++NextSeqToApply;                                       // on avance d'un cran dans l'ordre global
+        ++Applied;                                              // consomme le budget
+    }
+}
+
 
 void AChunckManager::RebuildDesiredChunkSet(TMap <FIntVector, int32>& OutChunksToKeep)
 {
@@ -1567,8 +1720,6 @@ void AChunckManager::ProcessDirtyChunks()
             ++RebuildCount;
             DirtyChuncks.Remove(Coord);
         }
-
-
     }
 }
 
@@ -2145,106 +2296,6 @@ void AChunckManager::NukeClusters()
     ClusterHasGroupTier1.Empty();
     ClusterHasGroupTier2.Empty();
     ClusterHasGroupTier3.Empty();
-}
-
-void AChunckManager::CarveVoxelsAt(const FIntVector& WorldVoxel, float RadiusMeters)
-{
-    FVoxelBrushOp Op;
-    Op.CenterVoxel = WorldVoxel;
-    const int32 R = FMath::CeilToInt(RadiusMeters * 100 / VoxelSize);
-    Op.RadiusVoxels = R;
-    Op.Seq = NextBrushSeq++;
-    const FIntVector BoxMin(WorldVoxel.X - R, WorldVoxel.Y - R, WorldVoxel.Z - R);
-    const FIntVector BoxMax(WorldVoxel.X + R, WorldVoxel.Y + R, WorldVoxel.Z + R);
-
-    const FIntVector ChunkMin(FloorDivInt(BoxMin.X, ChunkSize),
-        FloorDivInt(BoxMin.Y, ChunkSize),
-        FloorDivInt(BoxMin.Z, ChunkSize));
-
-    const FIntVector ChunkMax(FloorDivInt(BoxMax.X, ChunkSize),
-        FloorDivInt(BoxMax.Y, ChunkSize),
-        FloorDivInt(BoxMax.Z, ChunkSize));
-
-    int32 ChunksInRange = 0;
-    int32 ChunksFound = 0;
-
-    for (int32 cz = ChunkMin.Z; cz <= ChunkMax.Z; ++cz)
-        for (int32 cy = ChunkMin.Y; cy <= ChunkMax.Y; ++cy)
-            for (int32 cx = ChunkMin.X; cx <= ChunkMax.X; ++cx)
-            {
-                ++ChunksInRange;
-                const FIntVector CC(cx, cy, cz);
-                {
-                    FScopeLock Lock(&VoxelWorld->ChunckMutex);
-                    const FChunckDataStructure* D = VoxelWorld->Chuncks.Find(CC);
-                    if (!D) continue;
-
-                }
-                ++ChunksFound;
-            }
-
-    int32 CellsTested = 0;
-    int32 CellsModified = 0;
-
-    // Rayon au carre : comparer des carres evite un sqrt par cellule.
-    const int64 R2 = (int64)R * (int64)R;
-
-    // Chunks reellement modifies, avec leur LOD (le routage dirty en depend).
-    TMap<FIntVector, int32> TouchedChunks;
-
-    {
-        FScopeLock Lock(&VoxelWorld->ChunckMutex);
-
-        for (int32 cz = ChunkMin.Z; cz <= ChunkMax.Z; ++cz)
-            for (int32 cy = ChunkMin.Y; cy <= ChunkMax.Y; ++cy)
-                for (int32 cx = ChunkMin.X; cx <= ChunkMax.X; ++cx)
-                {
-                    ++ChunksInRange;
-
-                    const FIntVector CC(cx, cy, cz);
-
-                    if (IsChunkGuaranteedEmpty(CC))
-                    {
-                        continue;
-                    }
-
-                    FChunkEditLayer& Layer = VoxelWorld->EditLayers.FindOrAdd(CC);
-                    Layer.BrushOps.Add(Op);
-                    ++Layer.Revision;
-                    FChunckDataStructure* ChunkDataStructure = VoxelWorld->Chuncks.Find(CC);   // non-const : on ecrit
-                    if (!ChunkDataStructure || ChunkDataStructure->Voxels.Num() == 0) continue;
-                    if (ApplyBrushOp(ChunkDataStructure->Voxels.Edit(), CC, ChunkDataStructure->LOD, ChunkSize, Op))
-                    {
-                        TouchedChunks.Add(CC, ChunkDataStructure->LOD);
-                        ChunkDataStructure->bIsAllSolid = false;
-                    }
-                    ++ChunksFound;
-
-
-                }
-    }   // <-- VERROU RELACHE ICI. Le dispatch qui suit le reprendrait.
-
-    // --- Dispatch des reconstructions, HORS verrou ---
-    // Le mesher lit une coque de padding d'un voxel chez ses 6 voisins
-    // (cf. BuildChunkPaddedVolumeNoLock). Modifier une face invalide donc
-    // aussi le mesh du voisin de ce cote.
-    DispatchChunkRebuilds(TouchedChunks);
-}
-
-
-void AChunckManager::CarveSphereAt(const FVector& WorldCenter, float RadiusMeters)
-{
-    if (!IsValid(VoxelWorld))
-    {
-        return;
-    }
-    int32 EditCount = 0;
-
-    const double StartTime = FPlatformTime::Seconds();
-    FIntVector CenterVoxel(WorldToVoxelGlobal(WorldCenter));
-    const int32 R = FMath::CeilToInt(RadiusMeters * 100.f / VoxelSize);
-    CarveVoxelsAt(CenterVoxel, R);
-    
 }
 
 FIntVector AChunckManager::WorldToVoxelGlobal(FVector World) const

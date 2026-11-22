@@ -1,0 +1,52 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Npc/NpcRecord.h"
+
+// Types d'evenements. Valeurs SAUVEGARDEES : ne jamais renumeroter, ajouter a la fin.
+enum class ESimEventType : uint8
+{
+	Death           = 0,   // Primary meurt
+	MarriageAttempt = 1,   // Primary cherche un conjoint
+	Birth           = 2,   // Primary = mere, Secondary = pere
+	Count
+};
+
+struct FSimEvent
+{
+	FSimTime      Time = 0;                      // quand il se produit
+	uint64        Seq  = 0;                      // unique et croissant : departage les egalites, graine de l'evenement
+	ESimEventType Type = ESimEventType::Death;
+	FNpcId        Primary;                       // personnage principal
+	FNpcId        Secondary;                     // second personnage (le pere d'une naissance), invalide sinon
+};
+
+// Ordre TOTAL de la file : le plus tot d'abord, puis le plus petit Seq.
+struct FSimEventEarlier
+{
+	bool operator()(const FSimEvent& A, const FSimEvent& B) const
+	{
+		return (A.Time != B.Time) ? (A.Time < B.Time) : (A.Seq < B.Seq);
+	}
+};
+
+// Ce que la chronique retient. Valeurs SAUVEGARDEES : ne jamais renumeroter.
+enum class EChronicleType : uint8
+{
+	Birth    = 0,   // A = enfant, B = mere
+	Death    = 1,   // A = defunt
+	Marriage = 2,   // A et B = les epoux
+	Count
+};
+
+// Des DONNEES, pas du texte : le texte se fabrique a l'affichage.
+struct FChronicleEntry
+{
+	FSimTime       Time = 0;
+	EChronicleType Type = EChronicleType::Birth;
+	FNpcId         A;
+	FNpcId         B;
+};
+
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimEvent& Event);
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FChronicleEntry& Entry);
