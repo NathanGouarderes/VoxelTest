@@ -1,4 +1,6 @@
 #include "Sim/SimWorld.h"
+#include "Sim/SimSocial.h"
+#include "Sim/SimPlaces.h"
 #include "Random/SimSeed.h"
 #include "Serialization/CustomVersion.h"
 
@@ -10,11 +12,17 @@ namespace
 	constexpr FSimTime SimYears(int64 N) { return N * SimTime::Year; }
 	constexpr FSimTime SimDays(int64 N) { return N * SimTime::Day; }
 
+	// Le 1er janvier qui suit Now (suppose Now >= 0 : la division entiere tronque vers zero).
+	FSimTime SimNextNewYear(FSimTime Now) { return (Now / SimTime::Year + 1) * SimTime::Year; }
+
 	// --- Format de sauvegarde du MONDE (distinct de celui de la population) ---
 	const FGuid SimWorldSaveGuid(0x7C41A2E9, 0x15F84D63, 0xB2C09E57, 0x4A6D18F3);   // genere le tien
 	enum ESimWorldSaveVersion : int32
 	{
 		SimWorldInitial = 0,
+		SimWorldSocial = 1,                                   // + Opinions, Memories
+		SimWorldPlaces = 2,                                   // + Locations
+		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
 	};
@@ -59,14 +67,21 @@ namespace
 		return bSameFather || bSameMother;                                                // freres et soeurs
 	}
 
-	void AddChronicle(FSimWorld& W, EChronicleType Type, FNpcId A, FNpcId B = FNpcId())
+	bool SimIsAlive(const FSimWorld& W, FNpcId Id)
+	{
+		const FNpcRecord* R = W.FindNpc(Id);
+		return R != nullptr && R->State.bAlive;
+	}
+
+	// Renvoie la POSITION de la ligne : les souvenirs y font reference.
+	int32 AddChronicle(FSimWorld& W, EChronicleType Type, FNpcId A, FNpcId B = FNpcId())
 	{
 		FChronicleEntry Entry;
 		Entry.Time = W.Now;
 		Entry.Type = Type;
 		Entry.A = A;
 		Entry.B = B;
-		W.Chronicle.Add(Entry);
+		return W.Chronicle.Add(Entry);
 	}
 
 	// --- Programmation ---
@@ -108,7 +123,7 @@ namespace
 		}
 	}
 
-	// --- Les trois executeurs : chacun verifie d'abord que l'evenement a encore un sens ---
+	// --- Les executeurs : chacun verifie d'abord que l'evenement a encore un sens ---
 	void ExecuteDeath(FSimWorld& W, const FSimEvent& E)
 	{
 		FNpcRecord* R = W.FindNpc(E.Primary);
@@ -119,7 +134,51 @@ namespace
 		R->State.bAlive = false;
 		R->State.DeathTime = W.Now;
 		// Spouse INCHANGE : c'est l'historique. Ses evenements futurs s'annuleront tout seuls.
-		AddChronicle(W, EChronicleType::Death, E.Primary);
+
+		// On copie les Id : la suite n'utilise plus R (plus de pointeur garde a travers des appels).
+		const FNpcId DeadId = E.Primary;
+		const FNpcId SpouseId = R->State.Spouse;
+		const FNpcId FatherId = R->Identity.Father;
+		const FNpcId MotherId = R->Identity.Mother;
+		R = nullptr;
+
+		const int32 DeathEntry = AddChronicle(W, EChronicleType::Death, DeadId);
+		const FSocialRules& S = W.Social;
+
+		// Le conjoint ACTUEL (lien reciproque, vivant) se souvient de sa mort.
+		if (SpouseId.IsValid())
+		{
+			const FNpcRecord* Spouse = W.FindNpc(SpouseId);
+			if (Spouse && Spouse->State.bAlive && Spouse->State.Spouse == DeadId)
+			{
+				AddMemory(W, SpouseId, DeathEntry, EMemoryRelation::Spouse,
+					S.DeathOfSpouseImportance, SimYears(S.DeathOfSpouseFadeYears));
+			}
+		}
+		// Ses enfants vivants : "mon parent est mort". AddMemory ne touche pas ChildrenByParent : pointeur sur.
+		if (const TArray<uint32>* Children = W.ChildrenByParent.Find(DeadId.Value))
+		{
+			for (const uint32 ChildValue : *Children)
+			{
+				FNpcId ChildId;
+				ChildId.Value = ChildValue;
+				if (SimIsAlive(W, ChildId))
+				{
+					AddMemory(W, ChildId, DeathEntry, EMemoryRelation::Parent,
+						S.DeathOfParentImportance, SimYears(S.DeathOfParentFadeYears));
+				}
+			}
+		}
+		// Ses parents vivants : "mon enfant est mort".
+		const FNpcId Parents[2] = { FatherId, MotherId };
+		for (const FNpcId& ParentId : Parents)
+		{
+			if (ParentId.IsValid() && SimIsAlive(W, ParentId))
+			{
+				AddMemory(W, ParentId, DeathEntry, EMemoryRelation::Child,
+					S.DeathOfChildImportance, SimYears(S.DeathOfChildFadeYears));
+			}
+		}
 	}
 
 	void ExecuteMarriageAttempt(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
@@ -159,12 +218,30 @@ namespace
 		FNpcRecord& Partner = W.Population[Candidates[(int32)Rng.RangeInt(0, Candidates.Num() - 1)]];
 		Seeker->State.Spouse = Partner.Identity.Id;               // dans les deux sens
 		Partner.State.Spouse = Seeker->Identity.Id;
-		AddChronicle(W, EChronicleType::Marriage, Seeker->Identity.Id, Partner.Identity.Id);
+		const FNpcId SeekerId = Seeker->Identity.Id;
+		const FNpcId PartnerId = Partner.Identity.Id;
+		const int32 MarriageEntry = AddChronicle(W, EChronicleType::Marriage, SeekerId, PartnerId);
 
-		const FNpcRecord& Husband = (Seeker->Identity.Sex == ENpcSex::Male) ? *Seeker : Partner;
-		const FNpcRecord& Wife = (Seeker->Identity.Sex == ENpcSex::Male) ? Partner : *Seeker;
+		// Aucun Add dans Population jusqu'a la fin : Husband et Wife restent valides.
+		FNpcRecord& Husband = (Seeker->Identity.Sex == ENpcSex::Male) ? *Seeker : Partner;
+		FNpcRecord& Wife = (Seeker->Identity.Sex == ENpcSex::Male) ? Partner : *Seeker;
+
+		// Foyer : l'epouse rejoint la maison du mari (regle provisoire, sans limite de place).
+		if (Husband.State.Home.IsValid())
+		{
+			Wife.State.Home = Husband.State.Home;
+			Wife.State.CurrentLocation = Husband.State.Home;
+		}
+
 		ScheduleCoupleBirths(W, Husband, Wife, W.Now + SimDays(W.Rules.FirstBirthDelayDays), 0, Rng);
 		// La recherche deja programmee du partenaire s'annulera seule : il est marie.
+
+		// Opinions et souvenirs : sans hasard, donc sans effet sur le flux Rng ci-dessus.
+		const FSocialRules& S = W.Social;
+		AddOpinion(W, SeekerId, PartnerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
+		AddOpinion(W, PartnerId, SeekerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
+		AddMemory(W, SeekerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
+		AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 	}
 
 	void ExecuteBirth(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
@@ -192,20 +269,37 @@ namespace
 
 		const uint64 Seed = SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::Newborn), Id.Value);
 		const FNpcId MotherId = Mother->Identity.Id;
+		const FNpcId FatherId = Father->Identity.Id;
 
 		// Construire l'enfant PENDANT que Mother et Father pointent encore dans le tableau.
 		FNpcRecord Child = BuildNewborn(W.Params, Id, Seed, W.Now, *Father, *Mother);
+		Child.State.Home = Mother->State.Home;                     // il nait chez sa mere
+		Child.State.CurrentLocation = Child.State.Home;
 
 		// A partir de cet Add, le tableau peut etre realloue : Mother et Father ne sont plus valides.
 		const int32 Index = W.Population.Add(MoveTemp(Child));
 		Mother = nullptr;
 		Father = nullptr;
 		W.IndexById.Add(Id.Value, Index);
+		W.ChildrenByParent.FindOrAdd(MotherId.Value).Add(Id.Value);   // meme ordre que RebuildSocialIndex
+		W.ChildrenByParent.FindOrAdd(FatherId.Value).Add(Id.Value);
 
 		const FNpcRecord& Born = W.Population[Index];              // reference valide : plus aucun Add jusqu'a la fin
 		ScheduleDeath(W, Born);
 		ScheduleFirstMarriageAttempt(W, Born, Rng);
-		AddChronicle(W, EChronicleType::Birth, Id, MotherId);
+		const int32 BirthEntry = AddChronicle(W, EChronicleType::Birth, Id, MotherId);
+
+		const FSocialRules& S = W.Social;
+		AddMemory(W, MotherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
+		AddMemory(W, FatherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
+	}
+
+	// Menage annuel : retire ce qui ne sert plus, met a jour les metiers, se reprogramme.
+	void ExecuteHousekeeping(FSimWorld& W, FSimRandom& Rng)
+	{
+		CompactSocial(W);
+		AssignJobs(W, Rng);
+		ScheduleEvent(W, W.Now + SimTime::Year, ESimEventType::Housekeeping, FNpcId());
 	}
 }
 
@@ -234,7 +328,7 @@ void RebuildIndex(FSimWorld& World)
 	}
 }
 
-void ScheduleEvent(FSimWorld& World, FSimTime Time, ESimEventType Type, FNpcId Primary, FNpcId Secondary)
+uint64 ScheduleEvent(FSimWorld& World, FSimTime Time, ESimEventType Type, FNpcId Primary, FNpcId Secondary)
 {
 	check(Time >= World.Now);                                      // jamais dans le passe
 	FSimEvent Event;
@@ -244,13 +338,19 @@ void ScheduleEvent(FSimWorld& World, FSimTime Time, ESimEventType Type, FNpcId P
 	Event.Primary = Primary;
 	Event.Secondary = Secondary;
 	World.EventHeap.HeapPush(Event, FSimEventEarlier());
+	return Event.Seq;                                              // 64 bits : jamais tronque
 }
 
-void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const FSimRules& Rules, uint32 NumHouseholds)
+void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const FSimRules& Rules,
+	uint32 NumHouseholds, const FSimWorldConfig& Config)
 {
 	World = FSimWorld();                                           // repart d'un monde vide
 	World.Params = Params;
 	World.Rules = Rules;
+	World.Social = Config.Social;
+	World.Town = Config.Town;
+	World.Jobs = Config.Jobs;
+	World.DailyLife = Config.DailyLife;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 
@@ -258,6 +358,14 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.NextBirthHousehold = NumHouseholds;                      // les naissances commencent apres les foyers generes
 	World.NextBirthMember = 0;
 	RebuildIndex(World);
+
+	// Lieux, liens derives, metiers : avant la programmation (qui n'en depend pas, mais l'ordre reste lisible).
+	BuildPlaces(World);
+	RebuildSocialIndex(World);
+	{
+		FSimRandom JobRng(SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::JobAssignment), 0));
+		AssignJobs(World, JobRng);
+	}
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
 	// jamais a un parcours : son ordre n'influence donc aucune decision.
@@ -290,6 +398,10 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 			ScheduleCoupleBirths(World, *Husband, R, World.Now, ChildrenOfMother.FindRef(R.Identity.Id.Value), Rng);
 		}
 	}
+
+	// Le premier menage : au 1er janvier suivant. Programme EN DERNIER : les Seq des evenements
+	// initiaux ne changent pas.
+	ScheduleEvent(World, SimNextNewYear(World.Now), ESimEventType::Housekeeping, FNpcId());
 }
 
 int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
@@ -309,6 +421,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::Death:           ExecuteDeath(World, Event);                break;
 		case ESimEventType::MarriageAttempt: ExecuteMarriageAttempt(World, Event, Rng); break;
 		case ESimEventType::Birth:           ExecuteBirth(World, Event, Rng);           break;
+		case ESimEventType::Housekeeping:    ExecuteHousekeeping(World, Rng);           break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -356,9 +469,42 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	Ar << World.EventHeap;                                         // tel quel : un tas recharge a l'identique ressort pareil
 	Ar << World.Chronicle;
 
-	if (Ar.IsLoading())
+	// --- Version 1 : opinions et souvenirs ---
+	if (Version >= SimWorldSocial)
 	{
-		RebuildIndex(World);                                       // donnee derivee : recalculee, jamais sauvegardee
+		Ar << World.Opinions;
+		Ar << World.Memories;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Opinions.Empty();                                    // ancienne sauvegarde : tables sociales vides
+		World.Memories.Empty();
+	}
+
+	// --- Version 2 : lieux ---
+	if (Version >= SimWorldPlaces)
+	{
+		Ar << World.Locations;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Locations.Empty();
+	}
+
+	if (Ar.IsLoading() && !Ar.IsError())
+	{
+		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
+		if (Version < SimWorldPlaces)
+		{
+			BuildPlaces(World);                                    // ancienne sauvegarde : maisons reconstruites
+		}
+		RebuildSocialIndex(World);
+		if (Version < SimWorldSocial)
+		{
+			// Une sauvegarde de version 0 n'a pas de menage dans sa file : on en programme un.
+			// Les metiers seront attribues a ce menage.
+			ScheduleEvent(World, SimNextNewYear(World.Now), ESimEventType::Housekeeping, FNpcId());
+		}
 	}
 	return !Ar.IsError();
 }

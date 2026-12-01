@@ -7,7 +7,7 @@
 //  Un FNpcId ne peut pas etre passe la ou un FLocationId est attendu :
 //  le compilateur refuse le melange. Avec des uint32 nus, il l'accepterait.
 // =====================================================================
-template <typename TTag, typename TStorage = uint32>
+template <typename TTag>
 struct TSimId
 {
 	uint32 Value = 0;                                            // 0 = "aucun" : jamais attribue a une entite
@@ -23,15 +23,15 @@ struct TSimId
 struct FNpcTag; struct FLocationTag; struct FFactionTag; struct FCultureTag; struct FJobTag;
 struct FSkillTag; struct FItemTypeTag; struct FItemInstanceTag; struct FAmbitionTag;
 
-using FNpcId          = TSimId<FNpcTag, uint64>;   // un personnage
-using FLocationId     = TSimId<FLocationTag>;      // maison, forge, taverne, caserne...
-using FFactionId      = TSimId<FFactionTag>;       // royaume, clan, guilde
-using FCultureId      = TSimId<FCultureTag>;       // donne la liste de noms, les coutumes
-using FJobId          = TSimId<FJobTag>;           // pointe vers une DEFINITION de metier
-using FSkillId        = TSimId<FSkillTag>;         // pointe vers une DEFINITION de competence (qui porte son domaine)
-using FItemTypeId     = TSimId<FItemTypeTag>;      // objet en vrac : "pain", "minerai de fer"
+using FNpcId = TSimId<FNpcTag>;           // un personnage (PNJ ou personnage joueur)
+using FLocationId = TSimId<FLocationTag>;      // maison, forge, taverne, caserne...
+using FFactionId = TSimId<FFactionTag>;       // royaume, clan, guilde
+using FCultureId = TSimId<FCultureTag>;       // donne la liste de noms, les coutumes
+using FJobId = TSimId<FJobTag>;           // pointe vers une DEFINITION de metier
+using FSkillId = TSimId<FSkillTag>;         // pointe vers une DEFINITION de competence (qui porte son domaine)
+using FItemTypeId = TSimId<FItemTypeTag>;      // objet en vrac : "pain", "minerai de fer"
 using FItemInstanceId = TSimId<FItemInstanceTag>;  // objet UNIQUE : une epee forgee par un joueur
-using FAmbitionId     = TSimId<FAmbitionTag>;      // pointe vers une DEFINITION d'ambition
+using FAmbitionId = TSimId<FAmbitionTag>;      // pointe vers une DEFINITION d'ambition
 
 // =====================================================================
 //  TEMPS DE SIMULATION
@@ -42,7 +42,7 @@ using FSimTime = int64;                                          // secondes de 
 namespace SimTime
 {
 	constexpr FSimTime Hour = 3600;
-	constexpr FSimTime Day  = 24 * Hour;
+	constexpr FSimTime Day = 24 * Hour;
 	constexpr FSimTime Year = 365 * Day;                         // calendrier simplifie, a affiner plus tard
 }
 
@@ -52,6 +52,14 @@ namespace SimTime
 //  Pas de UENUM : ce module n'a pas besoin du reflet d'Unreal.
 // =====================================================================
 enum class ENpcSex : uint8 { Female, Male, Count };
+
+// Nature du dossier. Valeurs SAUVEGARDEES : ajouter a la fin.
+enum class ENpcKind : uint8
+{
+	Npc = 0,     // simule : evenements de vie, activites, metier
+	PlayerCharacter = 1,     // personnage d'un joueur : jamais simule, ne vieillit pas
+	Count
+};
 
 enum class EPersonalityAxis : uint8   // axes continus, de -100 a +100
 {
@@ -83,15 +91,25 @@ enum class EPhysicalAttribute : uint8 // la PUISSANCE, distincte du savoir-faire
 	Count
 };
 
+// Activite en cours. Valeurs SAUVEGARDEES : ajouter a la fin.
+enum class ENpcActivity : uint8
+{
+	None = 0,               // pas d'activite (histoire, mort, joueur)
+	Idle = 1,               // a la maison, sans rien de particulier
+	Sleep = 2,
+	Work = 3,
+	Count                    // B3 ajoutera Eat, Drink, Visit, Buy, Watch...
+};
+
 // =====================================================================
 //  BESOIN : valeur + date + rythme. Jamais mis a jour a chaque tick.
 // =====================================================================
 struct FNpcNeed
 {
 	int32    ValueAtStamp = 0;                                   // pour mille : 0 = satisfait, 1000 = critique
-	int32	 Fraction = 0;   // reste non encore compte, en 1/3600 de point (0..3599) : rien ne se perd au figeage
-	int32    RatePerHour  = 0;                                   // variation par heure de jeu (negatif = redescend)
-	FSimTime Stamp        = 0;                                   // date de la derniere ecriture
+	int32    Fraction = 0;                                       // reste non encore compte, en 1/3600 de point (0..3599)
+	int32    RatePerHour = 0;                                   // variation par heure de jeu (negatif = redescend)
+	FSimTime Stamp = 0;                                   // date de la derniere ecriture
 
 	VOXELAISIMULATIONMODULE_API int32 ValueAt(FSimTime Now) const;              // valeur a l'instant Now, bornee a [0, 1000]
 	VOXELAISIMULATIONMODULE_API void  SetValue(int32 NewValue, FSimTime Now);   // ex. : il vient de manger
@@ -116,6 +134,7 @@ struct FNpcIdentity
 	FNpcId     Mother;
 	int8       Personality[(int32)EPersonalityAxis::Count] = {}; // -100..+100 ; les traits lisibles se deduisent par seuil
 	uint32     AppearanceSeed = 0;                               // meme visage a chaque visite
+	ENpcKind   Kind = ENpcKind::Npc;                             // PNJ ou personnage joueur : ne change jamais
 };
 
 // =====================================================================
@@ -132,6 +151,19 @@ struct FNpcItemStack                                             // objet en vra
 {
 	FItemTypeId Type;
 	int32       Quantity = 0;
+};
+
+// Activite en cours : ou, quand, avec qui. Place ICI : tous les types qu'elle utilise sont declares.
+struct FNpcActivity
+{
+	ENpcActivity Type = ENpcActivity::None;
+	FLocationId  From;                     // lieu de depart du trajet
+	FLocationId  Location;                 // lieu de l'activite (destination)
+	FSimTime     Start = 0;               // depart
+	FSimTime     Arrive = 0;               // arrivee = Start + trajet
+	FSimTime     End = 0;               // fin de l'activite (>= Arrive)
+	FNpcId       Partner;                  // B6 : avec qui. Invalide pour l'instant.
+	uint64       EndEventSeq = 0;          // Seq de l'evenement "fin" programme : sert a ignorer les perimes
 };
 
 struct FNpcState
@@ -151,7 +183,9 @@ struct FNpcState
 	TArray<FNpcSkill>       Skills;                              // courte : 0 a 3 pour un civil
 	TArray<FNpcItemStack>   Stacks;
 	TArray<FItemInstanceId> UniqueItems;                         // references : l'objet vit dans la table du monde
-	FAmbitionId Ambition;                                        // moteur des histoires a long terme
+	FAmbitionId  Ambition;                                       // moteur des histoires a long terme
+	FNpcActivity Activity;                                       // B1 : ce qu'il fait maintenant
+	bool         bPresent = true;                                // joueurs : connecte ou non. Toujours vrai pour un PNJ.
 };
 
 // =====================================================================
@@ -172,12 +206,13 @@ struct FNpcRecord
 	VOXELAISIMULATIONMODULE_API FNpcSkill* FindSkill(FSkillId Skill);
 };
 
-// Sauvegarde / rechargement (critere de sortie de la phase A).
+// Sauvegarde / rechargement.
 // Une seule fonction par type sert aux deux sens : l'ordre des champs est donc identique.
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcNeed& Need);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcIdentity& Identity);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcSkill& Skill);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcItemStack& Stack);
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcActivity& Activity);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcState& State);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FNpcRecord& Record);
 

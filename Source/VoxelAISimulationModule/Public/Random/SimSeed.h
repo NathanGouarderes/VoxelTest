@@ -44,6 +44,9 @@ enum class ESeedDomain : uint64
 	Event = 5,   // graine d'un evenement, derivee de son Seq
 	Newborn = 6,   // graine d'un enfant ne pendant la simulation, derivee de son Id
 	InitSchedule = 7,   // programmation initiale de la vie d'un habitant genere
+	JobAssignment = 8,   // attribution initiale des metiers (Phase A)
+	DailyLifeStart  = 9,     // premiere activite de chaque PNJ a l'allumage
+	PlayerCharacter = 10,    // graine d'un dossier joueur
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 
@@ -61,6 +64,7 @@ enum class ESeedPurpose : uint64
 	Skills      = 8,
 	HouseholdStructure = 9,
 	Death = 10,
+	DailyHabits = 11,        // habitudes personnelles (heure de lever...)
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

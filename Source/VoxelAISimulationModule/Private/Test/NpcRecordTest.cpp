@@ -36,6 +36,20 @@ namespace
 			R.Identity.FirstNameIndex = (uint16)Rng.RandRange(0, 999);
 			R.Identity.FamilyNameIndex = (uint16)Rng.RandRange(0, 999);
 			R.Identity.AdultHeightCm = (uint16)Rng.RandRange(150, 205);
+			R.Identity.Kind = (i % 7 == 0) ? ENpcKind::PlayerCharacter : ENpcKind::Npc;
+			R.State.bPresent = (i % 5 != 0);                       // 1 sur 5 absent
+			if (i % 4 != 0)                                        // 3 sur 4 ont une activite ; les autres gardent None
+			{
+				FNpcActivity& Activity = R.State.Activity;
+				Activity.Type = (ENpcActivity)Rng.RandRange(1, (int32)ENpcActivity::Count - 1);   // jamais None
+				Activity.From.Value = (uint32)Rng.RandRange(1, 400);
+				Activity.Location.Value = (uint32)Rng.RandRange(1, 400);
+				Activity.Start = TestNow - Rng.RandRange(0, 3600);
+				Activity.Arrive = Activity.Start + Rng.RandRange(0, 1800);
+				Activity.End = Activity.Arrive + Rng.RandRange(900, 8 * 3600);
+				Activity.Partner.Value = (i % 3 == 0) ? (uint32)Rng.RandRange(1, Count) : 0u;
+				Activity.EndEventSeq = 5'000'000'000ull + (uint64)i;   // > 2^32 : une troncature 32 bits serait vue
+			}
 			if (i >= 10)                                         // des parents parmi les dossiers deja crees
 			{
 				R.Identity.Father.Value = (uint32)Rng.RandRange(1, i);
@@ -115,6 +129,19 @@ namespace
 		}
 		return (A.Num() == B.Num()) ? INDEX_NONE : Common;       // tailles differentes : ecart a la fin du plus court
 	}
+
+	// Vrai si les deux activites sont identiques, champ par champ.
+	bool SameActivity(const FNpcActivity& A, const FNpcActivity& B)
+	{
+		return A.Type == B.Type
+			&& A.From == B.From
+			&& A.Location == B.Location
+			&& A.Start == B.Start
+			&& A.Arrive == B.Arrive
+			&& A.End == B.End
+			&& A.Partner == B.Partner
+			&& A.EndEventSeq == B.EndEventSeq;
+	}
 }
 
 // Nom dans l'outil de test : VoxelSim > Npc > SaveRoundTrip
@@ -139,6 +166,19 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNpcSaveRoundTripTest, "VoxelSim.Npc.SaveRoundT
 	}
 	TestTrue(TEXT("La population contient des morts"), NumDead > 0);
 	TestTrue(TEXT("La population contient des fractions non nulles"), NumNonZeroFractions > 0);
+
+	int32 NumPlayers = 0;
+	int32 NumAbsent = 0;
+	int32 NumBigSeq = 0;
+	for (const FNpcRecord& R : Original)
+	{
+		NumPlayers += (R.Identity.Kind == ENpcKind::PlayerCharacter) ? 1 : 0;
+		NumAbsent += R.State.bPresent ? 0 : 1;
+		NumBigSeq += (R.State.Activity.EndEventSeq > 0xFFFFFFFFull) ? 1 : 0;
+	}
+	TestTrue(TEXT("La population contient des personnages joueurs"), NumPlayers > 0);
+	TestTrue(TEXT("La population contient des absents"), NumAbsent > 0);
+	TestTrue(TEXT("La population contient des Seq au-dela de 32 bits"), NumBigSeq > 0);
 
 	// ---------------- ETAPE 2 : sauvegarde A ----------------
 	TArray<uint8> BytesA;
@@ -189,6 +229,29 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNpcSaveRoundTripTest, "VoxelSim.Npc.SaveRoundT
 			TestEqual(TEXT("Besoin identique dans 10 h"),
 				L.Needs[n].ValueAt(TestNow + 10 * SimTime::Hour),
 				O.Needs[n].ValueAt(TestNow + 10 * SimTime::Hour));
+		}
+	}
+
+	// Les nouveaux champs, sur TOUS les dossiers : la comparaison des octets ne verrait pas un oubli.
+	for (int32 i = 0; i < Original.Num(); ++i)
+	{
+		const FNpcRecord& O = Original[i];
+		const FNpcRecord& L = Reloaded[i];
+		if (L.Identity.Kind != O.Identity.Kind)
+		{
+			AddError(FString::Printf(TEXT("Dossier %d : Kind non conserve"), i));
+			break;                                               // une erreur suffit pour diagnostiquer
+		}
+		if (L.State.bPresent != O.State.bPresent)
+		{
+			AddError(FString::Printf(TEXT("Dossier %d : bPresent non conserve"), i));
+			break;
+		}
+		if (!SameActivity(L.State.Activity, O.State.Activity))
+		{
+			AddError(FString::Printf(TEXT("Dossier %d : activite non conservee (Seq %llu -> %llu)"),
+				i, O.State.Activity.EndEventSeq, L.State.Activity.EndEventSeq));
+			break;
 		}
 	}
 

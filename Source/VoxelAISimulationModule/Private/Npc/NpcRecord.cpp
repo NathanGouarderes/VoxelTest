@@ -21,6 +21,7 @@ namespace
 		Initial = 0,                                             // version 0 : format actuel
 		// AjoutXxx,                                             // une ligne par evolution du format, toujours AVANT LatestPlusOne
 		LatestPlusOne,
+		NpcPlayersAndActivity,
 		Latest = LatestPlusOne - 1                               // se met a jour tout seul
 	};
 
@@ -176,6 +177,19 @@ FArchive& operator<<(FArchive& Ar, FNpcNeed& Need)
 	return Ar;
 }
 
+FArchive& operator<<(FArchive& Ar, FNpcActivity& Activity)
+{
+	SerializeEnum(Ar, Activity.Type);
+	Ar << Activity.Location;
+	Ar << Activity.Start;
+	Ar << Activity.From;
+	Ar << Activity.Arrive;
+	Ar << Activity.End;
+	Ar << Activity.Partner;
+	Ar << Activity.EndEventSeq;
+	return Ar;
+}
+
 FArchive& operator<<(FArchive& Ar, FNpcIdentity& Identity)
 {
 	Ar << Identity.Id;                                           // operateur de TSimId : son entier
@@ -190,6 +204,7 @@ FArchive& operator<<(FArchive& Ar, FNpcIdentity& Identity)
 	Ar << Identity.Mother;
 	SerializeFixed(Ar, Identity.Personality);
 	Ar << Identity.AppearanceSeed;
+	Ar << Identity.Kind;
 	return Ar;
 }
 
@@ -226,6 +241,8 @@ FArchive& operator<<(FArchive& Ar, FNpcState& State)
 	Ar << State.Stacks;
 	Ar << State.UniqueItems;
 	Ar << State.Ambition;
+	Ar << State.Activity;
+	Ar << State.bPresent;
 	return Ar;
 }
 

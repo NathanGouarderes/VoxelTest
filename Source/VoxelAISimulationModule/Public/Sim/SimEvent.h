@@ -9,6 +9,8 @@ enum class ESimEventType : uint8
 	Death           = 0,   // Primary meurt
 	MarriageAttempt = 1,   // Primary cherche un conjoint
 	Birth           = 2,   // Primary = mere, Secondary = pere
+	Housekeeping    = 3,   // menage annuel : aucun personnage
+	ActivityEnd = 4,       // Primary = le PNJ. Valide seulement si Seq == State.Activity.EndEventSeq.
 	Count
 };
 
