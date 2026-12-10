@@ -1,5 +1,6 @@
 #include "../../Public/Structs/FTerrainGenerator.h"
 #include "../../Public/DebugMacro.h"
+#include "../../Public/Structs/FCaveNoiseBound.h"
 
 // Liste des Id des minerais : 
  
@@ -150,6 +151,26 @@ void FTerrainGenerator::Reconfigure()
 
 float FTerrainGenerator::ComputeHeight(float WorldX, float WorldY) const
 {
+    uint8 Surface = 0;
+    return ComputeHeightAndSurface(WorldX, WorldY, Surface);
+}
+
+float FTerrainGenerator::ComputeHeightAndSurface(float WorldX, float WorldY, uint8& OutSurfaceMaterial) const
+{
+    OutSurfaceMaterial = 0;
+    const float Natural = ComputeNaturalHeight(WorldX, WorldY);
+    if (!CachedRaw || !CachedRaw->Zones.IsValid())
+    {
+        return Natural;
+    }
+    // Zones en coordonnees MONDE (pas celles deformees par le warp) : une ville reste ou on l'a posee.
+    const FTerrainZoneSample S = CachedRaw->Zones->Evaluate((double)WorldX, (double)WorldY, Natural);
+    OutSurfaceMaterial = S.SurfaceMaterial;
+    return S.Height;
+}
+
+float FTerrainGenerator::ComputeNaturalHeight(float WorldX, float WorldY) const
+{
     if (!CachedRaw)
     {
         return 0.0f;
@@ -259,7 +280,7 @@ float FTerrainGenerator::GetMaxPossibleHeight() const
     }
     const FTerrainConfig& C = *CachedRaw;
 
-    // 1) Base maximale : même choix que ComputeHeight (spline si valide, sinon BaseHeight).
+    // 1) Base maximale : mÃªme choix que ComputeHeight (spline si valide, sinon BaseHeight).
     float Max = static_cast<float>(C.Global.BaseHeight);
     if (GetBaseSpline())
     {
@@ -271,10 +292,17 @@ float FTerrainGenerator::GetMaxPossibleHeight() const
     }
 
     // 2) Chaque couche ajoute au plus |Amplitude * Weight| :
-    //    bruit dans [-1, 1], masque et champ de contrôle remappé dans [0, 1].
+    //    bruit dans [-1, 1], masque et champ de contrÃ´le remappÃ© dans [0, 1].
     for (const FTerrainLayer& L : C.Layers)
     {
         Max += FMath::Abs(L.Amplitude * L.Weight);
+    }
+
+    // 3) Une zone ne fait que melanger le terrain avec SA cible (plateau, chemin) ou creuser (lit) :
+    //    l'altitude finale reste <= max(naturel, plus haute cible imposee).
+    if (C.Zones.IsValid())
+    {
+        Max = FMath::Max(Max, C.Zones->GetMaxImposedZ());
     }
     return Max;
 }
@@ -299,7 +327,7 @@ uint8 FTerrainGenerator::OreIdAt(uint32 h, int32 Depth, int32 gx, int32 gy, int3
     else { Id = 13; MinDepth = 400; MaxDepth = 1500; }  // or
 
     // Hors de SA bande : la cellule ne produit rien. Ce rejet est frequent et
-    // VOULU — c'est ce qui rend l'or rare en plus de son tirage a 7%.
+    // VOULU â€” c'est ce qui rend l'or rare en plus de son tirage a 7%.
     if (Depth < MinDepth || Depth > MaxDepth) return 0;
 
     // Seul appel de bruit 3D de toute la chaine minerai.
@@ -309,7 +337,7 @@ uint8 FTerrainGenerator::OreIdAt(uint32 h, int32 Depth, int32 gx, int32 gy, int3
     return Id;
 }
 
-// Diagnostic : percentiles des champs de contrôle et de la hauteur finale sur une grande zone.
+// Diagnostic : percentiles des champs de contrÃ´le et de la hauteur finale sur une grande zone.
 // Exemple : DebugLogStats(500000, 1000) => 100 km x 100 km au pas de 100 m.
 void FTerrainGenerator::DebugLogStats(int32 HalfExtentVoxels, int32 StepVoxels) const
 {
@@ -343,7 +371,7 @@ void FTerrainGenerator::DebugLogStats(int32 HalfExtentVoxels, int32 StepVoxels) 
             const float X = (float)(-HalfExtentVoxels + ix * StepVoxels);
             const float Y = (float)(-HalfExtentVoxels + iy * StepVoxels);
 
-            // Même warp que ComputeHeight : on mesure ce qui est réellement échantillonné.
+            // MÃªme warp que ComputeHeight : on mesure ce qui est rÃ©ellement Ã©chantillonnÃ©.
             float SX = X;
             float SY = Y;
             if (C.Global.WarpStrength > 0.0f)
@@ -400,7 +428,7 @@ void FTerrainGenerator::DebugLogStats(int32 HalfExtentVoxels, int32 StepVoxels) 
     LogPercentiles(TEXT("Hauteur (voxels)"), Heights);
 }
 
-uint8 FTerrainGenerator::MaterialIdAt(float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD) const
+uint8 FTerrainGenerator::MaterialIdAt(float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride) const
 {
     if (!CachedRaw) return 0;
 
@@ -411,6 +439,12 @@ uint8 FTerrainGenerator::MaterialIdAt(float Province, float Height, int32 gx, in
     const int32 Depth = FMath::FloorToInt(Height) - gz;
 
     int32 Step = 1 << LOD;
+
+    // 1b) Surface imposee par une zone (chemin de terre, pave...) : remplace herbe, sable et terre.
+    if (SurfaceOverride != 0 && Depth < 4 * Step)
+    {
+        return SurfaceOverride;
+    }
 
     // 2) Couches superficielles. AVANT les filons : pas de minerai dans l'herbe.
     if (Depth < Step) return (gz <= WorldGlobalSettings.SeaLevel) ? 2 : 1;   // sable / herbe
@@ -448,13 +482,26 @@ float FTerrainGenerator::CaveNoiseAt(float gx, float gy, float gz) const
     {
         return 0.0f;
     }
-    const float CaveFrequency = CachedRaw->Global.CaveFrequency;
-    return CaveNoiseInst.GetNoise(gx * CaveFrequency, gy * CaveFrequency, gz * CaveFrequency);
+    // La frequence est DEJA dans l'instance (SetFrequency dans Reconfigure) : on ne la reapplique pas.
+    // Avant : GetNoise(g * CaveFrequency) -> frequence reelle = CaveFrequency^2 (bug corrige le 02/12).
+    return CaveNoiseInst.GetNoise(gx, gy, gz);
 }
 
 float FTerrainGenerator::GetCaveThreshold() const
 {
     return CachedRaw ? CachedRaw->Global.CaveThreshold : 0.0f;
+}
+
+bool FTerrainGenerator::IsBoxCaveFree(const double MinVoxel[3], const double MaxVoxel[3]) const
+{
+    if (!CachedRaw)
+    {
+        return false;   // pas de config : on ne prouve rien
+    }
+    // Memes parametres que Reconfigure (CaveNoiseInst : graine MasterSeed, Perlin, frequence CaveFrequency)
+    // et que CaveNoiseAt (GetNoise(g) : la frequence est appliquee UNE fois, par l'instance).
+    const FWorldGlobalSettings& G = CachedRaw->Global;
+    return VoxelCaveBound::IsVoxelBoxCaveFree(G.MasterSeed, G.CaveFrequency, G.CaveThreshold, MinVoxel, MaxVoxel);
 }
 
 float FTerrainGenerator::ComputeLayerPresence(int32 LayerIndex, float SX, float SY,

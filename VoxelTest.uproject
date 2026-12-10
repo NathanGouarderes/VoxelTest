@@ -31,7 +31,12 @@
 			"Name": "VoxelAISimulationModule",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"
-		}
+		},
+		{
+			"Name": "VoxelHydroModule",
+			"Type": "Runtime", 
+			"LoadingPhase": "Default"
+		},
 	],
 	"Plugins": [
 		{

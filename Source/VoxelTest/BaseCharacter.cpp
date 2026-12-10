@@ -12,6 +12,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "../VoxelModule/Public/DebugMacro.h"
 #include "InputActionValue.h"
+#include "../VoxelHydroModule/Public/UWaterCanonComponent.h"
 
 // Sets default values
 ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer.SetDefaultSubobjectClass<UKiCharacterMovement>(
@@ -28,6 +29,7 @@ ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer) : Su
 	WebComponent = CreateDefaultSubobject<UKiWebComponent>(TEXT("KiWebComponent"));
 	MeleeComponent = CreateDefaultSubobject<UMeleeComponent>(TEXT("MeleeComponent"));
 	VoxelBodyComponent = CreateDefaultSubobject<UVoxelBodyComponent>(TEXT("VoxelBodyComponent"));
+	WaterCanonComponent = CreateDefaultSubobject<UWaterCanonComponent>(TEXT("WaterCanonComponent"));
 }
 
 // Called when the game starts or when spawned
@@ -48,7 +50,7 @@ void ABaseCharacter::BeginPlay()
 	}
 
 	auto* SubSystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
-	if (!SubSystem || !DefaultMappingContext || !KiWebMappingContext || !MeleeMappingContext)
+	if (!SubSystem || !DefaultMappingContext || !KiWebMappingContext || !MeleeMappingContext || !MagicMappingContext)
 	{
 		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::BeginPlay() --> Subsystem ou IMC manquant"));
 		return;
@@ -57,6 +59,7 @@ void ABaseCharacter::BeginPlay()
 	SubSystem->AddMappingContext(DefaultMappingContext, 0);
 	SubSystem->AddMappingContext(KiWebMappingContext, 0);
 	SubSystem->AddMappingContext(MeleeMappingContext, 1);
+	SubSystem->AddMappingContext(MagicMappingContext, 1);
 
 }
 
@@ -116,6 +119,16 @@ void ABaseCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 	else
 	{
 		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::SetupPlayerInputComponent --> PunchRightArmAction ou  MeleeComponent non assignee dans le Blueprint"));
+	}
+	if (WaterCanonComponent)
+	{
+		EIC->BindAction(WaterCanonAction, ETriggerEvent::Started, this, &ABaseCharacter::OnWaterCanonPressed);
+		EIC->BindAction(WaterCanonAction, ETriggerEvent::Completed, this, &ABaseCharacter::OnWaterCanonReleased);
+		EIC->BindAction(WaterCanonAction, ETriggerEvent::Canceled, this, &ABaseCharacter::OnWaterCanonReleased);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::SetupPlayerInputComponent --> WaterCanonComponent ou  MeleeComponent non assignee dans le Blueprint"));
 	}
 
 	if (FireKiWebLeftArmAction)
@@ -354,4 +367,14 @@ void ABaseCharacter::GotoPeak()
 	{
 		Cast<AChunckManager>(Found[0])->GotoPeak();
 	}
+}
+
+void ABaseCharacter::OnWaterCanonPressed()
+{
+	if (WaterCanonComponent) { WaterCanonComponent->RequestStartFiring(); }
+}
+
+void ABaseCharacter::OnWaterCanonReleased()
+{
+	if (WaterCanonComponent) { WaterCanonComponent->RequestStopFiring(); }
 }

@@ -21,6 +21,17 @@ struct FClipmapDesiredRequest
     TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe> Config;
     TArray<FIntVector> EditedChunks0;  // chunks LOD0 qui portent une edition PONCTUELLE (calque)
     TSharedPtr<const FVoxelBrushIndex, ESPMode::ThreadSafe> BrushIndex;   // pinceaux (instantane)
+
+    /** Grottes : un chunk plein par la hauteur n'est retire que s'il est PROUVE sans grotte, quand il est
+     *  a moins de CaveViewVoxels du joueur (distance de Chebyshev) ou a moins de CaveSkinChunks couches
+     *  de la surface (entrees de grottes visibles de loin). Ailleurs, la roche reste retiree sans preuve.
+     *  bCaveAware = false : ancien comportement (tout chunk plein par la hauteur est retire). */
+    bool   bCaveAware = true;
+    double CaveViewVoxels = 1500.0;
+    int32  CaveSkinChunks = 0;
+
+    /** Zones d'influence changees depuis le build precedent : colonnes a recalculer, tous niveaux (voxels XY). */
+    TArray<FTerrainZoneRect> PurgeColumnRects;
 };
 
 struct FClipmapLevelStats
@@ -30,6 +41,8 @@ struct FClipmapLevelStats
     int32 CulledAir = 0;         // elimines : entierement au-dessus de la surface
     int32 CulledSolid = 0;       // elimines : entierement sous la surface
     int32 ForcedByEdit = 0;      // gardes d'office a cause d'une edition
+    int32 KeptCave = 0;          // gardes : sous la surface, mais grotte possible
+    int32 CaveTests = 0;         // preuves de grotte calculees PENDANT ce build
     int32 NonEmptyColumns = 0;   // colonnes avec au moins un chunk garde (k = Kept / NonEmptyColumns)
     int32 ColumnsComputed = 0;   // colonnes calculees PENDANT ce build
     int32 ColumnsCached = 0;     // taille du cache apres le build
@@ -77,5 +90,6 @@ public:
 private:
     FTerrainGenerator Generator;
     TArray<TMap<FIntPoint, FColumnBounds>> ColumnCachePerLevel;   // index = niveau
+    TArray<TMap<FIntVector, bool>> CaveFreePerLevel;               // index = niveau : chunk -> prouve sans grotte
     TSet<FClipChunkKey> Current;   // ensemble du dernier build REUSSI : base du diff
 };

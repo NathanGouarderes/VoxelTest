@@ -85,6 +85,7 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
     if (Req.bResetColumnCache)
     {
         ColumnCachePerLevel.Reset();   // fait ICI, sur le thread du build : aucune course
+        CaveFreePerLevel.Reset();      // meme grille de chunks par niveau : memes regles
     }
 
     const int32 R = Req.Radius;
@@ -95,6 +96,14 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
     {
         ColumnCachePerLevel.SetNum(Req.NumLevels);   // garde les niveaux existants
     }
+    if (CaveFreePerLevel.Num() != Req.NumLevels)
+    {
+        CaveFreePerLevel.SetNum(Req.NumLevels);
+    }
+    // Position du joueur en voxels LOD0 (centre de son chunk) : distance de vue des grottes.
+    const double PlayerVoxel[3] = {
+        ((double)Req.PlayerChunk0.X + 0.5) * CS, ((double)Req.PlayerChunk0.Y + 0.5) * CS, ((double)Req.PlayerChunk0.Z + 0.5) * CS };
+    TArray<FIntVector> CavePending;
     Out.KeptPerLevel.SetNum(Req.NumLevels);
     Out.Stats.SetNum(Req.NumLevels);
 
@@ -103,6 +112,30 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
     TArray<FColumnBounds> Computed;
     TSet<FIntVector> EditedAtLevel;
     TSet<FIntPoint> NonEmpty;
+
+    // Zones changees : colonnes touchees oubliees, A TOUS LES NIVEAUX (meme ceux sautes ce build :
+    // leur cache resservira quand le joueur ralentira). Colonne = echantillons -1 .. CS au pas du niveau.
+    if (Req.PurgeColumnRects.Num() > 0)
+    {
+        for (int32 Level = 0; Level < ColumnCachePerLevel.Num(); ++Level)
+        {
+            const double LStep = (double)(1 << Level);
+            for (auto It = ColumnCachePerLevel[Level].CreateIterator(); It; ++It)
+            {
+                const FIntPoint& C = It.Key();
+                const double MinX = ((double)C.X * CS - 1.0) * LStep, MinY = ((double)C.Y * CS - 1.0) * LStep;
+                const double MaxX = ((double)C.X * CS + CS) * LStep, MaxY = ((double)C.Y * CS + CS) * LStep;
+                for (const FTerrainZoneRect& Rect : Req.PurgeColumnRects)
+                {
+                    if (Rect.Intersects(MinX, MinY, MaxX, MaxY))
+                    {
+                        It.RemoveCurrent();
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     for (int32 Level = 0; Level < Req.NumLevels; ++Level)
     {
@@ -129,6 +162,15 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
         {
             const FIntPoint& C = It.Key();
             if (C.X < OL.X || C.X >= OL.X + Side || C.Y < OL.Y || C.Y >= OL.Y + Side)
+            {
+                It.RemoveCurrent();
+            }
+        }
+        TMap<FIntVector, bool>& CaveCache = CaveFreePerLevel[Level];
+        for (auto It = CaveCache.CreateIterator(); It; ++It)
+        {
+            const FIntVector& C = It.Key();
+            if (C.X < OL.X || C.X >= OL.X + Side || C.Y < OL.Y || C.Y >= OL.Y + Side || C.Z < OL.Z || C.Z >= OL.Z + Side)
             {
                 It.RemoveCurrent();
             }
@@ -220,15 +262,78 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
                 if (bAir)
                 {
                     ++S.CulledAir;
+                    continue;
                 }
-                else
+
+                // Plein par la hauteur. Une grotte peut pourtant s'y trouver : on ne le retire sans preuve
+                // que s'il est loin du joueur ET profond (une grotte enfouie au loin ne se voit pas).
+                if (Req.bCaveAware)
                 {
-                    ++S.CulledSolid;
+                    const double BoxMin[3] = { ((double)C.X * CS - 1.0) * Step, ((double)C.Y * CS - 1.0) * Step, Bottom - Step };
+                    const double BoxMax[3] = { ((double)C.X * CS + CS) * Step, ((double)C.Y * CS + CS) * Step, Top + Step };
+                    double Dist = 0.0;   // Chebyshev, joueur -> boite, en voxels LOD0
+                    for (int32 Axis = 0; Axis < 3; ++Axis)
+                    {
+                        Dist = FMath::Max(Dist, FMath::Max(BoxMin[Axis] - PlayerVoxel[Axis], PlayerVoxel[Axis] - BoxMax[Axis]));
+                    }
+                    const bool bNear = Dist <= Req.CaveViewVoxels;
+                    const bool bSkin = !(Top + Step + (double)FMath::Max(0, Req.CaveSkinChunks) * ChunkHeightVoxels < (double)B.MinH);
+                    if (bNear || bSkin)
+                    {
+                        if (const bool* bFree = CaveCache.Find(C))
+                        {
+                            if (!*bFree)
+                            {
+                                Kept.Add(C);
+                                NonEmpty.Add(FIntPoint(C.X, C.Y));
+                                ++S.KeptCave;
+                                continue;
+                            }
+                        }
+                        else
+                        {
+                            CavePending.Add(C);   // preuve calculee en parallele apres la boucle
+                            continue;
+                        }
+                    }
                 }
+                ++S.CulledSolid;
                 continue;
             }
             Kept.Add(C);
             NonEmpty.Add(FIntPoint(C.X, C.Y));
+        }
+
+        // 6b) Preuves de grotte manquantes, en parallele : boite PADDEE (echantillons -1 .. CS, au pas du niveau).
+        if (CavePending.Num() > 0)
+        {
+            TArray<uint8> Free;
+            Free.SetNumZeroed(CavePending.Num());
+            const FTerrainGenerator& CaveGen = Generator;
+            ParallelFor(CavePending.Num(), [&CaveGen, &CavePending, &Free, Step, CS](int32 i)
+                {
+                    const FIntVector& C = CavePending[i];
+                    const double Mn[3] = { ((double)C.X * CS - 1.0) * Step, ((double)C.Y * CS - 1.0) * Step, ((double)C.Z * CS - 1.0) * Step };
+                    const double Mx[3] = { ((double)C.X * CS + CS) * Step, ((double)C.Y * CS + CS) * Step, ((double)C.Z * CS + CS) * Step };
+                    Free[i] = CaveGen.IsBoxCaveFree(Mn, Mx) ? 1 : 0;
+                });
+            S.CaveTests = CavePending.Num();
+            for (int32 i = 0; i < CavePending.Num(); ++i)
+            {
+                const FIntVector& C = CavePending[i];
+                CaveCache.Add(C, Free[i] != 0);
+                if (Free[i])
+                {
+                    ++S.CulledSolid;
+                }
+                else
+                {
+                    Kept.Add(C);
+                    NonEmpty.Add(FIntPoint(C.X, C.Y));
+                    ++S.KeptCave;
+                }
+            }
+            CavePending.Reset();
         }
 
         S.Kept = Kept.Num();

@@ -10,6 +10,6 @@ public class VoxelTestServerTarget : TargetRules
 		Type = TargetType.Server;
 		DefaultBuildSettings = BuildSettingsVersion.V7;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
-		ExtraModuleNames.Add("VoxelTest");
+		ExtraModuleNames.Add("VoxelHydroModule");
 	}
 }

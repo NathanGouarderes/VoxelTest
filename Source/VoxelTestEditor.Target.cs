@@ -12,5 +12,7 @@ public class VoxelTestEditorTarget : TargetRules
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		ExtraModuleNames.Add("VoxelTest");
 		ExtraModuleNames.Add("VoxelModuleEditor");
+		ExtraModuleNames.Add("VoxelHydroModule");
+
 	}
 }

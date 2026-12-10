@@ -5,6 +5,9 @@
 #include "KiWebComponent.h"
 #include "DebugMacro.h"
 
+// PerformMovement, ApplyVoxelGroundGuard et GetChunkManager : deplaces dans UVoxelCharacterMovementComponent
+// (VoxelModule), pour que les PNJ aient le meme sol que les joueurs.
+
 void UKiCharacterMovement::BeginPlay()
 {
 	Super::BeginPlay();
@@ -14,12 +17,6 @@ void UKiCharacterMovement::BeginPlay()
 	{
 		UE_LOG(LogTemp, Error, TEXT("UKiCharacterMovement::BeginPlay() --> Pas de WebComp"));
 	}
-}
-
-void UKiCharacterMovement::PerformMovement(float DeltaTime)
-{
-	Super::PerformMovement(DeltaTime);
-	ApplyVoxelGroundGuard();
 }
 
 
@@ -120,60 +117,4 @@ void UKiCharacterMovement::UpdateCharacterStateBeforeMovement(float DeltaSeconds
 		SetMovementMode(MOVE_Custom, static_cast<uint8>(EKiMovementMode::Swinging));
 		NathanDebug(TEXT("Passage en balancement"));
 	}
-}
-
-void UKiCharacterMovement::ApplyVoxelGroundGuard()
-{
-	if (!UpdatedComponent || !CharacterOwner)
-	{
-		return;
-	}
-	AChunckManager* Manager = GetChunkManager();
-	if (!Manager)
-	{
-		return;
-	}
-
-	const float VoxelSizeCm = (float)Manager->VoxelSize;
-	const float HalfHeight = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	const FVector Location = UpdatedComponent->GetComponentLocation();
-
-	const FVector FeetCm(Location.X, Location.Y, Location.Z - HalfHeight + 1.0f);
-	FIntVector Voxel = Manager->WorldToVoxelGlobal(FeetCm);
-
-	uint8 MaterialId = 0;
-	if (!Manager->IsSolidWorld(Voxel, MaterialId))
-	{
-		return;
-	}
-	for (int32 i = 0; i < MaxGroundRecoveryVoxels; ++i)
-	{
-		Voxel.Z += 1;
-		if (!Manager->IsSolidWorld(Voxel, MaterialId))
-		{
-			const float GroundZCm = Voxel.Z * VoxelSizeCm;
-			const FVector Corrected(Location.X, Location.Y, GroundZCm + HalfHeight + 0.5f);
-			UpdatedComponent->SetWorldLocation(Corrected, false, nullptr, ETeleportType::TeleportPhysics);
-			if (Velocity.Z < 0.0f)
-			{
-				Velocity.Z = 0.0f;
-			}
-			return;
-		}
-	}
-
-}
-
-
-AChunckManager* UKiCharacterMovement::GetChunkManager()
-{
-	if (!ChunkManager.IsValid() && GetWorld())
-	{
-		for (TActorIterator<AChunckManager> It(GetWorld()); It; ++It)
-		{
-			ChunkManager = *It;
-			break;
-		}
-	}
-	return ChunkManager.Get();
 }

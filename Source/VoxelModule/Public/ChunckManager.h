@@ -19,13 +19,20 @@
 #include "Structs/FVoxelRayHit.h"
 #include "Structs/FDesiredSetBuilder.h"
 #include "Structs/FVoxelEditJournal.h"
+#include "Structs/FClipmapDesiredBuilder.h"
+#include "Structs/FClipmapChunkGen.h"
+#include "Structs/FVoxelBrushIndex.h"
+#include "Structs/FTerrainZoneJournal.h"
+#include "Structs/FRiverGenerator.h"
 #include "ChunckManager.generated.h"
 
 class ChunckGenWorker;
 class AVoxelWorld;
+class APawn;
 class FDesiredSetBuilder;
 
 class AClusterChunk;
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnBrushOpCommitted, const FVoxelBrushOp&);
 
 struct FPendingMeshRequest { FIntVector Coord; uint64 BrickMask = 0; };
 
@@ -130,6 +137,21 @@ struct FChunkPadSnapshot
 
 using FDesiredResultQueue = TQueue<FDesiredResult, EQueueMode::Mpsc>;
 
+/** Materiaux d'une colonne de voxels (sol analytique). 128 en ligne : pas d'allocation dans le cas courant. */
+using FVoxelColumnMaterials = TArray<uint8, TInlineAllocator<128>>;
+
+/** Cache d'UNE colonne pour le sol analytique : la hauteur et la province (le bruit 2D) ne sont
+ *  recalculees que si l'appelant change de colonne. Un par composant de mouvement. */
+struct FVoxelColumnCache
+{
+    bool  bValid = false;
+    int32 X = 0;
+    int32 Y = 0;
+    float Height = 0.0f;
+    float Province = 0.0f;
+    const void* ConfigKey = nullptr;   // une autre config = un autre terrain : cache invalide
+};
+
 UCLASS()
 class VOXELMODULE_API AChunckManager : public AActor
 {
@@ -166,7 +188,6 @@ public:
 
 	//void GenerateAsyncGreedyMeshForCluster(FIntVector Coord);
 	float GetNoise(float WorldX, float WorldY);
-	void InitNoise();
 	void MarkVisibilityClean();
 	bool ShouldRebuildVisibility() const;
 	bool ResolveVoxelWorldIfNeeded();
@@ -226,7 +247,11 @@ public:
 	uint8 SampleGlobalVoxelMaterialNoLock(int32 GX, int32 GY, int32 GZ);
 	//EClusterBuildResult BuildClusterPaddedVolume(FIntVector ClusterCoord, int32 LOD, TArray<FVoxelDataStructure>& OutVolume, TArray<uint8>& OutMask, int32& OutSX, int32& OutSY, int32& OutSZ);
 	static void GenerateGreedyMeshVolume(FChunckMeshData& OutMesh,
-		const TArray<FVoxelDataStructure>& Pad, const TArray<uint8>& MaskVol, int32 SX, int32 SY, int32 SZ, float EffectiveVoxelSize, const FVector3f& OriginOffset = FVector3f::ZeroVector);
+		const TArray<FVoxelDataStructure>& Pad, const TArray<uint8>& MaskVol, int32 SX, int32 SY, int32 SZ, float EffectiveVoxelSize, const FVector3f& OriginOffset = FVector3f::ZeroVector, int32* OutQuadCount = nullptr);
+	/** Meme visite greedy que GenerateGreedyMeshVolume, mais chaque quad est stocke compresse (64 bits) au lieu d'etre ecrit. */
+	static void GenerateGreedyQuadsPacked(const TArray<FVoxelDataStructure>& Pad, int32 SX, int32 SY, int32 SZ, TArray<uint64>& OutQuads);
+	/** Ecrit dans UN mesh les quads compresses de plusieurs chunks, chacun decale de son Offset. */
+	static void BuildMeshFromPackedQuads(FChunckMeshData& OutMesh, const TArray<FClipmapBlocPart>& Parts, float EffectiveVoxelSize, int32* OutQuadCount = nullptr);
 	EClusterDispatchResult TryDispatchClusterMesh(FIntVector ClusterCoord, int32 LOD);
 	void ApplyClusterVolumeMesh(FIntVector ClusterCoord, int32 LOD, FChunckMeshData&& MeshData);
 	bool AreClusterChunksAllSolidNoLock(const FIntVector& ChunkOrigin, int32 NbChunk, int32 LOD) const;
@@ -254,18 +279,81 @@ public:
 	float GetProceduralGroundZ(const FVector& Position);
 
 	bool IsSolidWorld(const FIntVector& VoxelGlobal, uint8& OutMaterialId);
+
+	// --- Pinceaux : l'index est la SOURCE DE VERITE (une copie par pinceau, quelle que soit sa taille)
+	TSharedPtr<FVoxelBrushIndex, ESPMode::ThreadSafe> BrushIndex;   // copie-sur-ecriture : les builds en vol gardent leur instantane
+	void CollectBrushOpsForChunk(const FIntVector& ChunkCoord, TArray<FVoxelBrushOp>& OutOps) const;
+	bool HasBrushOpTouchingChunk(const FIntVector& ChunkCoord, bool bAdditiveOnly) const;
+
+	// --- Sol analytique : le sol d'apres les DONNEES (generateur + pinceaux + editions), sans aucun mesh
+	/** Materiaux de la colonne (X, Y) pour Z dans [ZMin, ZMax]. Game thread. */
+	void ComputeColumnMaterials(int32 X, int32 Y, int32 ZMin, int32 ZMax, FVoxelColumnMaterials& OutMaterials, FVoxelColumnCache* Cache) const;
+
+	/** Sol sous un point. Point dans la roche : premiere case d'air au-dessus (au plus MaxUpVoxels).
+	 *  Point dans l'air : premier voxel plein en dessous (au plus MaxDownVoxels). OutGroundZCm = dessus du voxel plein. */
+	UFUNCTION(BlueprintCallable, Category = "Voxel | Sol")
+	bool FindVoxelGroundZ(const FVector& WorldCm, int32 MaxUpVoxels, int32 MaxDownVoxels, float& OutGroundZCm) const;
+
+	/** Meme chose, avec le cache de colonne de l'appelant ; bOutStartSolid dit si le point etait dans la roche. */
+	bool FindVoxelGroundZCached(const FVector& WorldCm, int32 MaxUpVoxels, int32 MaxDownVoxels, float& OutGroundZCm,
+		FVoxelColumnCache* Cache, bool* bOutStartSolid) const;
 	bool VoxelRaycast(const FVector& OriginCm, const FVector& Dir, float RangeCm, FVoxelRayHit& OutHit);
 
 	FColumnBounds GetColumnBounds(const FIntPoint& ColumnPoint);
 	TMap<FIntPoint, FColumnBounds> ColumnBoundsCache;
+	const TArray<FRiverTrace>& GetGeneratedRivers() const { return GeneratedRivers; }
+
+	/** Outils de debug des rivieres (definis dans ChunckManagerRivers.cpp). */
+	void DebugRiverProbe() const;
+	void DebugRiverTrace(bool bApply);
+	void DebugRiverDraw(float RadiusKm, float DurationS) const;
+	void DebugRiverInfo() const;
+	void DebugRiverBench(int32 Runs) const;
+	void DebugRiverSelfTest() const;
+	void DebugGoToRiver(int32 RiverIndex);
+
+	/** Construit un composant RMC par ruban a partir de GeneratedRivers. Game thread. Rien sur un serveur dedie. */
+	void BuildRiverWater();
+	/** Detruit les composants d'eau existants. */
+	void ClearRiverWater();
 	UFUNCTION(Exec)
 	void MeshTrees(float Radius);
 
 	UFUNCTION(Exec)
 	void GotoPeak();
 
+	// --- Eau des rivieres (rubans de surface) ---
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres")
+	bool bRiverWater = true;
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres")
+	TObjectPtr<UMaterialInterface> RiverWaterMaterial;
+
+	/** Marge cachee sous la berge, en m : garantit que le bord de l'eau touche le terrain. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres", meta = (ClampMin = "0.0"))
+	float RiverWaterBankMarginM = 1.0f;
+
+	/** Longueur d'une repetition de texture le long de la riviere, en m. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres", meta = (ClampMin = "0.1"))
+	float RiverWaterUVTileM = 10.0f;
+
+	/** UPROPERTY obligatoire : sinon le ramasse-miettes ne voit pas la reference et detruit les composants. */
+	UPROPERTY()
+	TArray<TObjectPtr<URealtimeMeshComponent>> RiverWaterComponents;
+
+	// --- Rivieres de la generation du monde ---
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres")
+	bool bGenerateRivers = false;
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres")
+	FRiverParams RiverParams;
+
+	/** Pas de UPROPERTY : recalcules a l'identique sur chaque machine, ni sauvegardes ni repliques. */
+	TArray<FRiverTrace>  GeneratedRivers;
+	TArray<FTerrainZone> GeneratedZones;
+
 	UPROPERTY(EditAnywhere, Category = "Voxel | World")
-	int32 MasterWorldSeed = 1337;
+	int32 MasterWorldSeed = 1338;
 	double FillStartTime = 0.0;
 	bool   bFillLogged = false;
 	UPROPERTY(EditAnywhere, Category = "Voxel | Debug")
@@ -285,8 +373,341 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap")
 	bool bUseDebugBoxClipMap = false;
-	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap")
+
+	/** Etat d'execution (derniere origine de chaque niveau) : PAS un reglage, donc pas de UPROPERTY. */
 	TArray<FIntVector> LastClipMapOrigins;
+
+	// ===================== Clipmap =====================
+
+	/** Calcule l'ensemble desire et DESSINE les boites de debug. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap")
+	bool bUseClipmapDesiredDebug = false;
+
+	/** Niveau dont on dessine les boites (-1 = aucun dessin). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "-1"))
+	int32 ClipMapDebugLevel = 1;
+
+	/** Periode des logs CLIP DEBIT / CLIP JOBS, en secondes. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "0.1"))
+	float ClipmapRateLogPeriod = 1.0f;
+
+	/** Genere et AFFICHE les chunks de clipmap (visuel seul, sans collision). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap")
+	bool bUseClipmapRender = false;
+
+	/** Niveaux affiches. Changer en cours de jeu : desactiver puis reactiver le rendu. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "0"))
+	int32 ClipmapRenderMinLevel = 1;
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "0"))
+	int32 ClipmapRenderMaxLevel = 31;
+
+	/** Jobs de generation en parallele (= nombre de generateurs alloues a l'activation). 0 = auto (coeurs).
+	 *  Un slot ne sert qu'UN job par frame (le resultat est lu a la frame suivante) : debit max = slots x FPS.
+	 *  Avec 6 slots a 50 FPS : 300 jobs/s, ce que tes logs montraient (attente ~3000 jobs). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "0"))
+	int32 ClipmapMaxJobsInFlight = 0;
+
+	/** Nombre de slots effectif (ClipmapMaxJobsInFlight, ou les coeurs si 0). */
+	int32 GetClipmapJobSlots() const;
+
+	/** Meshes appliques au plus par frame (cout game thread). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "1"))
+	int32 ClipmapMaxApplyPerFrame = 32;
+
+	/** Duree max (s) pendant laquelle un chunk retire reste affiche en attendant ses remplacants. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "0.0"))
+	float ClipmapReleaseTimeout = 8.0f;
+
+	/** Releases verifiees au plus par frame (cout game thread). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap", meta = (ClampMin = "1"))
+	int32 ClipmapReleaseChecksPerFrame = 512;
+
+	// --- Niveau le plus fin adaptatif a la vitesse
+
+	/** Le niveau le plus fin affiche depend de la vitesse (loi : v_max(L) = capacite * S_L / (96 k)). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse")
+	bool bClipmapSpeedAdaptive = true;
+
+	/** >= 0 : force le niveau le plus fin affiche (test). -1 : automatique. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "-1"))
+	int32 ClipmapForcedFinestLevel = -1;
+
+	/** Constante de temps du lissage de la vitesse, en secondes. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.05"))
+	float ClipmapSpeedSmoothing = 0.5f;
+
+	/** Au-dela (m/s, sur UNE frame), le deplacement est une teleportation, pas une vitesse : ignore.
+	 *  0 = desactive. Les teleportations du code (spawn, GotoPeak) appellent NotifyPawnTeleported. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.0"))
+	float ClipmapTeleportSpeed = 5000.0f;
+
+	/** A appeler apres toute teleportation (transmission instantanee...) : le saut ne compte pas comme une vitesse. */
+	UFUNCTION(BlueprintCallable, Category = "Voxel | Clipmap")
+	void NotifyPawnTeleported();
+
+	/** On passe au niveau plus grossier des que v > v_max * cette marge. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ClipmapCoarsenMargin = 0.9f;
+
+	/** On revient au niveau plus fin seulement si v < v_max(fin) * cette marge... */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ClipmapRefineMargin = 0.6f;
+
+	/** ... pendant au moins ce temps, en secondes. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.0"))
+	float ClipmapRefineDelay = 1.0f;
+
+	/** Valeurs utilisees tant que rien n'est mesure. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.01"))
+	float ClipmapDefaultChunkCostMs = 2.0f;
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.5"))
+	float ClipmapDefaultK = 2.0f;
+
+	// --- Ensemble desire
+	void UpdateClipmapDesiredDebug();
+	void ProcessClipmapResults();
+	bool LaunchClipmapBuild(const FIntVector& P0, int32 NumLevels, int32 OpCount);
+	void TickClipmapRateLog(const FVector& PlayerPos, int32 NumLevels);
+
+	TSharedPtr<FClipmapDesiredBuilder, ESPMode::ThreadSafe> ClipmapBuilder;
+	TSharedPtr<FClipmapResultQueue, ESPMode::ThreadSafe>    ClipmapResultQueue;
+	FClipmapDesiredResult ClipmapDesired;          // dernier resultat APPLIQUE
+	TArray<FIntVector> ClipmapRequestedOrigins;    // origines du dernier build LANCE
+	int32 ClipmapRequestedRadius = INDEX_NONE;
+	int32 ClipmapRequestedOpCount = INDEX_NONE;    // nombre de pinceaux au dernier build LANCE
+	bool  bClipmapBuildInFlight = false;
+	int32 NextClipmapRequestId = 1;
+	int32 ClipmapAppliedCount = 0;
+
+	// --- Rendu
+	void SetClipmapRenderEnabled(bool bEnable);
+	bool IsClipmapLevelRendered(int32 Level) const;
+	void OnClipmapChunkAdded(const FClipChunkKey& Key);
+	void OnClipmapChunkRemoved(const FClipChunkKey& Key, double Now);
+	int32 RefreshClipmapBrushOps();
+	void MarkClipmapDirtyForOp(const FVoxelBrushOp& Op);
+
+	// ------------------------------------------------------------------------
+	//  Zones d'influence (plateaux, chemins, lits de riviere) : voir FTerrainZones.h
+	// ------------------------------------------------------------------------
+	/** Zones nees en jeu (ville fondee, route, tests) : journal REPLIQUE, le serveur est le seul ecrivain. */
+	UPROPERTY(Replicated)
+	FTerrainZoneJournal ZoneJournal;
+
+	/** Ajoute une zone, ou remplace celle de meme Id (Id <= 0 : un Id neuf est attribue).
+	 *  SERVEUR seulement. Retourne l'Id, 0 si refusee (zone invalide ou pas d'autorite). */
+	int32 AddTerrainZone(FTerrainZone Zone);
+	/** Retire une zone par Id. SERVEUR seulement. */
+	bool RemoveTerrainZone(int32 ZoneId);
+	/** Retire toutes les zones du journal. SERVEUR seulement. */
+	void ClearTerrainZones();
+	const TArray<FTerrainZone>& GetTerrainZones() const { return TerrainZones; }
+
+	/** Tests (commandes Voxel.Zone.*) : posent une zone sous / devant le premier joueur. */
+	void DebugAddPlateauAtPlayer(float RadiusMeters, float FalloffMeters);
+	void DebugAddPathFromPlayer(float LengthMeters, float WidthMeters);
+	void DebugAddRiverFromPlayer(float LengthMeters, float WidthMeters, float DepthMeters);
+	void DebugListZones() const;
+	void DebugSurveyTerrain(int32 PointsPerSide, float SpacingMetters) const;
+
+	/** Chunks LOD0 a regenerer apres un changement de zones, au plus N demarrages par frame. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Zones", meta = (ClampMin = "1"))
+	int32 ZoneRegenPerFrame = 256;
+
+	void OnZoneJournalChanged();                       // client : ligne recue -> reconstruction au Tick
+	void RebuildZonesFromJournal();                    // journal -> liste -> ApplyTerrainZoneList
+	void ApplyTerrainZoneList(const TArray<FTerrainZone>& NewList);
+	void ProcessZoneRegen();
+	void MarkClipmapDirtyForRect(const FTerrainZoneRect& Rect);
+
+	TArray<FTerrainZone> TerrainZones;                 // liste appliquee (serveur ET clients)
+	bool  bZoneJournalDirty = false;
+	int32 NextZoneId = 1;
+	int32 ZoneVersion = 0;                             // +1 a chaque changement : relance la clipmap
+	int32 ClipmapRequestedZoneVersion = 0;
+	TArray<FTerrainZoneRect> PendingDesiredPurge;      // colonnes a oublier au prochain ensemble desire
+	TArray<FTerrainZoneRect> PendingClipmapPurge;      // ... au prochain build de la clipmap
+	TSet<FIntVector> ZoneRegenPending;                 // chunks LOD0 charges a regenerer
+	/** Anciennes configs gardees en vie : un cache compare des ADRESSES de config ; une adresse liberee
+	 *  puis reutilisee par une nouvelle config ferait croire a un cache valide (probleme ABA). */
+	TArray<TSharedPtr<FTerrainConfig, ESPMode::ThreadSafe>> RetiredTerrainConfigs;
+	void SortClipmapPending(const FIntVector& P0);
+	void DispatchClipmapJobs();
+	void ProcessClipmapJobResults();
+	void ProcessClipmapReleases(double Now, const FIntVector& P0, int32 NumLevels);
+	void ApplyClipmapMesh(const FClipChunkKey& Key, FChunckMeshData&& Mesh);
+	URealtimeMeshComponent* AcquireClipmapComponent(const FClipChunkKey& Key);
+	void ReleaseClipmapComponent(const FClipChunkKey& Key);
+
+	UPROPERTY()
+	TArray<TObjectPtr<URealtimeMeshComponent>> ClipmapAllComponents;   // reference GC de TOUS les composants
+	TArray<URealtimeMeshComponent*> ClipmapFreeComponents;             // composants caches, prets a resservir
+	TMap<FClipChunkKey, URealtimeMeshComponent*> ClipmapComponents;     // chunk -> composant affiche
+	TSet<FClipChunkKey> ClipmapHasGroup;                                // chunks dont le mesh a un section group
+	TSet<FClipChunkKey> ClipmapActive;                                  // chunks voulus a l'affichage
+	TArray<FClipChunkKey> ClipmapPending;                               // a generer, priorite max a la FIN
+	TSet<FClipChunkKey> ClipmapPendingSet;
+	bool bClipmapPendingDirtySort = false;
+	TMap<FClipChunkKey, double> ClipmapPendingRelease;                  // retires mais encore affiches
+	TMap<FClipChunkKey, int32> ClipmapVersions;                         // garde d'obsolescence des jobs
+	TArray<TSharedPtr<FTerrainGenerator, ESPMode::ThreadSafe>> ClipmapGenSlots;
+	TArray<int32> ClipmapFreeGenSlots;
+	int32 ClipmapJobsInFlight = 0;
+	TSharedPtr<FClipmapChunkResultQueue, ESPMode::ThreadSafe> ClipmapChunkResultQueue;
+	bool bClipmapRenderActive = false;
+	// (Les pinceaux de la clipmap sont lus dans BrushIndex : plus de copie ni de rescan par frame.)
+
+	// --- Integration avec le systeme LOD0 existant
+
+	/** La clipmap REMPLACE les clusters LOD1-3 : l'ancien systeme ne garde que du LOD0, dans la boite
+	 *  du niveau 0 de la clipmap (= le trou de l'anneau 1). Exige ClipmapRenderMinLevel = 1. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Integration")
+	bool bClipmapReplaceClusters = false;
+
+	/** Duree max (s) d'un passage de relais LOD0 <-> clipmap avant de forcer : jamais de blocage permanent. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Integration", meta = (ClampMin = "0.0"))
+	float ClipmapHandoffTimeout = 3.0f;
+
+	/** Boite LOD0 : ne genere PAS les chunks PROUVES pleins (sous la surface ET sans grotte possible) :
+	 *  aucune face visible. Au sol, c'etait ~85 % des chunks de la boite : la cause du lag a chaque deplacement.
+	 *  Les grottes, elles, sont toujours generees (preuve : FTerrainGenerator::IsBoxCaveFree). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Integration")
+	bool bClipmapLOD0CullDeepRock = true;
+
+	/** Anneaux de la clipmap : affiche les grottes (un chunk plein par la hauteur n'est retire que s'il est
+	 *  prouve sans grotte). Faux : ancien comportement, aucune grotte hors de la boite LOD0. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Grottes")
+	bool bClipmapCaveAware = true;
+
+	/** Distance (m, de Chebyshev) jusqu'a laquelle les grottes enfouies sont affichees par les anneaux.
+	 *  Cout mesure (R = 20, au sol) : 64 m -> +0 %, 150 m -> +20 a 40 %, 300 m -> +50 a 85 % de chunks de clipmap. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Grottes", meta = (ClampMin = "0.0"))
+	float ClipmapCaveViewDistance = 150.0f;
+
+	/** Au-dela : grottes affichees a moins de N chunks (du niveau) sous la surface (entrees vues de loin).
+	 *  Cher : 1 coute ~1200 chunks PAR niveau grossier (un gros chunk touche presque toujours une grotte). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Grottes", meta = (ClampMin = "0"))
+	int32 ClipmapCaveSurfaceChunks = 0;
+
+	/** La sphere d'un pinceau touche-t-elle la boite LOD0 d'un joueur ? (redemande l'ensemble desire) */
+	bool IsBrushTouchingLOD0Box(const FVoxelBrushOp& Op) const;
+
+	bool FindClipmapCoveringKey(const FIntVector& Coord0, const FIntVector& P0, int32 NumLevels, FClipChunkKey& OutKey) const;
+	bool ShouldDeferLOD0Unload(const FIntVector& Coord0, const FIntVector& P0, int32 NumLevels, double Now);
+	bool IsLOD0FootprintReady(const FClipChunkKey& Key, const FIntVector& P0) const;
+
+	/** La region du chunk (Level, Coord) est-elle couverte par des chunks AFFICHES (ou prouves vides) ?
+	 *  Descend vers les niveaux fins (trou), monte vers les grossiers (hors boite), finit sur la boite LOD0.
+	 *  Budget : nombre de cles visitees au plus ; epuise -> false (on attend, le delai liberera). */
+	bool IsClipmapRegionCovered(int32 Level, const FIntVector& Coord, const FIntVector& P0, int32 NumLevels, int32& Budget) const;
+	/** L'ensemble desire de la clipmap est-il a jour pour l'anneau Level (origines de Level et Level - 1) ? */
+	bool IsClipmapDesiredUpToDate(int32 Level, const FIntVector& P0) const;
+
+	bool bClipmapReplaceClustersApplied = false;     // dernier etat vu par Tick (detecte le basculement)
+	TSet<FClipChunkKey> ClipmapReady;                // chunks de clipmap dont le mesh est applique (ou vide)
+	TMap<FIntVector, double> LOD0UnloadDeferSince;   // chunks LOD0 dont le dechargement attend leur remplacant
+	int32 ClipmapHandoffTimeouts = 0;                // relais forces par le delai (doit rester rare)
+
+	// --- Jointures entre niveaux (fissures)
+
+	/** Ferme les faces d'un chunk de clipmap dont le voisin n'est pas du meme niveau (mur = jupe voxel). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Jointures")
+	bool bClipmapSealBorders = true;
+
+	/** Comparaison : ferme les 6 faces de TOUS les chunks. Zero remaillage quand les anneaux bougent,
+	 *  mais plus de triangles. A mesurer contre le mode cible (CLIP JOBS / stat unit). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Jointures")
+	bool bClipmapSealAllFaces = false;
+
+	bool  IsClipmapSameLevelShown(int32 Level, const FIntVector& Coord) const;
+	uint8 ComputeClipmapSealMask(const FClipChunkKey& Key) const;
+	void  RequeueClipmapForSeal(const FClipChunkKey& Key);
+	void  SealClipmapAfterShapeChange(bool bOldValid, const FIntVector& OldP0, int32 OldFinest, bool bOldFullBox);
+
+	TMap<FClipChunkKey, uint8> ClipmapBuiltSeal;     // faces fermees dans le mesh AFFICHE de chaque chunk
+	int32 ClipmapWindowSeals = 0;                    // remaillages pour jointure, fenetre de log
+
+	// --- Mesure du rendu : dit OU est le cout (composants, triangles, memoire) avant de choisir la suite
+	void SetClipmapQuads(const FClipChunkKey& Key, int32 Quads);
+	void DumpClipmapRenderStats();                   // commande console Voxel.Clipmap.Stats
+
+	TMap<FClipChunkKey, int32> ClipmapQuads;         // quads du mesh AFFICHE, par chunk de clipmap
+	int64 ClipmapTotalQuads = 0;
+
+	// --- Regroupement des niveaux lointains : UN composant, UN buffer, donc UN draw call par passe,
+	//     pour un bloc de B x B x B chunks d'un meme niveau. Chaque chunk garde ses quads compresses
+	//     en cache : une modification ne regenere que SON chunk, puis le bloc est reassemble.
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Regroupement")
+	bool bClipmapBatchFarLevels = false;
+
+	/** Premier niveau regroupe. La part de mises a jour du niveau L vaut ~2^-L : on regroupe la ou ca bouge peu. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Regroupement", meta = (ClampMin = "1", ClampMax = "30"))
+	int32 ClipmapBatchMinLevel = 4;
+
+	/** Cote d'un bloc, en chunks du niveau. 4 -> jusqu'a 64 chunks par composant. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Regroupement", meta = (ClampMin = "2", ClampMax = "8"))
+	int32 ClipmapBatchSize = 4;
+
+	/** Assemblages de blocs simultanes (threads du pool). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Regroupement", meta = (ClampMin = "1"))
+	int32 ClipmapMaxBlocJobsInFlight = 2;
+
+	/** Meshes de blocs envoyes au rendu par frame (chaque envoi peut peser plusieurs Mo). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Regroupement", meta = (ClampMin = "1"))
+	int32 ClipmapMaxBlocApplyPerFrame = 2;
+
+	bool          IsClipmapBatched(int32 Level) const;
+	FClipChunkKey GetClipmapBlocKey(const FClipChunkKey& Key) const;
+	FVector3f     GetClipmapMeshOffset(const FClipChunkKey& Key) const;
+	int32         CountClipmapPrimitives() const;
+	URealtimeMeshComponent* PopOrCreateClipmapComponent();
+	void          ApplyClipmapBatchedQuads(const FClipChunkKey& Key, TArray<uint64>&& Quads);
+	void          ReleaseClipmapBatchedChunk(const FClipChunkKey& Key);
+	void          MarkClipmapBlocDirty(const FClipChunkKey& BlocKey);
+	void          ProcessClipmapBlocs();
+
+	// Reglages EN VIGUEUR : figes a l'activation du rendu (un chunk doit etre libere avec la regle qui l'a place).
+	bool  bClipmapBatchApplied = false;
+	int32 ClipmapBatchMinLevelApplied = 4;
+	int32 ClipmapBatchSizeApplied = 4;
+
+	TMap<FClipChunkKey, FClipmapBloc> ClipmapBlocs;                     // bloc -> composant, membres, versions
+	TSet<FClipChunkKey> ClipmapDirtyBlocs;                              // blocs a reassembler
+	TMap<FClipChunkKey, TSharedPtr<const TArray<uint64>, ESPMode::ThreadSafe>> ClipmapChunkQuads;   // chunk regroupe -> quads
+	TSharedPtr<FClipmapBlocResultQueue, ESPMode::ThreadSafe> ClipmapBlocResultQueue;
+	int32 ClipmapBlocJobsInFlight = 0;
+	int32 ClipmapBlocStamp = 0;          // compteur unique : incarnations ET versions ne se repetent jamais
+	int32 ClipmapBatchedChunks = 0;      // chunks affiches via un bloc (= somme des Members)
+	int64 ClipmapCachedQuads = 0;        // quads en cache (8 octets chacun)
+
+	// --- Vitesse
+	void UpdateClipmapSpeed(const FVector& PlayerPos, double Now);
+	double ComputeClipmapVMax(int32 Level) const;
+	void UpdateClipmapFinestLevel(double Now, int32 NumLevels);
+
+	double  ClipmapSpeedEma = 0.0;                 // m/s, lissee, 3D
+	bool    bClipmapSpeedSkipNextSample = false;   // pose par NotifyPawnTeleported
+	int32   ClipmapTeleportsIgnored = 0;           // sauts ignores (journal)
+	FVector ClipmapSpeedLastPos = FVector::ZeroVector;
+	double  ClipmapSpeedLastTime = 0.0;
+	double  ClipmapChunkCostEmaMs = -1.0;          // c mesure (gen + mesh), -1 = pas encore mesure
+	int32   ClipmapFinestLevel = 0;
+	bool    bClipmapFinestFullBox = false;
+	double  ClipmapRefineSince = 0.0;
+	int32   ClipmapRequestedFinest = INDEX_NONE;   // au dernier build LANCE
+	bool    bClipmapRequestedFinestFull = false;
+
+	// --- Mesures
+	double  ClipmapWindowStart = 0.0;
+	FVector ClipmapWindowStartPos = FVector::ZeroVector;
+	TArray<int32> ClipmapWindowAdded;
+	int32  ClipmapWindowBuilds = 0;
+	double ClipmapWindowMsSum = 0.0;
+	double ClipmapWindowMsMax = 0.0;
+	TArray<int32>  ClipmapWindowJobs;
+	TArray<double> ClipmapWindowGenMs;
+	TArray<double> ClipmapWindowMeshMs;
 
 	inline static FIntVector Dirs[6] = { {-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1} };
 	TQueue<FIntVector> PendingUnloadQueue;
@@ -365,6 +786,13 @@ public:
 
 	FTimerHandle SafeSpawnTimer;
 	void TrySafeSpawn();
+	TSet<TWeakObjectPtr<APawn>> SafeSpawnedPawns;   // deja places : chaque pawn ne l'est qu'une fois
+
+	/** Recherche du sol a l'apparition : au-dessus (structures) et en dessous (crateres) de la surface. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Spawn", meta = (ClampMin = "1"))
+	int32 SafeSpawnMaxUpVoxels = 4096;      // 409 m
+	UPROPERTY(EditAnywhere, Category = "Voxel | Spawn", meta = (ClampMin = "1"))
+	int32 SafeSpawnMaxDownVoxels = 20000;   // 2 km : cratere sous le point d'apparition
 
 	UPROPERTY(EditAnywhere, Category = "Voxel | LOD")
 	TArray<float> LODDistances = { 3000.0f, 6500.0f, 10000.0f, 144000.0f };
@@ -438,23 +866,11 @@ public:
 	TMap<FIntVector, TArray<FChunckMeshData>> ClusterMapTier3;
 
 
-	//Bruit
-	FastNoiseLite SurfaceNoise;
-	FastNoiseLite CaveNoise;
+	// Terrain : la SEULE source est TerrainConfig (lue par FTerrainGenerator). Les anciens reglages
+	// (SurfaceNoise, CaveNoise, SurfaceAmplitude, CaveFrequency, CaveThreshold, SeaLevel...) n'etaient
+	// lus par personne : ils faisaient croire qu'on reglait le terrain alors qu'on ne reglait rien.
 	UPROPERTY(EditAnywhere)
-	float SurfaceFrequency;     // 2D → collines larges et naturelles 0.006
-	UPROPERTY(EditAnywhere, Category = "Voxel | Terrain")
-	float SurfaceWavelength = 2500.0f;   // en voxels
-	UPROPERTY(EditAnywhere, Category = "Voxel | Terrain")
-	float SurfaceAmplitude = 600.0f;     // en voxels (±60 m)
-	UPROPERTY(EditAnywhere)
-	int   BaseHeight;               // niveau moyen du sol
-	UPROPERTY(EditAnywhere)
-	float CaveFrequency;        // 3D → taille des grottes
-	UPROPERTY(EditAnywhere)
-	float CaveThreshold;      // plus bas = plus de grottes
-	UPROPERTY(EditAnywhere)
-	int   SeaLevel;         // niveau de la mer (lacs + océan)
+	int   BaseHeight;               // niveau moyen du sol, recopie dans TerrainConfig au BeginPlay
 	TSharedPtr<FTerrainConfig, ESPMode::ThreadSafe> TerrainConfig;
 	FTerrainGenerator TerrainGenerator;
 
@@ -554,13 +970,11 @@ FPipelineStats PipeLast;       // cliche de la derniere ligne de log
 double PipeLastLogTime = 0.0;
 int32 PipeFrames = 0;          // frames ecoulees depuis la derniere ligne
 int32 LastClusterBudget = 0;
+FOnBrushOpCommitted OnBrushOpCommitted;
 
 private:
 	void FlushReplicatedBrushOps();	//CIENT : Applique dans l'ordre des Seq ce qui est prêt et est appélé chaque Tick
 	TMap<int32, FVoxelBrushOp> PendingReplicatedOps; //CLIENT : Opérations reçues mais pas encore appliquées
 	int32 NextSeqToApply = 0; //Client Prochaine Seq à appliquer. DOIT valoir la vaneul initiale de NextBrushSeq sur le serveur donc si dans le header de FVoxelBrushOp NextBrushSeq = 0 ici NextSeqToApply = 0;
-
-
 };
-
 

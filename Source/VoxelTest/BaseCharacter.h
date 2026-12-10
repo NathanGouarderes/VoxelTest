@@ -12,6 +12,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "../VoxelModule/Public/Components/UVoxelBodyComponent.h"
 #include "MeleeComponent.h"
+#include "../VoxelHydroModule/Public/UWaterCanonComponent.h"
 
 #include "BaseCharacter.generated.h"
 
@@ -55,6 +56,8 @@ public:
 	void OnReleaseKiWebRight();
 	void OnPunch();
 	void OnReel(const FInputActionValue& Value);
+	void OnWaterCanonPressed();
+	void OnWaterCanonReleased();
 	FVector GetCenterEyesLooking() const;
 	AChunckManager* GetChunkManager();
 	void UpdateWebVisual(const FVector& HandCm, const FVector& AnchorCm);
@@ -80,7 +83,8 @@ public:
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Ki")
 	TObjectPtr<UKiWebComponent> WebComponent;
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Melee")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Magic|Water|Canon")
+	TObjectPtr<UWaterCanonComponent> WaterCanonComponent;
 
 	TObjectPtr<UMeleeComponent> MeleeComponent;
 
@@ -93,8 +97,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> KiWebMappingContext;
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
-
 	TObjectPtr<UInputMappingContext> MeleeMappingContext;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> MagicMappingContext;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> MoveAction;
@@ -112,6 +118,9 @@ protected:
 	TObjectPtr<UInputAction> ReelAction;
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Melee")
 	TObjectPtr<UInputAction> PunchRightArmAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Water")
+	TObjectPtr<UInputAction> WaterCanonAction;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Ki|Web")
 	UStaticMeshComponent* CylinderComponent;
 	UPROPERTY(EditDefaultsOnly, Category = "Ki|Web")

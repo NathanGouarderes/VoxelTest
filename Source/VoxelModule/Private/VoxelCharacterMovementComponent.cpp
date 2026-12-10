@@ -179,7 +179,18 @@ void UVoxelCharacterMovementComponent::ApplyVoxelGroundGuard()
 	{
 		// Enfonce plus profond que MaxGroundRecoveryVoxels (l'ancien garde-fou abandonnait ici,
 		// et le personnage tombait dans la roche pour toujours).
+		// Recherche couteuse (jusqu'a 4096 voxels) : apres un echec, on attend avant de la retenter.
+		// Cas typique : le pawn n'est pas encore place par TrySafeSpawn (timer de 0,2 s).
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (Now < NextDeepRecoveryTime)
+		{
+			return;
+		}
 		bFound = Manager->FindVoxelGroundZCached(Feet, DeepGroundRecoveryVoxels, 0, GroundZ, &ColumnCache, &bStartSolid);
+		if (!bFound)
+		{
+			NextDeepRecoveryTime = Now + (double)DeepGroundRetryInterval;
+		}
 	}
 	if (!bFound)
 	{

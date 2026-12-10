@@ -77,7 +77,8 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
             {
                 const int64 gx = O[0] + x * Step;
                 const int64 gy = O[1] + y * Step;
-                const float Height = Generator.ComputeHeight((float)gx, (float)gy);
+                uint8 Surface = 0;   // materiau impose par une zone (chemin...), comme dans ChunckGenWorker
+                const float Height = Generator.ComputeHeightAndSurface((float)gx, (float)gy, Surface);
                 if (Height <= (float)BottomZ)
                 {
                     continue;
@@ -88,7 +89,7 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
                     const int64 gz = O[2] + z * Step;
                     const int32 Index = (x + 1) + (y + 1) * PS + (z + 1) * PS * PS;
                     Pad[Index].Material.Id = Generator.MaterialIdAt(Province, Height,
-                        (int32)gx, (int32)gy, (int32)gz, MatLOD);
+                        (int32)gx, (int32)gy, (int32)gz, MatLOD, Surface);
                 }
             }
         }

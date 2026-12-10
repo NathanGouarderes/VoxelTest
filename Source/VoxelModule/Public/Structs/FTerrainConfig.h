@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "FTerrainZones.h"
 #include "FTerrainConfig.generated.h"
 
 UENUM()
@@ -48,7 +49,7 @@ struct FTerrainLayer
     UPROPERTY(EditAnywhere)
     float Weight = 1.0f;
 
-    // Masque rÈgional. Wavelength = 0 -> couche globale, prÈsente partout.
+    // Masque r√©gional. Wavelength = 0 -> couche globale, pr√©sente partout.
     UPROPERTY(EditAnywhere)
     float MaskWavelength = 0.0f;
     UPROPERTY(EditAnywhere)
@@ -248,4 +249,10 @@ struct FTerrainConfig
     int32 ContinentalFieldIndex = 0;
     UPROPERTY(EditAnywhere)
     int32 ErosionFieldIndex = 1;
+
+    /** Zones d'influence (plateaux, chemins, lits de riviere), appliquees a la fin de ComputeHeight.
+     *  IMMUABLE et partage : pour les changer, le manager copie la config et remplace ce pointeur.
+     *  Tout porteur de l'ANCIENNE config (job en vol) garde donc un terrain coherent jusqu'au bout.
+     *  Pas de UPROPERTY : construit a l'execution (generation du monde, journal replique). */
+    TSharedPtr<const FTerrainZoneSet, ESPMode::ThreadSafe> Zones;
 };

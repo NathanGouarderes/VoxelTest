@@ -35,8 +35,14 @@ public:
 
     const FTerrainConfig* GetConfig() const { return Config.Get(); }
 
-    /** Altitude du sol en voxels-monde. Une evaluation par couche. */
+    /** Altitude du sol en voxels-monde, zones d'influence COMPRISES. C'est elle que tout le monde lit. */
     float ComputeHeight(float WorldX, float WorldY) const;
+
+    /** Idem, plus le materiau de surface impose par une zone (0 = celui du terrain). Une colonne, un appel. */
+    float ComputeHeightAndSurface(float WorldX, float WorldY, uint8& OutSurfaceMaterial) const;
+
+    /** Altitude NATURELLE (bruits + spline), sans les zones. Sert a placer les zones elles-memes. */
+    float ComputeNaturalHeight(float WorldX, float WorldY) const;
 
     float ComputeProvince(float WorldX, float WorldY) const;
 
@@ -56,9 +62,16 @@ public:
     /** Borne haute de toute surface possible. Sert au culling vertical. */
     float GetMaxPossibleHeight() const;
 
-    uint8 MaterialIdAt(const float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD) const;
+    /** SurfaceOverride != 0 : materiau impose par une zone sur les premieres couches (chemin, place...). */
+    uint8 MaterialIdAt(const float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride = 0) const;
     float CaveNoiseAt(float gx, float gy, float gz) const;
     float GetCaveThreshold() const;
+
+    /** La boite de voxels [MinVoxel, MaxVoxel] (bornes INCLUSES, voxels LOD0) est-elle PROUVEE sans grotte ?
+     *  true = aucun voxel de la boite ne peut etre creuse par CaveNoiseAt (preuve, pas echantillonnage).
+     *  false = peut-etre une grotte (ou generateur pas pret). Voir FCaveNoiseBound.h.
+     *  DOIT rester synchrone avec Reconfigure (bruit des grottes) et CaveNoiseAt. */
+    bool IsBoxCaveFree(const double MinVoxel[3], const double MaxVoxel[3]) const;
 
     bool GetBaseSpline() const;
 

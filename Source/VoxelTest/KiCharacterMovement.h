@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "../VoxelModule/Public/VoxelCharacterMovementComponent.h"   // sol analytique : remplace l ancien garde-fou
 #include "../VoxelModule/Public/ChunckManager.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -13,7 +13,7 @@ class AChunckManager;
 
 
 /**
- * 
+ *
  */
 class UKiWebComponent;
 
@@ -24,8 +24,13 @@ enum class EKiMovementMode : uint8 {
 };
 
 
+/**
+ * Herite de UVoxelCharacterMovementComponent : GetChunkManager, PerformMovement, ApplyVoxelGroundGuard,
+ * MaxGroundRecoveryVoxels et ChunkManager y ont ete deplaces (memes noms), avec en plus le sol de repli
+ * (marcher sans mesh) et l'atterrissage anti-traversee.
+ */
 UCLASS()
-class VOXELTEST_API UKiCharacterMovement : public UCharacterMovementComponent
+class VOXELTEST_API UKiCharacterMovement : public UVoxelCharacterMovementComponent
 {
 	GENERATED_BODY()
 public:
@@ -35,9 +40,6 @@ public:
     //virtual void OnMovementModeChanged(EMovementMode PrevMode, uint8 PrevCustomMode) override;
 	virtual void BeginPlay() override;
 	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
-	AChunckManager* GetChunkManager();
-	virtual void PerformMovement(float DeltaTime) override;
-	void ApplyVoxelGroundGuard();
 	//void EnterSwinging();
 	//void ExitSwinging();
 
@@ -46,14 +48,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Ki|Swing") float SwingDrag = 0.02f;
 	UPROPERTY(EditAnywhere, Category = "Ki|Swing") float MaxCorrectionSpeed = 300.f;
 
-	UPROPERTY(EditAnywhere, Category = "Ki|Voxel") int32 MaxGroundRecoveryVoxels = 64;
-
-	UPROPERTY(Transient) TWeakObjectPtr<AChunckManager> ChunkManager;
-
 protected:
 	void PhysSwing(float dt, int32 Iterations);
 	//void SolveTether(float dt, int32 SubstepIndex);
 
 	UPROPERTY(Transient) TWeakObjectPtr<UKiWebComponent> WebComp;
-	
+
 };

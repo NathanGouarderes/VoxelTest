@@ -326,6 +326,7 @@ uint32 ChunckGenWorker::Run()
 	const FTerrainConfig* ColCacheConfig = nullptr;
 	TArray<float>         ColHeights;
 	TArray<float>         ColProvinces;
+	TArray<uint8>         ColSurfaces;    // materiau de surface impose par une zone (0 = terrain)
 
 	while (!bStopRequest)
 	{
@@ -410,6 +411,7 @@ uint32 ChunckGenWorker::Run()
 					ColCacheConfig = ConfigRaw;
 					ColHeights.SetNumUninitialized(SubSize * SubSize);
 					ColProvinces.SetNumUninitialized(SubSize * SubSize);
+					ColSurfaces.SetNumUninitialized(SubSize * SubSize);
 
 					for (int32 x = 0; x < SubSize; ++x)
 					{
@@ -418,7 +420,8 @@ uint32 ChunckGenWorker::Run()
 							const int32 gx = OX + x * Step;
 							const int32 gy = OY + y * Step;
 							const int32 i = x + y * SubSize;
-							ColHeights[i] = Generator.ComputeHeight((float)gx, (float)gy);
+							// Hauteur zones comprises (plateaux, chemins, lits) + materiau de surface impose.
+							ColHeights[i] = Generator.ComputeHeightAndSurface((float)gx, (float)gy, ColSurfaces[i]);
 							ColProvinces[i] = Generator.ComputeProvince((float)gx, (float)gy);
 						}
 					}
@@ -456,7 +459,7 @@ uint32 ChunckGenWorker::Run()
 								const int32 gz = OZ + z * Step;
 								const int32 Index = x + y * SubSize + z * SubSize * SubSize;
 								LocalVoxel[Index].Material.Id =
-									Generator.MaterialIdAt(Province, Height, gx, gy, gz, Job.RenderLOD);
+									Generator.MaterialIdAt(Province, Height, gx, gy, gz, Job.RenderLOD, ColSurfaces[ci]);
 							}
 						}
 					}

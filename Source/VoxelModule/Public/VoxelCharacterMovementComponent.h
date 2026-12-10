@@ -52,6 +52,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Voxel|Sol", meta = (ClampMin = "1"))
 	int32 DeepGroundRecoveryVoxels = 4096;
 
+	/** Apres un echec de la recherche profonde, delai (s) avant de la retenter : pas 4096 voxels par frame. */
+	UPROPERTY(EditAnywhere, Category = "Voxel|Sol", meta = (ClampMin = "0.0"))
+	float DeepGroundRetryInterval = 0.5f;
+
 protected:
 	virtual void PhysFalling(float deltaTime, int32 Iterations) override;
 
@@ -66,4 +70,5 @@ protected:
 	mutable TWeakObjectPtr<AChunckManager> ChunkManager;   // faible : pas de reference GC
 	mutable FVoxelColumnCache ColumnCache;                 // bruit 2D recalcule seulement si on change de colonne
 	int32 DeepRecoveryFailures = 0;
+	double NextDeepRecoveryTime = 0.0;   // temps monde avant lequel la recherche profonde n'est pas retentee
 };
