@@ -1,4 +1,4 @@
-// Carte du monde (mission terrain, phase 1) : construction, publication, somme de controle, commandes de debug.
+// Carte du monde (mission terrain, phases 1 et 2) : construction, publication, somme de controle, commandes de debug.
 // Fichier separe de ChunckManager.cpp, comme ChunckManagerRivers.cpp : ce sont des fonctions MEMBRES
 // de AChunckManager, definies ici pour ne pas alourdir le coeur du manager.
 // Le terrain NE LIT PAS encore la carte : rien ici n'est sur le chemin de generation des chunks.
@@ -6,6 +6,7 @@
 #include "ChunckManager.h"
 #include "World/FWorldMap.h"
 #include "World/FWorldMapBuilder.h"
+#include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
 
 #include "Async/Async.h"
@@ -45,6 +46,92 @@ namespace WorldMapDebug
     {
         return (double)Bytes / (1024.0 * 1024.0);
     }
+
+    /** Une ligne de bilan de la phase 2 (surface, extremes, croutes, volcans, temps). */
+    void LogTectonicSummary(const TCHAR* Role, const FWorldMapTectonicReport& T)
+    {
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : terres %lld km2 | de %d m a %d m | croute (echantillons macro) ocean %d, continent %d, arc %d, rift %d | failles %d"),
+            Role, T.LandKm2, T.MinElevationM, T.MaxElevationM,
+            T.CrustCells[0], T.CrustCells[1], T.CrustCells[2], T.CrustCells[3], T.FaultCells);
+        if (T.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : %d plaques, %d volcans, seuil du masque %d | macro %.0f ms, volcans %.0f ms, cote fine %.0f ms, distance %.0f ms, altitude %.0f ms"),
+                Role, T.Plates.Num(), T.Volcanoes.Num(), T.MaskThreshold,
+                T.MacroMs, T.VolcanoMs, T.ReliefMaskMs, T.DistanceMs, T.HeightMs);
+        }
+    }
+
+    const TCHAR* CrustName(int32 Crust)
+    {
+        switch ((EWorldMapCrust)Crust)
+        {
+        case EWorldMapCrust::Oceanic:     return TEXT("oceanique");
+        case EWorldMapCrust::Continental: return TEXT("continentale");
+        case EWorldMapCrust::VolcanicArc: return TEXT("arc volcanique");
+        case EWorldMapCrust::Rift:        return TEXT("rift");
+        default:                          return TEXT("?");
+        }
+    }
+
+    const TCHAR* VolcanoKindName(EWorldMapVolcanoKind Kind)
+    {
+        switch (Kind)
+        {
+        case EWorldMapVolcanoKind::Arc:          return TEXT("arc");
+        case EWorldMapVolcanoKind::Rift:         return TEXT("rift");
+        case EWorldMapVolcanoKind::Hotspot:      return TEXT("point chaud");
+        case EWorldMapVolcanoKind::HotspotTrail: return TEXT("ancien (point chaud)");
+        default:                                 return TEXT("?");
+        }
+    }
+
+    /** WorldMap.Plates : les plaques (recalculees : elles ne dependent que de la graine et des reglages) et les volcans. */
+    void LogPlates(const AChunckManager& Manager)
+    {
+        if (!Manager.WorldMap.IsValid())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | pas de carte"));
+            return;
+        }
+        const FWorldMap& Map = *Manager.WorldMap;
+        const FWorldMapParams& P = Map.GetParams();
+        TArray<FWorldMapPlate> Plates;
+        FWorldMapTectonics::MakePlates(P.Tectonics, (uint32)Map.GetSeed(), (int64)P.DomainSizeKm * 1000, Plates);
+
+        // Surface de chaque plaque, comptee sur la grille macro.
+        TArray<int32> Cells;
+        Cells.SetNumZeroed(Plates.Num() + 1);
+        const int32 N = Map.GetSize(EWorldMapGrid::Macro);
+        for (int32 J = 0; J < N; ++J)
+        {
+            for (int32 I = 0; I < N; ++I)
+            {
+                const int32 Id = Map.GetValue(EWorldMapField::PlateId, I, J);
+                if (Cells.IsValidIndex(Id))
+                {
+                    ++Cells[Id];
+                }
+            }
+        }
+        const double CellKm2 = (double)P.MacroCellM * P.MacroCellM / 1.0e6;
+        for (int32 K = 0; K < Plates.Num(); ++K)
+        {
+            const FWorldMapPlate& Pl = Plates[K];
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | plaque %d : germe (%lld, %lld) km, vitesse (%d, %d) mm/an, %.0f km2"),
+                K + 1, Pl.SeedXM / 1000, Pl.SeedYM / 1000, Pl.VelXMmPerYear, Pl.VelYMmPerYear, Cells[K + 1] * CellKm2);
+        }
+        const FWorldMapTectonicReport& T = Manager.WorldMapReport.Tectonics;
+        if (!T.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | carte relue du cache : la liste des volcans n'est connue qu'apres un calcul (WorldMap.Rebuild)"));
+            return;
+        }
+        for (const FWorldMapVolcano& V : T.Volcanoes)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | volcan %s : (%lld, %lld) km, %d m de haut, %d km de rayon"),
+                VolcanoKindName(V.Kind), V.XM / 1000, V.YM / 1000, V.HeightM, V.RadiusM / 1000);
+        }
+    }
 }
 
 void AChunckManager::StartWorldMapBuild(bool bForceRebuild)
@@ -71,14 +158,14 @@ void AChunckManager::StartWorldMapBuild(bool bForceRebuild)
     const int32 Seed = TerrainConfig->Global.MasterSeed;      // la graine qui fait le terrain
     const int32 VoxelSizeCm = (int32)VoxelSize;
     const int32 SeaLevelVox = (int32)TerrainConfig->Global.SeaLevel;
-    const TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe> Config = TerrainConfig;   // immuable, garde en vie par le compteur
     TWeakObjectPtr<AChunckManager> WeakThis(this);
 
-    UE::Tasks::Launch(UE_SOURCE_LOCATION, [Params, Seed, VoxelSizeCm, SeaLevelVox, Config, bForceRebuild, WeakThis]()
+    // Depuis la phase 2, la carte ne lit plus la config du terrain : graine, taille de voxel et niveau de la mer suffisent.
+    UE::Tasks::Launch(UE_SOURCE_LOCATION, [Params, Seed, VoxelSizeCm, SeaLevelVox, bForceRebuild, WeakThis]()
         {
             TSharedPtr<FWorldMap, ESPMode::ThreadSafe> Map = MakeShared<FWorldMap, ESPMode::ThreadSafe>();
             FWorldMapBuildReport Report;
-            FWorldMapBuilder::LoadOrBuild(Params, Seed, VoxelSizeCm, SeaLevelVox, Config, bForceRebuild, *Map, Report);
+            FWorldMapBuilder::LoadOrBuild(Params, Seed, VoxelSizeCm, SeaLevelVox, bForceRebuild, *Map, Report);
 
             // Publication au game thread. La carte passe en const : plus personne ne la modifiera.
             FWorldMapPtr Published = Report.bOk ? FWorldMapPtr(Map) : FWorldMapPtr();
@@ -113,6 +200,7 @@ void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildRe
         Role, WorldMapChecksum, Report.bFromCache ? TEXT("relue du cache") : TEXT("calculee"),
         Report.TotalMs, Report.FingerprintMs, Report.LoadMs, Report.BuildMs, Report.ChecksumMs, Report.SaveMs,
         WorldMapDebug::ToMo(Report.MemoryBytes), WorldMapDebug::ToMo(Report.FileBytes), *Report.Message);
+    WorldMapDebug::LogTectonicSummary(Role, Report.Tectonics);
 
     // Second calcul (WorldMap.Rebuild) : meme machine, meme entrees -> la somme DOIT etre la meme.
     if (Previous != 0)
@@ -192,9 +280,10 @@ void AChunckManager::WorldMapInfo()
         WorldMapDebug::ToMo(Map.GetAllocatedBytes()));
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   %s en %.0f ms, cache %s (%s)"),
         WorldMapReport.bFromCache ? TEXT("relue") : TEXT("calculee"), WorldMapReport.TotalMs, *WorldMapReport.CachePath, *WorldMapReport.Message);
+    WorldMapDebug::LogTectonicSummary(Role, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
 
-    // Au point du joueur : la carte (interpolee) contre le generateur actuel. L'ecart est le detail plus fin
-    // que 250 m que la carte ne porte pas ; a la phase 6, c'est l'amplification locale qui le rendra.
+    // Au point du joueur : la carte (interpolee) contre le generateur actuel. Depuis la phase 2, ce sont deux
+    // mondes differents (le terrain ne lira la carte qu'en phase 6) : l'ecart n'est qu'une information.
     const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
     const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
     if (!Pawn)
@@ -214,6 +303,21 @@ void AChunckManager::WorldMapInfo()
         V.X, V.Y, MapH, GenH, (MapH - GenH) * (double)VoxelSize / 100.0,
         Pixel(EWorldMapGrid::Relief, V.X), Pixel(EWorldMapGrid::Relief, V.Y),
         Pixel(EWorldMapGrid::Macro, V.X), Pixel(EWorldMapGrid::Macro, V.Y));
+
+    // Tectonique au plus proche echantillon macro.
+    const int32 MX = (int32)Pixel(EWorldMapGrid::Macro, V.X);
+    const int32 MY = (int32)Pixel(EWorldMapGrid::Macro, V.Y);
+    const int32 Faults = Map.GetValue(EWorldMapField::Faults, MX, MY);
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   plaque %d, croute %s, soulevement %.2f mm/an, volcanisme %d/255, failles%s%s%s%s%s"),
+        Map.GetValue(EWorldMapField::PlateId, MX, MY),
+        WorldMapDebug::CrustName(Map.GetValue(EWorldMapField::CrustType, MX, MY)),
+        Map.GetValue(EWorldMapField::Uplift, MX, MY) / 100.0,
+        Map.GetValue(EWorldMapField::Volcanism, MX, MY),
+        Faults == 0 ? TEXT(" : aucune") : TEXT(" :"),
+        (Faults & WorldMapFaultFlags::Convergent) ? TEXT(" chevauchement") : TEXT(""),
+        (Faults & WorldMapFaultFlags::Divergent) ? TEXT(" divergente") : TEXT(""),
+        (Faults & WorldMapFaultFlags::Transform) ? TEXT(" decrochement") : TEXT(""),
+        (Faults & WorldMapFaultFlags::Subduction) ? TEXT(" subduction") : TEXT(""));
 }
 
 void AChunckManager::WorldMapExportPng(const FString& FieldName)
@@ -291,6 +395,17 @@ static FAutoConsoleCommandWithWorldAndArgs GWorldMapExportCommand(
             if (AChunckManager* Manager = WorldMapDebug::FindManager(World))
             {
                 Manager->WorldMapExportPng(Args.Num() > 0 ? Args[0] : FString());
+            }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GWorldMapPlatesCommand(
+    TEXT("WorldMap.Plates"),
+    TEXT("Carte du monde : plaques (germe, vitesse, surface) et volcans (type, position, taille)."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                WorldMapDebug::LogPlates(*Manager);
             }
         }));
 

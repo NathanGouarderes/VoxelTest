@@ -2,9 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "World/FWorldMap.h"
-
-struct FTerrainConfig;
-class FTerrainGenerator;
+#include "World/FWorldMapTectonics.h"
 
 /** Ce qui s'est passe pendant LoadOrBuild : affiche par le manager et par WorldMap.Info. */
 struct FWorldMapBuildReport
@@ -23,6 +21,7 @@ struct FWorldMapBuildReport
     int64 MemoryBytes = 0;          // champs de la carte en memoire
     int64 FileBytes = 0;            // taille du fichier de cache (lu ou ecrit)
     uint32 Checksum = 0;
+    FWorldMapTectonicReport Tectonics;   // phase 2 : bilan (complet apres un calcul, statistiques seules apres le cache)
 };
 
 /**
@@ -63,17 +62,12 @@ struct VOXELMODULE_API FWorldMapFile
 struct VOXELMODULE_API FWorldMapBuilder
 {
     /**
-     * Empreinte des DONNEES D'ENTREE : 64 altitudes naturelles a des points fixes du domaine.
-     * Phase 1 : la carte copie le generateur actuel, donc un reglage de couche change la carte ; l'empreinte
-     * le detecte et ecarte un cache perime, sans avoir a hacher toute la config.
+     * Empreinte des DONNEES D'ENTREE : tous les reglages qui changent la carte sans etre dans l'en-tete du cache.
+     * Depuis la phase 2, la carte ne depend plus du generateur de terrain actuel : ce sont les reglages de tectonique.
      */
-    static uint32 ComputeInputFingerprint(const FTerrainGenerator& Gen, const FWorldMap& Map);
-
-    /** Phase 1 (PROVISOIRE) : altitude de chaque echantillon de relief = ComputeNaturalHeight. Map doit etre allouee. */
-    static void BuildProvisional(const TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe>& Config, FWorldMap& Map);
+    static uint32 ComputeInputFingerprint(const FWorldMapParams& Params);
 
     /** Cache si valable, sinon calcul puis ecriture du cache. bForceRebuild : ignore le cache en lecture. */
     static bool LoadOrBuild(const FWorldMapParams& Params, int32 Seed, int32 VoxelSizeCm, int32 SeaLevelVox,
-        const TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe>& Config, bool bForceRebuild,
-        FWorldMap& OutMap, FWorldMapBuildReport& Report);
+        bool bForceRebuild, FWorldMap& OutMap, FWorldMapBuildReport& Report);
 };

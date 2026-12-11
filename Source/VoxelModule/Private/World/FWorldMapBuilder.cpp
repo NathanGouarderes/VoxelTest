@@ -1,9 +1,7 @@
 #include "World/FWorldMapBuilder.h"
 
-#include "Structs/FTerrainGenerator.h"
-#include "Structs/FTerrainConfig.h"
+#include "World/FWorldMapTectonics.h"
 
-#include "Async/ParallelFor.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Compression.h"
@@ -163,72 +161,16 @@ bool FWorldMapFile::WriteAtomic(const FString& Path, const TArray<uint8>& Bytes,
 //  Construction
 // =====================================================================
 
-uint32 FWorldMapBuilder::ComputeInputFingerprint(const FTerrainGenerator& Gen, const FWorldMap& Map)
+uint32 FWorldMapBuilder::ComputeInputFingerprint(const FWorldMapParams& Params)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(WorldMap_Fingerprint);
-    // 8 x 8 points repartis sur le domaine, decales d'un nombre impair de voxels pour ne pas tomber
-    // tous sur des noeuds du reseau de bruit (ou certains bruits valent 0 quels que soient les reglages).
-    const int64 Span = Map.GetCellVox(EWorldMapGrid::Relief) * (int64)(Map.GetSize(EWorldMapGrid::Relief) - 1);
-    int32 Samples[64];
-    for (int32 j = 0; j < 8; ++j)
-    {
-        for (int32 i = 0; i < 8; ++i)
-        {
-            const int64 X = Map.GetOriginVox() + Span * (2 * i + 1) / 16 + 37;
-            const int64 Y = Map.GetOriginVox() + Span * (2 * j + 1) / 16 + 53;
-            // Seizieme de voxel : assez fin pour voir un reglage change, assez gros pour ignorer le bruit d'arrondi.
-            Samples[i + j * 8] = FMath::FloorToInt(Gen.ComputeNaturalHeight((float)X, (float)Y) * 16.0f);
-        }
-    }
-    return FCrc::MemCrc32(Samples, sizeof(Samples));
-}
-
-void FWorldMapBuilder::BuildProvisional(const TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe>& Config, FWorldMap& Map)
-{
-    TRACE_CPUPROFILER_EVENT_SCOPE(WorldMap_BuildProvisional);
-    const int32 N = Map.GetSize(EWorldMapGrid::Relief);
-    const int64 Cell = Map.GetCellVox(EWorldMapGrid::Relief);
-    const int64 Origin = Map.GetOriginVox();
-    const float VoxelToUnit = (float)Map.GetVoxelSizeCm() / (float)WorldMapHeightUnitCm;   // 10 cm / 25 cm = 0,4
-    uint8* HeightData = Map.GetMutableFieldData(EWorldMapField::Height);
-
-    // Decoupage en blocs de lignes. Chaque bloc a SON generateur (regle du projet : jamais de partage de bruit)
-    // et n'ecrit que SES lignes : aucun verrou, et le resultat ne depend pas de l'ordre d'execution des blocs.
-    constexpr int32 NumBlocks = 128;
-    const int32 RowsPerBlock = (N + NumBlocks - 1) / NumBlocks;
-    ParallelFor(NumBlocks, [&](int32 Block)
-        {
-            const int32 Y0 = Block * RowsPerBlock;
-            const int32 Y1 = FMath::Min(Y0 + RowsPerBlock, N);
-            if (Y0 >= Y1)
-            {
-                return;
-            }
-            FTerrainGenerator Gen;
-            Gen.SetConfig(Config);
-            if (!Gen.IsReady())
-            {
-                return;
-            }
-            for (int32 y = Y0; y < Y1; ++y)
-            {
-                const float WY = (float)(Origin + (int64)y * Cell);   // < 2^24 voxels : exact en float
-                for (int32 x = 0; x < N; ++x)
-                {
-                    const float WX = (float)(Origin + (int64)x * Cell);
-                    // NATUREL : sans rivieres ni routes (ce sont des consommateurs de la carte, pas des entrees).
-                    const float H = Gen.ComputeNaturalHeight(WX, WY);
-                    const int32 Q = FMath::Clamp(FMath::RoundToInt(H * VoxelToUnit), (int32)MIN_int16, (int32)MAX_int16);
-                    const int16 V = (int16)Q;
-                    FMemory::Memcpy(HeightData + ((int64)y * N + x) * 2, &V, 2);
-                }
-            }
-        });
+    // Le domaine et les pas de grille sont deja dans l'en-tete du cache et dans la somme : seuls les reglages
+    // de tectonique restent a couvrir. Les phases suivantes ajouteront ici leurs propres reglages.
+    return FWorldMapTectonics::ComputeParamsFingerprint(Params.Tectonics);
 }
 
 bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, int32 VoxelSizeCm, int32 SeaLevelVox,
-    const TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe>& Config, bool bForceRebuild,
-    FWorldMap& OutMap, FWorldMapBuildReport& Report)
+    bool bForceRebuild, FWorldMap& OutMap, FWorldMapBuildReport& Report)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(WorldMap_LoadOrBuild);
     const double T0 = FPlatformTime::Seconds();
@@ -242,18 +184,11 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
         return false;
     }
 
-    // 1) Empreinte des entrees (un generateur PRIVE a cet appel).
+    // 1) Empreinte des entrees : les reglages qui ne sont pas dans l'en-tete du cache.
     uint32 Fingerprint = 0;
     {
         const double T = FPlatformTime::Seconds();
-        FTerrainGenerator Gen;
-        Gen.SetConfig(Config);
-        if (!Gen.IsReady())
-        {
-            Report.Message = TEXT("config de terrain absente");
-            return false;
-        }
-        Fingerprint = ComputeInputFingerprint(Gen, OutMap);
+        Fingerprint = ComputeInputFingerprint(Params);
         OutMap.SetInputFingerprint(Fingerprint);
         Report.FingerprintMs = (FPlatformTime::Seconds() - T) * 1000.0;
     }
@@ -275,6 +210,8 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
                 Report.FileBytes = Bytes.Num();
                 Report.MemoryBytes = OutMap.GetAllocatedBytes();
                 Report.LoadMs = (FPlatformTime::Seconds() - T) * 1000.0;
+                // Pas de calcul : seules les statistiques lues dans les champs (surface, extremes) sont disponibles.
+                FWorldMapTectonics::ComputeFieldStats(OutMap, Report.Tectonics);
                 Report.TotalMs = (FPlatformTime::Seconds() - T0) * 1000.0;
                 return true;
             }
@@ -301,7 +238,12 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
     // 3) Calcul.
     {
         const double T = FPlatformTime::Seconds();
-        BuildProvisional(Config, OutMap);
+        // Phase 2 : tectonique, contour de l'ile, bathymetrie. Les phases suivantes s'enchaineront ici.
+        if (!FWorldMapTectonics::Build(OutMap, Report.Tectonics, Error))
+        {
+            Report.Message += TEXT(" ; tectonique impossible : ") + Error;
+            return false;
+        }
         Report.BuildMs = (FPlatformTime::Seconds() - T) * 1000.0;
     }
     {

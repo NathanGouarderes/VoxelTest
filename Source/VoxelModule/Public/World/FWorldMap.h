@@ -20,19 +20,187 @@
  * Stockage : un tableau d'octets par champ (structure de tableaux). Lire un seul champ ne charge
  * que ce champ dans le cache du processeur, et la serialisation est une simple copie memoire.
  *
- * Phase 1 : le conteneur, son cache disque et sa somme. Le relief est une COPIE PROVISOIRE du generateur
- * actuel (FWorldMapBuilder) ; tous les autres champs sont a leur valeur par defaut. Le terrain ne lit pas encore la carte.
+ * Phase 1 : le conteneur, son cache disque et sa somme.
+ * Phase 2 : tectonique (plaques, soulevement, failles, volcanisme), contour de l'ile et bathymetrie
+ *           (FWorldMapTectonics). Le relief des terres est celui d'AVANT l'erosion (phase 3).
+ * Le terrain ne lit pas encore la carte (phase 6).
  */
 
 /**
  * Version de l'ALGORITHME qui remplit la carte. A incrementer a chaque changement qui modifie ne serait-ce
  * qu'un octet de la carte produite : le nom du fichier de cache et la somme de controle en dependent.
  *   1 = phase 1 : relief provisoire copie de FTerrainGenerator::ComputeNaturalHeight, autres champs vides.
+ *   2 = phase 2 : tectonique, contour de l'ile, bathymetrie ; la carte ne depend plus du generateur actuel.
  */
-constexpr uint32 WorldMapGeneratorVersion = 1;
+constexpr uint32 WorldMapGeneratorVersion = 2;
 
 /** Hauteur stockee : 1 unite = 25 cm. Un int16 couvre donc -8,19 km a +8,19 km. */
 constexpr int32 WorldMapHeightUnitCm = 25;
+
+/** Type de croute (champ CrustType). Valeurs ENREGISTREES dans la carte : ajouter a la fin seulement. */
+enum class EWorldMapCrust : uint8
+{
+    Oceanic = 0,        // croute oceanique : basalte, gabbro (fond de la mer)
+    Continental = 1,    // croute continentale ordinaire : granite, gneiss, sediments
+    VolcanicArc = 2,    // arc volcanique au-dessus d'une subduction : andesite
+    Rift = 3,           // continent etire et aminci, en train de se dechirer : basalte, fosse d'effondrement
+};
+
+/** Drapeaux du champ Faults (combinables). Valeurs ENREGISTREES : ne jamais changer un bit existant. */
+namespace WorldMapFaultFlags
+{
+    constexpr uint8 Boundary   = 1 << 0;   // a moins de FaultBandKm d'une limite de plaques
+    constexpr uint8 Convergent = 1 << 1;   // chevauchement (collision ou cote de la plaque qui passe dessus)
+    constexpr uint8 Divergent  = 1 << 2;   // rift ou dorsale
+    constexpr uint8 Transform  = 1 << 3;   // decrochement : les plaques glissent l'une contre l'autre
+    constexpr uint8 Subduction = 1 << 4;   // cote de la plaque qui plonge (fosse)
+}
+
+/**
+ * Reglages de la tectonique et du contour de l'ile (phase 2).
+ * TOUS ENTIERS : la carte est calculee en entiers pour etre identique partout. Les unites sont dans les noms.
+ * Chaque valeur entre dans l'empreinte de la carte : en changer une invalide le cache et la somme.
+ * Les valeurs par defaut ont ete reglees sur un prototype (meme calcul, resolution reduite).
+ */
+USTRUCT()
+struct VOXELMODULE_API FWorldMapTectonicParams
+{
+    GENERATED_BODY()
+
+    // ---------- Contour de l'ile ----------
+
+    /** Surface de croute continentale visee (km2). 300 000 = environ 600 km de cote. Le relief final s'en ecarte un peu. */
+    UPROPERTY(EditAnywhere, Category = "Ile", meta = (ClampMin = "1000"))
+    int32 TargetLandKm2 = 300000;
+
+    /** Bande au bord du domaine forcee en mer profonde (km) : l'ile ne touche jamais le bord. */
+    UPROPERTY(EditAnywhere, Category = "Ile", meta = (ClampMin = "0"))
+    int32 EdgeMarginKm = 50;
+
+    /** Amplitude du bruit qui decoupe la cote (km) : plus grand = caps et golfes plus marques. */
+    UPROPERTY(EditAnywhere, Category = "Ile", meta = (ClampMin = "0"))
+    int32 CoastNoiseKm = 300;
+
+    /** Deformation du domaine avant le bruit de cote (km) : casse la symetrie de l'ellipse de base. */
+    UPROPERTY(EditAnywhere, Category = "Ile", meta = (ClampMin = "0"))
+    int32 CoastWarpKm = 100;
+
+    /** Plus grande periode du bruit de cote (km) ; les octaves descendent jusqu'a deux pas de grille. */
+    UPROPERTY(EditAnywhere, Category = "Ile", meta = (ClampMin = "10"))
+    int32 CoastPeriodKm = 380;
+
+    // ---------- Plaques ----------
+
+    /** Nombre de plaques (2 .. 32). Placees sur une grille reguliere avec un decalage aleatoire. */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "2", ClampMax = "32"))
+    int32 NumPlates = 9;
+
+    /** Deformation des limites de plaques (km) : sans elle, les limites seraient des droites (diagramme de Voronoi). */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "0"))
+    int32 PlateWarpKm = 60;
+
+    /** Vitesse maximale d'une plaque sur chaque axe (mm/an). */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "0"))
+    int32 PlateSpeedMaxMmPerYear = 50;
+
+    /** Distance (km, en valeur du masque de cote) sur laquelle on passe d'un regime ocean a un regime continent. */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "1"))
+    int32 RegimeBlendKm = 150;
+
+    /** Les effets d'une limite s'eteignent sur cette distance avant un point triple (km). */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "1"))
+    int32 JunctionFadeKm = 40;
+
+    /** Au-dela de cette distance d'une limite, elle n'a plus aucun effet (km). */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "1"))
+    int32 MaxBoundaryInfluenceKm = 260;
+
+    /** Largeur de la bande marquee comme faille de part et d'autre d'une limite (km). */
+    UPROPERTY(EditAnywhere, Category = "Plaques", meta = (ClampMin = "1"))
+    int32 FaultBandKm = 6;
+
+    // ---------- Soulevement (centiemes de mm/an de soulevement par mm/an de convergence) ----------
+
+    UPROPERTY(EditAnywhere, Category = "Soulevement") int32 CollisionGain = 12;
+    /** Demi-largeur de la chaine de collision (km). */
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 CollisionWidthKm = 70;
+
+    /** Arc volcanique : distance a la fosse et demi-largeur (km), cote de la plaque qui passe dessus. */
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "0")) int32 ArcVolcanismDistanceKm = 110;
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 ArcVolcanismWidthKm = 45;
+    /** Cordillere de l'arc (type Andes) : distance, demi-largeur (km) et gain. */
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "0")) int32 ArcMountainDistanceKm = 60;
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 ArcMountainWidthKm = 60;
+    UPROPERTY(EditAnywhere, Category = "Soulevement") int32 ArcMountainGain = 9;
+
+    /** Fosse de subduction : gain (enfoncement) et demi-largeur (km). */
+    UPROPERTY(EditAnywhere, Category = "Soulevement") int32 TrenchGain = 10;
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 TrenchWidthKm = 35;
+
+    /** Rift continental : gain (effondrement) et demi-largeur (km). */
+    UPROPERTY(EditAnywhere, Category = "Soulevement") int32 RiftGain = 6;
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 RiftWidthKm = 35;
+
+    /** Dorsale oceanique : gain et demi-largeur (km). */
+    UPROPERTY(EditAnywhere, Category = "Soulevement") int32 RidgeGain = 6;
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 RidgeWidthKm = 80;
+
+    /** Plafond d'une contribution (centiemes de mm/an) : 1000 = 10 mm/an, l'ordre de l'Himalaya. */
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "1")) int32 MaxUpliftCentiMmPerYear = 1000;
+
+    /** Soulevement de fond des continents (plateaux, boucliers), centiemes de mm/an au maximum. */
+    UPROPERTY(EditAnywhere, Category = "Soulevement", meta = (ClampMin = "0")) int32 BackgroundUpliftCentiMm = 90;
+
+    // ---------- Points chauds ----------
+
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "0", ClampMax = "8")) int32 NumHotspots = 2;
+    /** Anciens volcans laisses derriere par la plaque qui glisse sur le point chaud (comme Hawaii). */
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "0", ClampMax = "6")) int32 HotspotTrailCount = 3;
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "1")) int32 HotspotTrailSpacingKm = 45;
+    /** Bombement de la croute autour du point chaud : rayon (km) et soulevement au centre (centiemes de mm/an). */
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "1")) int32 HotspotSwellKm = 120;
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "0")) int32 HotspotSwellGain = 150;
+    /** Volcan du point chaud : hauteur (m) et rayon (km). */
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "0")) int32 HotspotConeM = 2600;
+    UPROPERTY(EditAnywhere, Category = "Points chauds", meta = (ClampMin = "1")) int32 HotspotConeRadiusKm = 16;
+
+    // ---------- Volcans d'arc et de rift ----------
+
+    /** Au plus un volcan par carre de ce cote (km), tire au hasard dans la bande volcanique ; jamais deux a moins des 2/3. */
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "5")) int32 VolcanoSpacingKm = 50;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0", ClampMax = "100")) int32 ArcVolcanoChancePct = 70;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0")) int32 ArcConeMinM = 1200;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0")) int32 ArcConeMaxM = 2800;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "1")) int32 ArcConeRadiusMinKm = 9;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "1")) int32 ArcConeRadiusMaxKm = 15;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0", ClampMax = "100")) int32 RiftVolcanoChancePct = 30;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0")) int32 RiftConeMinM = 500;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "0")) int32 RiftConeMaxM = 1300;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "1")) int32 RiftConeRadiusMinKm = 5;
+    UPROPERTY(EditAnywhere, Category = "Volcans", meta = (ClampMin = "1")) int32 RiftConeRadiusMaxKm = 9;
+
+    // ---------- Bathymetrie ----------
+
+    /** Plateau continental : largeur moyenne (km, +-50 % selon un bruit) et profondeur a son bord (m). */
+    UPROPERTY(EditAnywhere, Category = "Bathymetrie", meta = (ClampMin = "1")) int32 ShelfWidthKm = 45;
+    UPROPERTY(EditAnywhere, Category = "Bathymetrie", meta = (ClampMin = "0")) int32 ShelfDepthM = 140;
+    /** Talus continental : largeur (km) sur laquelle on descend jusqu'a la plaine abyssale. */
+    UPROPERTY(EditAnywhere, Category = "Bathymetrie", meta = (ClampMin = "1")) int32 SlopeWidthKm = 35;
+    UPROPERTY(EditAnywhere, Category = "Bathymetrie", meta = (ClampMin = "0")) int32 AbyssDepthM = 4200;
+    /** Relief sous-marin par mm/an de soulevement (m) : dorsales vers le haut, fosses vers le bas. */
+    UPROPERTY(EditAnywhere, Category = "Bathymetrie", meta = (ClampMin = "0")) int32 OceanReliefPerUpliftM = 250;
+
+    // ---------- Terres (relief AVANT erosion : la phase 3 le remplacera) ----------
+
+    /** Les plaines montent depuis la cote de tant de m par km, jusqu'a PlainMaxM. */
+    UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 CoastRiseMPerKm = 3;
+    UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 PlainMaxM = 250;
+    /** Altitude gagnee par mm/an de soulevement (m), et perdue par mm/an d'effondrement. */
+    UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 LandReliefPerUpliftM = 380;
+    UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 LandSubsidencePerUpliftM = 120;
+    /** Bosses et creux de fond (m), plus 30 % du relief tectonique la ou il y en a. */
+    UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 LandNoiseM = 80;
+};
 
 /** Reglages de la carte, editables dans le panneau Details de l'AChunckManager. */
 USTRUCT()
@@ -59,6 +227,10 @@ struct VOXELMODULE_API FWorldMapParams
     /** Vrai : relit Saved/World/<graine>_<version>.vxmap s'il correspond, et l'ecrit apres un calcul. */
     UPROPERTY(EditAnywhere, Category = "Carte du monde")
     bool bUseDiskCache = true;
+
+    /** Tectonique et contour de l'ile (phase 2). */
+    UPROPERTY(EditAnywhere, Category = "Carte du monde")
+    FWorldMapTectonicParams Tectonics;
 };
 
 /** Les deux grilles. */
@@ -75,10 +247,10 @@ enum class EWorldMapGrid : uint8
 enum class EWorldMapField : uint8
 {
     // ---- Grille macro ----
-    PlateId,         // uint8  : numero de plaque (phase 2)
-    CrustType,       // uint8  : 0 ocean, 1 continent, 2 arc volcanique... (phase 2)
+    PlateId,         // uint8  : numero de plaque, 1 .. NumPlates (phase 2)
+    CrustType,       // uint8  : EWorldMapCrust (phase 2)
     Uplift,          // int16  : soulevement, en 0,01 mm/an (phase 2)
-    Faults,          // uint8  : drapeaux de failles et de rifts (phase 2)
+    Faults,          // uint8  : drapeaux WorldMapFaultFlags (phase 2)
     Volcanism,       // uint8  : intensite volcanique 0..255 (phase 2)
     Temperature,     // int16  : temperature moyenne annuelle au niveau du sol, en 0,01 degre C (phase 4)
     Precipitation,   // uint16 : precipitations, en mm/an (phase 4)
