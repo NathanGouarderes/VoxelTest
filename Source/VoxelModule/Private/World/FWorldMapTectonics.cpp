@@ -3,8 +3,6 @@
 
 #include "Async/ParallelFor.h"
 #include "HAL/PlatformTime.h"
-#include "Misc/Crc.h"
-#include "UObject/UnrealType.h"     // TFieldIterator, FProperty (empreinte des reglages)
 
 // Espace de noms NOMME : en build unity, plusieurs .cpp partagent une unite de compilation.
 namespace WorldMapTecto
@@ -374,21 +372,6 @@ namespace WorldMapTecto
 }
 
 // =====================================================================
-
-uint32 FWorldMapTectonics::ComputeParamsFingerprint(const FWorldMapTectonicParams& Params)
-{
-    // Par reflexion : un reglage ajoute plus tard entre automatiquement dans l'empreinte (pas de liste a tenir a jour).
-    // Le NOM de chaque propriete est hache avec sa valeur : echanger deux valeurs change l'empreinte.
-    uint32 Crc = 0;
-    for (TFieldIterator<FProperty> It(FWorldMapTectonicParams::StaticStruct()); It; ++It)
-    {
-        const FProperty* Prop = *It;
-        const FString Name = Prop->GetName();
-        Crc = FCrc::StrCrc32(*Name, Crc);
-        Crc = FCrc::MemCrc32(Prop->ContainerPtrToValuePtr<void>(&Params), Prop->GetSize(), Crc);
-    }
-    return Crc;
-}
 
 void FWorldMapTectonics::MakePlates(const FWorldMapTectonicParams& Params, uint32 Seed, int64 DomainM, TArray<FWorldMapPlate>& OutPlates)
 {

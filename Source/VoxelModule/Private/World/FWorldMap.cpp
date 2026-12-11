@@ -37,6 +37,7 @@ static const FWorldMapFieldInfo GWorldMapFieldInfos[] =
     { TEXT("Rock"),          EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Category },
     { TEXT("SoilDepth"),     EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Scalar   },
     { TEXT("SpecialRelief"), EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Category },
+    { TEXT("Basin"),         EWorldMapGrid::Relief, 2, false, 0,    EWorldMapFieldKind::Category },
 };
 static_assert(UE_ARRAY_COUNT(GWorldMapFieldInfos) == (int32)EWorldMapField::Count,
     "GWorldMapFieldInfos doit avoir une ligne par valeur d'EWorldMapField, dans le meme ordre");

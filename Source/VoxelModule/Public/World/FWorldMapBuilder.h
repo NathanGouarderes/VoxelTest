@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "World/FWorldMap.h"
+#include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 
 /** Ce qui s'est passe pendant LoadOrBuild : affiche par le manager et par WorldMap.Info. */
@@ -22,6 +23,7 @@ struct FWorldMapBuildReport
     int64 FileBytes = 0;            // taille du fichier de cache (lu ou ecrit)
     uint32 Checksum = 0;
     FWorldMapTectonicReport Tectonics;   // phase 2 : bilan (complet apres un calcul, statistiques seules apres le cache)
+    FWorldMapHydrologyReport Hydrology;  // phase 3 : idem
 };
 
 /**
@@ -63,7 +65,8 @@ struct VOXELMODULE_API FWorldMapBuilder
 {
     /**
      * Empreinte des DONNEES D'ENTREE : tous les reglages qui changent la carte sans etre dans l'en-tete du cache.
-     * Depuis la phase 2, la carte ne depend plus du generateur de terrain actuel : ce sont les reglages de tectonique.
+     * Depuis la phase 2, la carte ne depend plus du generateur de terrain actuel : ce sont les reglages de tectonique,
+     * puis (phase 3) ceux de l'erosion et de l'hydrologie.
      */
     static uint32 ComputeInputFingerprint(const FWorldMapParams& Params);
 

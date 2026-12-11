@@ -1,5 +1,6 @@
 #include "World/FWorldMapBuilder.h"
 
+#include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 
 #include "HAL/FileManager.h"
@@ -11,6 +12,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
+#include "UObject/UnrealType.h"     // TFieldIterator, FProperty (empreinte des reglages)
 
 // =====================================================================
 //  Fichier de cache
@@ -161,12 +163,34 @@ bool FWorldMapFile::WriteAtomic(const FString& Path, const TArray<uint8>& Bytes,
 //  Construction
 // =====================================================================
 
+namespace WorldMapBuild
+{
+    /**
+     * Ajoute a Crc le nom et la valeur de chaque propriete d'une structure, par reflexion : un reglage ajoute
+     * plus tard entre tout seul dans l'empreinte (aucune liste a tenir a jour). Le NOM est hache avec la valeur :
+     * echanger deux valeurs change l'empreinte. Reserve aux structures d'entiers et de booleens (memoire = valeur).
+     */
+    uint32 HashReflectedStruct(const UScriptStruct* Struct, const void* Data, uint32 Crc)
+    {
+        for (TFieldIterator<FProperty> It(Struct); It; ++It)
+        {
+            const FProperty* Prop = *It;
+            const FString Name = Prop->GetName();
+            Crc = FCrc::StrCrc32(*Name, Crc);
+            Crc = FCrc::MemCrc32(Prop->ContainerPtrToValuePtr<void>(Data), Prop->GetSize(), Crc);
+        }
+        return Crc;
+    }
+}
+
 uint32 FWorldMapBuilder::ComputeInputFingerprint(const FWorldMapParams& Params)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(WorldMap_Fingerprint);
-    // Le domaine et les pas de grille sont deja dans l'en-tete du cache et dans la somme : seuls les reglages
-    // de tectonique restent a couvrir. Les phases suivantes ajouteront ici leurs propres reglages.
-    return FWorldMapTectonics::ComputeParamsFingerprint(Params.Tectonics);
+    // Le domaine et les pas de grille sont deja dans l'en-tete du cache et dans la somme : restent les reglages
+    // de chaque phase, enchaines dans l'ordre des phases. Les phases suivantes ajouteront ici leurs reglages.
+    uint32 Crc = WorldMapBuild::HashReflectedStruct(FWorldMapTectonicParams::StaticStruct(), &Params.Tectonics, 0);
+    Crc = WorldMapBuild::HashReflectedStruct(FWorldMapHydrologyParams::StaticStruct(), &Params.Hydrology, Crc);
+    return Crc;
 }
 
 bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, int32 VoxelSizeCm, int32 SeaLevelVox,
@@ -212,6 +236,7 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
                 Report.LoadMs = (FPlatformTime::Seconds() - T) * 1000.0;
                 // Pas de calcul : seules les statistiques lues dans les champs (surface, extremes) sont disponibles.
                 FWorldMapTectonics::ComputeFieldStats(OutMap, Report.Tectonics);
+                FWorldMapHydrology::ComputeFieldStats(OutMap, Report.Hydrology);
                 Report.TotalMs = (FPlatformTime::Seconds() - T0) * 1000.0;
                 return true;
             }
@@ -238,12 +263,20 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
     // 3) Calcul.
     {
         const double T = FPlatformTime::Seconds();
-        // Phase 2 : tectonique, contour de l'ile, bathymetrie. Les phases suivantes s'enchaineront ici.
+        // Phase 2 : tectonique, contour de l'ile, bathymetrie.
         if (!FWorldMapTectonics::Build(OutMap, Report.Tectonics, Error))
         {
             Report.Message += TEXT(" ; tectonique impossible : ") + Error;
             return false;
         }
+        // Phase 3 : erosion du relief des terres, ecoulement, lacs, bassins. Les phases suivantes s'enchaineront ici.
+        if (!FWorldMapHydrology::Build(OutMap, Report.Hydrology, Error))
+        {
+            Report.Message += TEXT(" ; hydrologie impossible : ") + Error;
+            return false;
+        }
+        // Les statistiques de la phase 2 (surface, sommets) decrivent maintenant le relief erode.
+        FWorldMapTectonics::ComputeFieldStats(OutMap, Report.Tectonics);
         Report.BuildMs = (FPlatformTime::Seconds() - T) * 1000.0;
     }
     {

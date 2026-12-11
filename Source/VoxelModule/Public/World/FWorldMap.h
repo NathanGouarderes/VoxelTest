@@ -22,7 +22,8 @@
  *
  * Phase 1 : le conteneur, son cache disque et sa somme.
  * Phase 2 : tectonique (plaques, soulevement, failles, volcanisme), contour de l'ile et bathymetrie
- *           (FWorldMapTectonics). Le relief des terres est celui d'AVANT l'erosion (phase 3).
+ *           (FWorldMapTectonics).
+ * Phase 3 : soulevement et erosion fluviale, ecoulement, bassins versants, rivieres et lacs (FWorldMapHydrology).
  * Le terrain ne lit pas encore la carte (phase 6).
  */
 
@@ -31,8 +32,9 @@
  * qu'un octet de la carte produite : le nom du fichier de cache et la somme de controle en dependent.
  *   1 = phase 1 : relief provisoire copie de FTerrainGenerator::ComputeNaturalHeight, autres champs vides.
  *   2 = phase 2 : tectonique, contour de l'ile, bathymetrie ; la carte ne depend plus du generateur actuel.
+ *   3 = phase 3 : erosion du relief des terres, ecoulement, debit, lacs ; nouveau champ Basin.
  */
-constexpr uint32 WorldMapGeneratorVersion = 2;
+constexpr uint32 WorldMapGeneratorVersion = 3;
 
 /** Hauteur stockee : 1 unite = 25 cm. Un int16 couvre donc -8,19 km a +8,19 km. */
 constexpr int32 WorldMapHeightUnitCm = 25;
@@ -202,6 +204,67 @@ struct VOXELMODULE_API FWorldMapTectonicParams
     UPROPERTY(EditAnywhere, Category = "Terres", meta = (ClampMin = "0")) int32 LandNoiseM = 80;
 };
 
+/**
+ * Reglages de l'erosion et de l'hydrologie (phase 3). TOUS ENTIERS, comme la tectonique.
+ *
+ * Erosion fluviale : equation de puissance des cours d'eau dh/dt = U - K * racine(A) * pente
+ * (exposants m = 1/2, n = 1, les valeurs classiques), resolue de facon IMPLICITE (Braun et Willett 2013) :
+ * stable quel que soit le pas de temps, et exacte en entiers. U = soulevement tectonique, A = surface drainee.
+ */
+USTRUCT()
+struct VOXELMODULE_API FWorldMapHydrologyParams
+{
+    GENERATED_BODY()
+
+    /** Nombre de pas d'erosion. Chaque pas recalcule les ecoulements : les rivieres se reorganisent au fil des pas. */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0", ClampMax = "200"))
+    int32 ErosionSteps = 24;
+
+    /** Duree d'un pas (annees). Le temps total (pas x duree) fixe jusqu'ou les vallees se creusent. */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "1000"))
+    int32 ErosionStepYears = 50000;
+
+    /** Erodabilite K, en 1e-7 par an : plus grand = vallees plus profondes, reliefs plus bas. */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0"))
+    int32 ErosionK = 15;
+
+    /** Part du soulevement tectonique (positif) qui continue PENDANT l'erosion (%). 0 : on use seulement le relief de la phase 2. */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0", ClampMax = "200"))
+    int32 UpliftDuringErosionPct = 10;
+
+    /**
+     * Part de l'affaissement des RIFTS (soulevement negatif sur croute de rift) qui continue pendant l'erosion (%).
+     * C'est lui qui entretient les grands lacs (comme en Afrique de l'Est) : sans affaissement, tout exutoire finit
+     * par vider son lac. Ailleurs (bassins le long des fosses, souvent au bord de la mer), pas d'affaissement :
+     * ils donneraient des lacs colles a la cote, au niveau de la mer.
+     */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0", ClampMax = "200"))
+    int32 SubsidenceDuringErosionPct = 10;
+
+    /**
+     * Rugosite ajoutee au relief avant l'erosion (m, +-) : sans elle, sur une pente lisse, toutes les cases choisissent
+     * la meme direction et les rivieres font de longues droites paralleles. Quelques metres suffisent a les ramifier.
+     */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0"))
+    int32 InitialRoughnessM = 15;
+
+    /** Lissage des versants a chaque pas (diffusion), en % : arrondit les cretes en lame de couteau. 25 au plus (stabilite). */
+    UPROPERTY(EditAnywhere, Category = "Erosion", meta = (ClampMin = "0", ClampMax = "25"))
+    int32 HillslopeDiffusionPct = 6;
+
+    /** Profondeur minimale d'un lac (m) : une cuvette moins profonde est comblee (sediments). */
+    UPROPERTY(EditAnywhere, Category = "Lacs", meta = (ClampMin = "0"))
+    int32 LakeMinDepthM = 3;
+
+    /** Surface minimale d'un lac (hectares) : une cuvette plus petite est comblee. 6,25 ha = une case de 250 m. */
+    UPROPERTY(EditAnywhere, Category = "Lacs", meta = (ClampMin = "0"))
+    int32 LakeMinAreaHa = 100;
+
+    /** Surface drainee a partir de laquelle un cours d'eau compte comme riviere (km2), pour les bilans et WorldMap.Rivers. */
+    UPROPERTY(EditAnywhere, Category = "Rivieres", meta = (ClampMin = "1"))
+    int32 RiverMinAreaKm2 = 100;
+};
+
 /** Reglages de la carte, editables dans le panneau Details de l'AChunckManager. */
 USTRUCT()
 struct VOXELMODULE_API FWorldMapParams
@@ -231,7 +294,51 @@ struct VOXELMODULE_API FWorldMapParams
     /** Tectonique et contour de l'ile (phase 2). */
     UPROPERTY(EditAnywhere, Category = "Carte du monde")
     FWorldMapTectonicParams Tectonics;
+
+    /** Erosion, rivieres et lacs (phase 3). */
+    UPROPERTY(EditAnywhere, Category = "Carte du monde")
+    FWorldMapHydrologyParams Hydrology;
 };
+
+/**
+ * Codage des champs d'ecoulement (phase 3). Valeurs ENREGISTREES dans la carte : ne jamais les changer.
+ * Directions D8, de la case vers sa case aval : 0 = est (+X), puis dans le sens inverse des aiguilles d'une montre
+ * (1 = nord-est, 2 = nord (+Y), 3 = nord-ouest, 4 = ouest, 5 = sud-ouest, 6 = sud, 7 = sud-est).
+ */
+namespace WorldMapFlow
+{
+    constexpr uint8 None = 255;                                   // mer : pas d'aval
+    constexpr int32 DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+    constexpr int32 DY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+
+    /**
+     * Surface drainee (en cases) -> code 8 bits : 8 x partie entiere de log2, plus 3 bits de mantisse.
+     * Monotone, exact en entiers, environ 9 % de precision ; 255 = 2^31 cases, bien au-dela de toute ile.
+     */
+    inline uint8 EncodeAreaCells(int64 Cells)
+    {
+        if (Cells <= 1)
+        {
+            return 0;
+        }
+        int32 Log = 0;
+        while ((Cells >> (Log + 1)) != 0)
+        {
+            ++Log;
+        }
+        // Les 3 bits qui suivent le bit de tete : position entre 2^Log et 2^(Log+1), en huitiemes.
+        const int64 Mantissa = Log >= 3 ? ((Cells >> (Log - 3)) & 7) : ((Cells << (3 - Log)) & 7);
+        return (uint8)FMath::Min<int64>(255, (int64)Log * 8 + Mantissa);
+    }
+
+    /** Inverse approchee d'EncodeAreaCells : la plus petite surface (en cases) qui donne ce code. */
+    inline int64 DecodeAreaCells(uint8 Code)
+    {
+        const int32 Log = Code / 8;
+        const int64 Mantissa = Code % 8;
+        return Log >= 3 ? ((8 + Mantissa) << (Log - 3)) : FMath::Max<int64>(1, (8 + Mantissa) >> (3 - Log));
+    }
+}
 
 /** Les deux grilles. */
 enum class EWorldMapGrid : uint8
@@ -260,13 +367,14 @@ enum class EWorldMapField : uint8
     Country,         // uint8  : pays, 0 = aucun (mer) (phase 9)
     ClimateZone,     // uint8  : zone climatique (phase 4)
     // ---- Grille de relief ----
-    Height,          // int16  : altitude du sol, en unites de 25 cm (WorldMapHeightUnitCm)
-    FlowDir,         // uint8  : direction d'ecoulement D8 (0..7), 255 = aucune / mer (phase 3)
-    Discharge,       // uint8  : debit, code logarithmique (phase 3)
-    LakeId,          // uint16 : lac, 0 = aucun (phase 3)
+    Height,          // int16  : altitude du sol (fond des lacs compris), en unites de 25 cm (WorldMapHeightUnitCm)
+    FlowDir,         // uint8  : direction d'ecoulement D8 vers la case aval (WorldMapFlow), 255 = aucune / mer (phase 3)
+    Discharge,       // uint8  : surface drainee, code logarithmique (WorldMapFlow::DecodeAreaCells) (phase 3)
+    LakeId,          // uint16 : lac, 0 = aucun ; 1 = le plus grand (phase 3)
     Rock,            // uint8  : type de roche (phase 5)
     SoilDepth,       // uint8  : epaisseur de sol et d'alterite, en 10 cm (phase 5)
     SpecialRelief,   // uint8  : drapeaux karst, canyon, delta, fjord, falaise (phase 7)
+    Basin,           // uint16 : bassin versant, 0 = mer ; 1 = le plus grand ; 65535 = petits bassins cotiers au-dela (phase 3)
     Count
 };
 

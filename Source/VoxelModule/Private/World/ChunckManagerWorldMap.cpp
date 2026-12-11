@@ -1,4 +1,4 @@
-// Carte du monde (mission terrain, phases 1 et 2) : construction, publication, somme de controle, commandes de debug.
+// Carte du monde (mission terrain, phases 1 a 3) : construction, publication, somme de controle, commandes de debug.
 // Fichier separe de ChunckManager.cpp, comme ChunckManagerRivers.cpp : ce sont des fonctions MEMBRES
 // de AChunckManager, definies ici pour ne pas alourdir le coeur du manager.
 // Le terrain NE LIT PAS encore la carte : rien ici n'est sur le chemin de generation des chunks.
@@ -6,6 +6,7 @@
 #include "ChunckManager.h"
 #include "World/FWorldMap.h"
 #include "World/FWorldMapBuilder.h"
+#include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
 
@@ -58,6 +59,57 @@ namespace WorldMapDebug
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : %d plaques, %d volcans, seuil du masque %d | macro %.0f ms, volcans %.0f ms, cote fine %.0f ms, distance %.0f ms, altitude %.0f ms"),
                 Role, T.Plates.Num(), T.Volcanoes.Num(), T.MaskThreshold,
                 T.MacroMs, T.VolcanoMs, T.ReliefMaskMs, T.DistanceMs, T.HeightMs);
+        }
+    }
+
+    /** Une ligne de bilan de la phase 3 (erosion, rivieres, lacs, temps). */
+    void LogHydrologySummary(const TCHAR* Role, const FWorldMapHydrologyReport& R, int32 ReliefCellM)
+    {
+        const double CellKm2 = (double)ReliefCellM * ReliefCellM / 1.0e6;
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : %d bassins, rivieres sur %.0f km2, %d lacs (%.0f km2)"),
+            Role, R.NumBasins, R.RiverCells * CellKm2, R.NumLakes, R.LakeCells * CellKm2);
+        if (R.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : erosion %d pas, sommet %d m -> %d m, %.1f km3 enleves, %d cases de cuvettes comblees | inondations %.0f ms, erosion %.0f ms, lissage %.0f ms, passe finale %.0f ms"),
+                Role, R.Steps, R.MaxHeightBeforeM, R.MaxHeightAfterM, R.ErodedVolumeKm3x100 / 100.0, R.FilledCells,
+                R.FloodMs, R.ErosionMs, R.DiffusionMs, R.FinalMs);
+        }
+    }
+
+    /** Coordonnee (km, origine au centre du monde) de l'echantillon I de la grille de relief. */
+    double ReliefIndexToKm(const FWorldMapParams& P, int32 I)
+    {
+        return ((double)I * P.ReliefCellM - (double)P.DomainSizeKm * 500.0) / 1000.0;
+    }
+
+    /** WorldMap.Rivers : les plus grandes rivieres (apres un calcul) et les plus grands lacs (toujours). */
+    void LogRivers(const AChunckManager& Manager, int32 MaxLines)
+    {
+        if (!Manager.WorldMap.IsValid())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | pas de carte"));
+            return;
+        }
+        const FWorldMapParams& P = Manager.WorldMap->GetParams();
+        const double CellKm2 = (double)P.ReliefCellM * P.ReliefCellM / 1.0e6;
+        const FWorldMapHydrologyReport& R = Manager.WorldMapReport.Hydrology;
+        if (!R.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | carte relue du cache : la liste des rivieres n'est connue qu'apres un calcul (WorldMap.Rebuild)"));
+        }
+        for (int32 K = 0; K < R.Rivers.Num() && K < MaxLines; ++K)
+        {
+            const FWorldMapRiver& V = R.Rivers[K];
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | riviere %d (bassin %d) : %.0f km2 draines, %d km, source (%.1f, %.1f) km -> embouchure (%.1f, %.1f) km"),
+                K + 1, V.BasinId, V.AreaCells * CellKm2, V.LengthM / 1000,
+                ReliefIndexToKm(P, V.SourceI), ReliefIndexToKm(P, V.SourceJ), ReliefIndexToKm(P, V.MouthI), ReliefIndexToKm(P, V.MouthJ));
+        }
+        for (int32 K = 0; K < R.Lakes.Num() && K < MaxLines; ++K)
+        {
+            const FWorldMapLake& L = R.Lakes[K];
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | lac %d : %.1f km2, surface a %.1f m, profondeur %.0f m, exutoire (%.1f, %.1f) km"),
+                L.Id, L.Cells * CellKm2, L.LevelCm / 100.0, L.MaxDepthCm / 100.0,
+                ReliefIndexToKm(P, L.OutletI), ReliefIndexToKm(P, L.OutletJ));
         }
     }
 
@@ -201,6 +253,7 @@ void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildRe
         Report.TotalMs, Report.FingerprintMs, Report.LoadMs, Report.BuildMs, Report.ChecksumMs, Report.SaveMs,
         WorldMapDebug::ToMo(Report.MemoryBytes), WorldMapDebug::ToMo(Report.FileBytes), *Report.Message);
     WorldMapDebug::LogTectonicSummary(Role, Report.Tectonics);
+    WorldMapDebug::LogHydrologySummary(Role, Report.Hydrology, NewMap.IsValid() ? NewMap->GetParams().ReliefCellM : 250);
 
     // Second calcul (WorldMap.Rebuild) : meme machine, meme entrees -> la somme DOIT etre la meme.
     if (Previous != 0)
@@ -281,6 +334,7 @@ void AChunckManager::WorldMapInfo()
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   %s en %.0f ms, cache %s (%s)"),
         WorldMapReport.bFromCache ? TEXT("relue") : TEXT("calculee"), WorldMapReport.TotalMs, *WorldMapReport.CachePath, *WorldMapReport.Message);
     WorldMapDebug::LogTectonicSummary(Role, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
+    WorldMapDebug::LogHydrologySummary(Role, WorldMapReport.Hydrology, Map.GetParams().ReliefCellM);
 
     // Au point du joueur : la carte (interpolee) contre le generateur actuel. Depuis la phase 2, ce sont deux
     // mondes differents (le terrain ne lira la carte qu'en phase 6) : l'ecart n'est qu'une information.
@@ -318,6 +372,23 @@ void AChunckManager::WorldMapInfo()
         (Faults & WorldMapFaultFlags::Divergent) ? TEXT(" divergente") : TEXT(""),
         (Faults & WorldMapFaultFlags::Transform) ? TEXT(" decrochement") : TEXT(""),
         (Faults & WorldMapFaultFlags::Subduction) ? TEXT(" subduction") : TEXT(""));
+
+    // Hydrologie au plus proche echantillon de relief : surface drainee, lac, bassin, chemin de l'eau jusqu'a la mer.
+    const int32 RX = (int32)Pixel(EWorldMapGrid::Relief, V.X);
+    const int32 RY = (int32)Pixel(EWorldMapGrid::Relief, V.Y);
+    const int32 Flow = Map.GetValue(EWorldMapField::FlowDir, RX, RY);
+    if (Flow == WorldMapFlow::None)
+    {
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   en mer (pas d'ecoulement)"));
+        return;
+    }
+    const double CellKm2 = (double)Map.GetParams().ReliefCellM * Map.GetParams().ReliefCellM / 1.0e6;
+    const int64 AreaCells = WorldMapFlow::DecodeAreaCells((uint8)Map.GetValue(EWorldMapField::Discharge, RX, RY));
+    TArray<FIntPoint> Path;
+    const int64 ToSeaM = FWorldMapHydrology::TraceDownstream(Map, RX, RY, 100000, Path);
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   ecoulement vers %d, surface drainee ~%.2f km2, lac %d, bassin %d, %.1f km jusqu'a la mer (%d cases)"),
+        Flow, AreaCells * CellKm2, Map.GetValue(EWorldMapField::LakeId, RX, RY), Map.GetValue(EWorldMapField::Basin, RX, RY),
+        ToSeaM / 1000.0, Path.Num());
 }
 
 void AChunckManager::WorldMapExportPng(const FString& FieldName)
@@ -406,6 +477,17 @@ static FAutoConsoleCommandWithWorldAndArgs GWorldMapPlatesCommand(
             if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
             {
                 WorldMapDebug::LogPlates(*Manager);
+            }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GWorldMapRiversCommand(
+    TEXT("WorldMap.Rivers"),
+    TEXT("Carte du monde : les plus grandes rivieres et les plus grands lacs. Argument facultatif : nombre de lignes (10 par defaut)."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                WorldMapDebug::LogRivers(*Manager, Args.Num() > 0 ? FMath::Max(1, FCString::Atoi(*Args[0])) : 10);
             }
         }));
 

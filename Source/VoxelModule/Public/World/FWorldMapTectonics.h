@@ -79,9 +79,6 @@ struct FWorldMapTectonicReport
 
 struct VOXELMODULE_API FWorldMapTectonics
 {
-    /** Empreinte de tous les reglages de la tectonique (nom et valeur de chaque propriete, par reflexion). */
-    static uint32 ComputeParamsFingerprint(const FWorldMapTectonicParams& Params);
-
     /** Les plaques : deterministes, fonction de la graine et des reglages seulement (WorldMap.Plates les recalcule). */
     static void MakePlates(const FWorldMapTectonicParams& Params, uint32 Seed, int64 DomainM, TArray<FWorldMapPlate>& OutPlates);
 
