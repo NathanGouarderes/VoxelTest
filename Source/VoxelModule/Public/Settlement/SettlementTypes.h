@@ -1,0 +1,335 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "SettlementTypes.generated.h"
+
+UENUM()
+enum class ESettlementType : uint8
+{
+	Hamlet,
+	Village,
+	Town,
+	City,
+	Castle
+};
+
+UENUM()
+enum class EBuildingType : uint8
+{
+	House,
+	Farm,
+	Workshop,
+	Tavern,
+	Church,
+	Mill,
+	MarketHall,
+	Keep,
+	Tower,
+	WallSegment,
+	Gatehouse
+};
+
+UENUM()
+enum class EBuildingStyle : uint8
+{
+	Timber,   // colombages (plaines du nord)
+	Stone,    // tout pierre (montagne)
+	Brick     // brique (plaines argileuses)
+};
+
+// Bits de FBuildingDesc::IdentityFlags.
+namespace BuildingIdFlags
+{
+	constexpr uint8 Assigned    = 1 << 0;   // identite calculee : ne plus y toucher
+	constexpr uint8 MainStreet  = 1 << 1;   // facade sur une grande route
+	constexpr uint8 RidgeAlongX = 1 << 2;   // faitage parallele a X
+	constexpr uint8 ShopFront   = 1 << 3;   // echoppe au RDC
+}
+
+// Etat d'un chantier (FBuildingDesc::BuildStage). Seuls les logis passent par ces etapes.
+namespace BuildStages
+{
+	constexpr uint8 Foundations = 0;    // terrassement, fondations, sol du RDC
+	constexpr uint8 GroundFloor = 1;    // murs du rez-de-chaussee montes
+	constexpr uint8 Walls       = 2;    // tous les etages, pas encore de toit
+	constexpr uint8 Done        = 255;  // acheve (valeur par defaut : tout ce que genere la phase 1-5)
+}
+
+// Un batiment = une boite + des regles. Toutes les coordonnees en VOXELS globaux.
+// USTRUCT : il voyage dans le journal replique (phase 7).
+USTRUCT()
+struct VOXELMODULE_API FBuildingDesc
+{
+	GENERATED_BODY()
+
+	UPROPERTY() int32 Id = 0;
+	UPROPERTY() int32 SettlementId = INDEX_NONE;
+	UPROPERTY() EBuildingType Type = EBuildingType::House;
+	UPROPERTY() FIntPoint MinXY = FIntPoint::ZeroValue;   // coin min de l'emprise
+	UPROPERTY() FIntPoint SizeXY = FIntPoint(80, 80);     // taille de l'emprise
+	UPROPERTY() int32 BaseZ = 0;          // voxel du plancher du rez-de-chaussee
+	UPROPERTY() int32 FoundationZ = 0;    // bas des fondations (<= BaseZ)
+	UPROPERTY() int32 Floors = 1;
+	UPROPERTY() int32 FloorHeightVox = 30;
+	UPROPERTY() uint8 Facing = 0;         // 0 -X, 1 +X, 2 -Y, 3 +Y : cote de la porte / axe du passage
+	UPROPERTY() uint32 Seed = 0;
+
+	// ---- Identite : remplie par FSettlementPlan::AssignIdentity, repliquee avec le reste ----
+	UPROPERTY() ESettlementType SettlementType = ESettlementType::Village;
+	UPROPERTY() EBuildingStyle Style = EBuildingStyle::Timber;
+	UPROPERTY() uint8 Wealth = 0;          // 0 misere .. 255 opulence
+	UPROPERTY() uint8 Centrality = 0;      // 255 = sur la mairie, 0 = au bord du site
+	UPROPERTY() int32 CivicDistVox = 0;    // distance au centre civique, en voxels
+	UPROPERTY() uint8 IdentityFlags = 0;   // BuildingIdFlags
+
+	// ---- Chantier (phase 7) : replique, donc tout le monde voit la meme etape ----
+	UPROPERTY() uint8 BuildStage = BuildStages::Done;
+};
+
+FORCEINLINE bool IsUrbanSettlement(ESettlementType T)
+{
+	return T == ESettlementType::Town || T == ESettlementType::City;
+}
+
+// Sans identite (ancien plan) : faitage selon le grand axe, comme avant.
+FORCEINLINE bool BuildingRidgeAlongX(const FBuildingDesc& B)
+{
+	if (B.IdentityFlags & BuildingIdFlags::Assigned)
+	{
+		return (B.IdentityFlags & BuildingIdFlags::RidgeAlongX) != 0;
+	}
+	return B.SizeXY.X >= B.SizeXY.Y;
+}
+
+// Demi-portee perpendiculaire au faitage, en voxels.
+FORCEINLINE int32 BuildingRoofHalfSpan(const FBuildingDesc& B)
+{
+	return (BuildingRidgeAlongX(B) ? B.SizeXY.Y : B.SizeXY.X) / 2;
+}
+
+// Pente des toits : 3 de hauteur pour 2 de distance au bord (~56 degres), celle des toits de tuile
+// et d'ardoise du nord de la France. Une seule definition : surface du toit ET borne de hauteur.
+constexpr int32 RoofPitchNum = 3;
+constexpr int32 RoofPitchDen = 2;
+FORCEINLINE int32 RoofRiseAt(int32 DistToEdge)
+{
+	return (DistToEdge * RoofPitchNum) / RoofPitchDen;
+}
+
+// Hauteur max du toit au-dessus du haut des murs.
+FORCEINLINE int32 BuildingRoofRise(const FBuildingDesc& B)
+{
+	return RoofRiseAt(BuildingRoofHalfSpan(B));
+}
+
+// Identifiants de materiaux : DOIVENT correspondre a ta UVoxelMaterialLibrary
+// (meme indice dans la Texture2DArray et dans Physics / Gameplay / DebugNames).
+// Ce sont des valeurs PAR DEFAUT : regle-les dans l'editeur, sur le ChunckManager.
+USTRUCT(BlueprintType)
+struct VOXELMODULE_API FSettlementMaterials
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) uint8 Stone = 1;
+	UPROPERTY(EditAnywhere) uint8 Cobble = 2;
+	UPROPERTY(EditAnywhere) uint8 Wood = 3;
+	UPROPERTY(EditAnywhere) uint8 Plaster = 4;
+	UPROPERTY(EditAnywhere) uint8 Roof = 5;     // tuile
+	UPROPERTY(EditAnywhere) uint8 Foundation = 1;
+	UPROPERTY(EditAnywhere) uint8 Cloth = 6;
+	UPROPERTY(EditAnywhere) uint8 Iron = 7;
+	UPROPERTY(EditAnywhere) uint8 Hay = 8;
+	UPROPERTY(EditAnywhere) uint8 Thatch = 9;
+	UPROPERTY(EditAnywhere) uint8 Brick = 10;
+	UPROPERTY(EditAnywhere) uint8 Slate = 11;   // ardoise
+	UPROPERTY(EditAnywhere) uint8 Ashlar = 12;  // pierre de taille
+	UPROPERTY(EditAnywhere) uint8 Daub = 13;    // torchis
+};
+
+USTRUCT(BlueprintType)
+struct VOXELMODULE_API FSettlementIdentityParams
+{
+	GENERATED_BODY()
+
+	// Au-dessus de cette altitude (voxels), le site batit en pierre.
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 StoneStyleAltitudeVox = 4000;
+	// Part des sites de plaine qui batissent en brique.
+	UPROPERTY(EditAnywhere, Category = "Identite", meta = (ClampMin = "0", ClampMax = "1")) float BrickStyleChance = 0.2f;
+	// Distance devant la facade ou l'on cherche une grande route.
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 MainStreetReachVox = 40;
+
+	// Richesse de base par type de site (0..255).
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 WealthHamlet = 35;
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 WealthVillage = 65;
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 WealthTown = 105;
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 WealthCity = 135;
+	UPROPERTY(EditAnywhere, Category = "Identite") int32 WealthCastle = 80;
+};
+
+// Croissance des agglomerations par leurs habitants (phases 6 et 7).
+// Valeurs de depart calees sur la France des XIIe-XIIIe siecles : les campagnes croissent de 2 a 4 pour mille par an,
+// les villes d'environ 10 pour mille grace a l'exode rural (Paris : x8 entre 1100 et 1328), les hameaux stagnent.
+USTRUCT(BlueprintType)
+struct VOXELMODULE_API FSettlementGrowthParams
+{
+	GENERATED_BODY()
+
+	// ---- Phase 6 : histoire acceleree, jouee a la generation sur TOUTES les machines (deterministe) ----
+	UPROPERTY(EditAnywhere, Category = "Croissance|Histoire") int32 HistoryYears = 80;
+
+	// ---- Demographie (pour mille par an) ----
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 NaturalGrowthPerMille = 4;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 MigrationHamletPerMille = -3;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 MigrationVillagePerMille = -2;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 MigrationTownPerMille = 3;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 MigrationCityPerMille = 5;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 MigrationCastlePerMille = 4;   // castelnau : on vient s'abriter au pied du chateau
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 PersonsPerHousehold = 5;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 InitialOccupancyPerMille = 900;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 BuildTriggerPerMille = 950;      // occupation qui declenche un chantier
+	UPROPERTY(EditAnywhere, Category = "Croissance|Demographie") int32 OvercrowdingStopPerMille = 1200; // au-dela : plus de croissance (epidemies, disettes)
+
+	// ---- Rythme de construction ----
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxBuildsPerYearHamlet = 1;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxBuildsPerYearVillage = 2;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxBuildsPerYearTown = 10;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxBuildsPerYearCity = 40;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxBuildsPerYearCastle = 1;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxProjectsHamlet = 1;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxProjectsVillage = 1;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxProjectsTown = 4;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxProjectsCity = 12;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxProjectsCastle = 1;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 FoundationDays = 15;    // jours de jeu par etape
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 GroundFloorDays = 30;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 WallsAndRoofDays = 60;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 SurelevationMinCentrality = 150;   // seuls les quartiers centraux se surelevent
+	UPROPERTY(EditAnywhere, Category = "Croissance|Chantiers") int32 MaxFloors = 4;   // R+3 : au-dela, ce ne sont plus des maisons medievales
+
+	// ---- Lots de faubourg le long des routes ----
+	UPROPERTY(EditAnywhere, Category = "Croissance|Faubourgs") float RoadLotFrontageM = 7.f;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Faubourgs") float RoadLotDepthM = 10.f;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Faubourgs") float RoadLotGapM = 2.f;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Faubourgs") float FaubourgReach = 1.8f;   // jusqu'ou, en rayons de site
+
+	// ---- Phase 7 : temps reel (serveur) ----
+	UPROPERTY(EditAnywhere, Category = "Croissance|Temps reel") bool bLiveGrowth = true;
+	UPROPERTY(EditAnywhere, Category = "Croissance|Temps reel") float GameDaysPerRealHour = 1.f;   // decision du projet : 1 h reelle = 1 jour
+	UPROPERTY(EditAnywhere, Category = "Croissance|Temps reel") float LiveSpeedMultiplier = 1.f;   // pour les tests (Settlement.Growth.Speed)
+};
+
+// Types de lots de croissance, dans l'ordre ou une ville medievale les remplit.
+namespace GrowthLotKind
+{
+	constexpr uint8 IntraMuros = 0;   // dent creuse a l'interieur de l'enceinte
+	constexpr uint8 Open       = 1;   // jardin ou champ dans le site, hors enceinte (ou site sans enceinte)
+	constexpr uint8 RoadSide   = 2;   // faubourg / village-rue le long d'une route sortante
+	constexpr uint8 Count      = 3;
+}
+
+USTRUCT(BlueprintType)
+struct VOXELMODULE_API FSettlementParams
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) int32 Seed = 20261210;
+
+	// Region generee (fixe et identique pour tous, comme les rivieres v1).
+	UPROPERTY(EditAnywhere) FVector2D RegionCenterM = FVector2D::ZeroVector;
+	UPROPERTY(EditAnywhere) float RegionHalfSizeM = 10000.f;
+
+	// Phase 1 : sites
+	UPROPERTY(EditAnywhere) float SiteCellM = 100.f;
+	UPROPERTY(EditAnywhere) int32 MaxCities = 1;
+	UPROPERTY(EditAnywhere) int32 MaxTowns = 3;
+	UPROPERTY(EditAnywhere) int32 MaxCastles = 4;
+	UPROPERTY(EditAnywhere) int32 MaxVillages = 12;
+	UPROPERTY(EditAnywhere) int32 MaxHamlets = 20;
+	UPROPERTY(EditAnywhere) float CitySpacingM = 8000.f;
+	UPROPERTY(EditAnywhere) float TownSpacingM = 4000.f;
+	UPROPERTY(EditAnywhere) float CastleSpacingM = 3000.f;
+	UPROPERTY(EditAnywhere) float VillageSpacingM = 1500.f;
+	UPROPERTY(EditAnywhere) float HamletSpacingM = 700.f;
+	UPROPERTY(EditAnywhere) float MaxSiteSlope = 0.12f;          // pente (m/m) au-dela : score de planeite nul
+	UPROPERTY(EditAnywhere) float WaterRangeM = 600.f;
+	UPROPERTY(EditAnywhere) float DefenseProminenceM = 40.f;     // proeminence qui donne une defense maximale
+
+	// Phase 2 : routes
+	UPROPERTY(EditAnywhere) float RoadCellM = 20.f;
+	UPROPERTY(EditAnywhere) float RoadSearchMarginM = 2000.f;
+	UPROPERTY(EditAnywhere) float RoadSlopePenalty = 40.f;
+	UPROPERTY(EditAnywhere) float MaxRoadSlope = 0.3f;
+	UPROPERTY(EditAnywhere) float MaxRoadLengthM = 15000.f;
+
+	// Phases 3 a 5 : plan des sites
+	UPROPERTY(EditAnywhere) float LotCellM = 4.f;
+	UPROPERTY(EditAnywhere) int32 MaxBuildingsPerSite = 20000;
+	UPROPERTY(EditAnywhere) float WallHeightM = 8.f;
+	UPROPERTY(EditAnywhere) float TowerExtraM = 4.f;
+	UPROPERTY(EditAnywhere) int32 TowerEvery = 6;
+	UPROPERTY(EditAnywhere) float CastleHalfSizeM = 28.f;
+	UPROPERTY(EditAnywhere) float CityCastleHalfSizeM = 40.f;
+	UPROPERTY(EditAnywhere) float KeepSizeM = 14.f;
+
+	// Identite des batiments (richesse, style, hauteur, echoppes...)
+	UPROPERTY(EditAnywhere, Category = "Settlement|Identite") FSettlementIdentityParams Identity;
+
+	// Croissance par les habitants : histoire (phase 6) et temps reel (phase 7)
+	UPROPERTY(EditAnywhere, Category = "Settlement|Croissance") FSettlementGrowthParams Growth;
+};
+
+// Pas besoin de reflexion : jamais replique (recalcule a l'identique partout).
+struct FSettlementSite
+{
+	int32 Id = INDEX_NONE;
+	ESettlementType Type = ESettlementType::Village;
+	FIntPoint CenterVox = FIntPoint::ZeroValue;
+	int32 RadiusVox = 0;
+	int32 GroundZ = 0;
+	bool bFortified = false;
+	bool bHasCastle = false;
+	float Score = 0.f;
+	float Defense = 0.f;
+	float Water = 0.f;
+	uint32 Seed = 0;
+};
+
+struct FRoadPath
+{
+	TArray<FIntPoint> PointsXY;   // voxels
+	TArray<int32> PointsZ;        // altitude lissee (voxels)
+	int32 HalfWidthVox = 15;
+	int32 SiteA = INDEX_NONE;
+	int32 SiteB = INDEX_NONE;
+	bool bMajor = false;
+};
+
+// Emplacement ou une maison POURRA etre batie plus tard. Calcule a la generation, identique partout.
+// Jamais consomme dans le plan : un lot est "pris" des que son emprise n'est plus libre.
+struct FGrowthLot
+{
+	int32 SiteId = INDEX_NONE;
+	uint8 Kind = GrowthLotKind::Open;
+	int64 Priority = 0;     // plus petit = construit en premier (distance au centre, ou le long de la route)
+	FBuildingDesc Desc;     // emprise, sol, orientation, type ; Id = 0, identite non attribuee
+};
+
+// Hachage entier deterministe, independant du reste du projet.
+namespace SettlementHash
+{
+	FORCEINLINE uint32 Mix(uint32 X)
+	{
+		X ^= X >> 16; X *= 0x7feb352dU;
+		X ^= X >> 15; X *= 0x846ca68bU;
+		X ^= X >> 16;
+		return X;
+	}
+	FORCEINLINE uint32 Hash3(uint32 A, uint32 B, uint32 C)
+	{
+		return Mix(A ^ Mix(B ^ Mix(C + 0x9e3779b9U)));
+	}
+	FORCEINLINE float ToFloat01(uint32 H)
+	{
+		return (float)(H >> 8) * (1.0f / 16777216.0f);
+	}
+}

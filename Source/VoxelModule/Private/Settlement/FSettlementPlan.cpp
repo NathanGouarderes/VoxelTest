@@ -1,0 +1,1099 @@
+#include "Settlement/FSettlementPlan.h"
+
+#include "VoxelMath.h"
+#include "DrawDebugHelpers.h"
+#include "UObject/Class.h"
+#include "Async/ParallelFor.h"
+#include "HAL/PlatformTime.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
+namespace
+{
+	FORCEINLINE int32 CeilDivInt(int32 A, int32 B)
+	{
+		return -FloorDivInt(-A, B);
+	}
+
+	// Creneaux alignes sur le MONDE : continus d'un segment de rempart a l'autre.
+	FORCEINLINE bool Merlon(int32 GX, int32 GY)
+	{
+		return ((FloorDivInt(GX, 8) + FloorDivInt(GY, 8)) & 1) == 0;
+	}
+
+	// ---------- Remparts et portes (identiques d'une ville a l'autre : ouvrage militaire) ----------
+	bool VoxWall(const FBuildingDesc& B, const FSettlementMaterials& M,
+		int32 GX, int32 GY, int32 LX, int32 LY, int32 LZ, int32 WallTop, bool bCoarse, uint8& Out)
+	{
+		if (B.Type == EBuildingType::Gatehouse && !bCoarse)
+		{
+			// Passage de 3 m x 4 m, selon l'axe de la route.
+			const bool bAlongX = B.Facing <= 1;
+			const int32 Across = bAlongX ? LY : LX;
+			const int32 AcrossLen = bAlongX ? B.SizeXY.Y : B.SizeXY.X;
+			if (FMath::Abs(2 * Across - (AcrossLen - 1)) <= 30 && LZ < 40)
+			{
+				Out = (LZ == 0) ? M.Cobble : 0;
+				return true;
+			}
+		}
+		if (LZ < WallTop)
+		{
+			Out = M.Stone;
+			return true;
+		}
+		Out = (bCoarse || Merlon(GX, GY)) ? M.Stone : 0;
+		return true;
+	}
+
+	// ---------- Tours et donjon ----------
+	bool VoxTower(const FBuildingDesc& B, const FBuildingDetail& D, const FSettlementMaterials& M,
+		int32 GX, int32 GY, int32 LX, int32 LY, int32 LZ, int32 FH, int32 WallTop, bool bCoarse, uint8& Out)
+	{
+		const bool bKeep = (B.Type == EBuildingType::Keep);
+		const int32 T = bKeep ? 12 : 6;
+		const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
+		const bool X0 = LX < T, X1 = LX >= SX - T, Y0 = LY < T, Y1 = LY >= SY - T;
+		const bool bPerim = X0 || X1 || Y0 || Y1;
+
+		if (LZ < WallTop)
+		{
+			if (bCoarse)
+			{
+				Out = M.Stone;
+				return true;
+			}
+			if (bPerim)
+			{
+				const bool bXSide = X0 || X1;
+				const bool bCorner = bXSide && (Y0 || Y1);
+				const int32 Along = bXSide ? LY : LX;
+				const int32 Len = bXSide ? SY : SX;
+				const bool bFacingSide = (B.Facing == 0 && X0) || (B.Facing == 1 && X1) || (B.Facing == 2 && Y0) || (B.Facing == 3 && Y1);
+				if (bKeep && bFacingSide && !bCorner && LZ >= 1 && LZ < 26 && FMath::Abs(2 * Along - (Len - 1)) <= 12)
+				{
+					Out = 0;   // porte
+					return true;
+				}
+				const int32 InF = LZ % FH;
+				if (!bCorner && InF >= 12 && InF < 22 && (Along % 20) < 2 && Along > T && Along < Len - T)
+				{
+					Out = 0;   // meurtrieres
+					return true;
+				}
+				Out = M.Stone;
+				return true;
+			}
+			if (LZ % FH == 0)
+			{
+				const int32 Floor = LZ / FH;
+				Out = DetailInHole(D, Floor, LX, LY) ? 0 : (Floor == 0 ? M.Cobble : M.Wood);
+				return true;
+			}
+			Out = 0;
+			return true;
+		}
+
+		const int32 R = LZ - WallTop;
+		if (R == 0)
+		{
+			Out = DetailInHole(D, B.Floors, LX, LY) ? 0 : M.Stone;   // terrasse (tremie de l'escalier)
+			return true;
+		}
+		Out = (bPerim && (bCoarse || Merlon(GX, GY))) ? M.Stone : 0;
+		return true;
+	}
+
+	// Pan de bois : le voxel (Along, InF) d'un etage de hauteur FH est-il du bois ?
+	// Poteaux et sablieres de 2 vox ; Posts = colombage serre (poteaux tous les 80 cm),
+	// Braces / Cross = panneaux de 1,6 m a echarpes ou croix de Saint-Andre, d'epaisseur 2.
+	bool TimberWood(const FBuildingDetail& D, int32 Along, int32 InF, int32 FH)
+	{
+		const int32 Panel = (D.Framing == EFramingStyle::Posts) ? 8 : 16;
+		const int32 PIn = Along % Panel;
+		if (PIn <= 1 || InF < 2 || InF >= FH - 2) return true;
+		if (D.Framing == EFramingStyle::Posts) return false;
+		const int32 Diag = 2 + (InF * (Panel - 5)) / FMath::Max(FH, 1);   // 2 .. Panel-3
+		const bool bFlip = ((Along / Panel) & 1) != 0;
+		const int32 Q = bFlip ? (Panel + 1 - PIn) : PIn;                    // miroir dans [2, Panel-1]
+		if (Q == Diag || Q == Diag + 1) return true;
+		if (D.Framing == EFramingStyle::Cross)
+		{
+			const int32 Q2 = Panel + 1 - Q;
+			return Q2 == Diag || Q2 == Diag + 1;
+		}
+		return false;
+	}
+
+	// ---------- Maisons, eglise, halle : tout passe par D.Look ----------
+	bool VoxHouse(const FBuildingDesc& B, const FBuildingDetail& D, const FSettlementMaterials& M,
+		int32 LX, int32 LY, int32 LZ, int32 FH, int32 WallTop, bool bCoarse, uint8& Out)
+	{
+		const FBuildingLook& K = D.Look;
+		const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
+		const bool bChurch = (B.Type == EBuildingType::Church);
+		const bool bHall = (B.Type == EBuildingType::MarketHall);
+		const int32 T = D.WallThickness;
+		const int32 Tier = WealthTier(B.Wealth);
+
+		// Cheminee : traverse planchers, cloisons et toit.
+		if (D.bHasChimney && LX >= D.ChimX0 && LX <= D.ChimX1 && LY >= D.ChimY0 && LY <= D.ChimY1 && LZ <= D.ChimTopLZ)
+		{
+			Out = M.Brick;
+			return true;
+		}
+
+		if (LZ < WallTop)
+		{
+			const int32 Floor = LZ / FH;
+			const int32 InF = LZ - Floor * FH;
+			int32 X0, Y0, X1, Y1;
+			DetailWallRect(B, D, Floor, X0, Y0, X1, Y1);
+			const bool bInRect = LX >= X0 && LX <= X1 && LY >= Y0 && LY <= Y1;
+
+			if (!bInRect)
+			{
+				// Contreforts, dans la bande de retrait des cotes d'egout.
+				if (D.bButtresses && LZ < WallTop - 10)
+				{
+					const bool bBand = D.bRidgeAlongX ? (LY < Y0 || LY > Y1) : (LX < X0 || LX > X1);
+					const int32 Along = D.bRidgeAlongX ? LX : LY;
+					if (bBand && ((Along + 20) % 40) < 4)
+					{
+						Out = K.Ground;
+						return true;
+					}
+				}
+				// Poteaux sous l'encorbellement.
+				if (Floor == 0 && D.JettyFace >= 0)
+				{
+					int32 UX0, UY0, UX1, UY1;
+					DetailWallRect(B, D, 1, UX0, UY0, UX1, UY1);
+					const bool bUnder = LX >= UX0 && LX <= UX1 && LY >= UY0 && LY <= UY1;
+					const bool bNearCornerX = LX <= UX0 + 1 || LX >= UX1 - 1;
+					const bool bNearCornerY = LY <= UY0 + 1 || LY >= UY1 - 1;
+					const bool bPost = (D.JettyFace <= 1) ? bNearCornerY : bNearCornerX;
+					if (bUnder && bPost)
+					{
+						Out = K.Frame;
+						return true;
+					}
+				}
+				Out = 0;
+				return true;
+			}
+
+			if (bHall)
+			{
+				if (LZ == 0) { Out = M.Cobble; return true; }
+				const bool bPostX = (LX % 40) < 4 || LX >= SX - 4;
+				const bool bPostY = (LY % 40) < 4 || LY >= SY - 4;
+				Out = (bPostX && bPostY) ? K.Frame : 0;
+				return true;
+			}
+
+			const bool bTimberHere = (Floor == 0) ? K.bTimberGround : K.bTimberUpper;
+			const uint8 Solid = (Floor == 0) ? K.Ground : K.Upper;
+			if (bCoarse)
+			{
+				Out = bTimberHere ? K.Infill : Solid;   // de loin, la couleur dominante du mur
+				return true;
+			}
+			if (InF == 0)
+			{
+				Out = DetailInHole(D, Floor, LX, LY) ? 0 : (Floor == 0 ? M.Cobble : M.Wood);
+				return true;
+			}
+
+			const bool OX0 = LX < X0 + T, OX1 = LX > X1 - T, OY0 = LY < Y0 + T, OY1 = LY > Y1 - T;
+			if (!(OX0 || OX1 || OY0 || OY1))
+			{
+				for (const FDetailWall& W : D.Walls)
+				{
+					if (W.Floor != Floor) continue;
+					const bool bOn = (W.Axis == 0)
+						? (LX == W.Pos && LY >= W.From && LY <= W.To)
+						: (LY == W.Pos && LX >= W.From && LX <= W.To);
+					if (!bOn) continue;
+					const int32 Cc = (W.Axis == 0) ? LY : LX;
+					if (Cc >= W.DoorFrom && Cc <= W.DoorTo && InF < 22)
+					{
+						Out = 0;
+						return true;
+					}
+					Out = (InF >= FH - 2) ? K.Frame : K.Infill;
+					return true;
+				}
+				Out = 0;
+				return true;
+			}
+
+			// Facade.
+			const bool bXSide = OX0 || OX1;
+			const bool bCorner = bXSide && (OY0 || OY1);
+			const int32 Along = bXSide ? LY - Y0 : LX - X0;
+			const int32 Len = bXSide ? (Y1 - Y0 + 1) : (X1 - X0 + 1);
+			const bool bFacingSide = (B.Facing == 0 && OX0) || (B.Facing == 1 && OX1) || (B.Facing == 2 && OY0) || (B.Facing == 3 && OY1);
+
+			const int32 DoorHalf = bChurch ? 12 : 6;
+			const int32 DoorH = bChurch ? 45 : 24;
+			if (bFacingSide && !bCorner && Floor == 0 && FMath::Abs(2 * Along - (Len - 1)) <= 2 * DoorHalf && InF < DoorH)
+			{
+				Out = 0;
+				return true;
+			}
+
+			// Echoppe : etal a 80 cm, baie jusqu'a 2,1 m, linteau en bois.
+			if (bFacingSide && !bCorner && Floor == 0 && Along >= D.ShopFrom && Along <= D.ShopTo)
+			{
+				if (InF == 8)  { Out = K.Trim; return true; }
+				if (InF >= 9 && InF < 21) { Out = 0; return true; }
+				if (InF == 21) { Out = K.Frame; return true; }
+			}
+
+			// Fenetres : un rythme propre a chaque maison (D.Win*), des baies absentes tirees par etage.
+			const int32 WinLo = bChurch ? 20 : 10;
+			const int32 WinHi = bChurch ? FH - 10 : (Tier == 2 ? 22 : 20);
+			const int32 Per = (D.WinPeriod > 0) ? D.WinPeriod : (bChurch ? 24 : (Tier == 0 ? 22 : (Tier == 2 ? 13 : 16)));
+			const int32 WW = (D.WinWidth > 0) ? D.WinWidth : 6;
+			const int32 Ph = (D.WinPeriod > 0) ? D.WinPhase : 10;
+			const uint32 SideId = OX0 ? 0u : (OX1 ? 1u : (OY0 ? 2u : 3u));
+			auto SlotOpen = [&](int32 Slot) -> bool
+			{
+				const int32 Start = Slot * Per - Ph;   // premier vox de la baie, le long de la facade
+				if (Slot < 0 || Start < 5 || Start + WW > Len - 5) return false;   // jamais de demi-fenetre
+				uint32 Skip = D.WinSkipPerMille;
+				if (Floor == 0 && !bFacingSide) Skip = FMath::Min<uint32>(Skip * 2u, 900u);   // RDC aveugle sur cour
+				return Skip == 0u || (SettlementHash::Hash3(B.Seed ^ 0x3F1Du, (uint32)Floor * 4u + SideId, (uint32)Slot) % 1000u) >= Skip;
+			};
+			const int32 PIn = (Along + Ph) % Per;
+			const int32 Slot = (Along + Ph) / Per;
+			const bool bWinCol = !bCorner && PIn < WW && SlotOpen(Slot);
+			if (bWinCol && InF >= WinLo && InF < WinHi)
+			{
+				// Croisee de pierre chez le riche : meneau au milieu, traverse aux deux tiers.
+				if (D.bMullion && (PIn == WW / 2 || InF == WinLo + ((WinHi - WinLo) * 2) / 3))
+				{
+					Out = K.Trim;
+					return true;
+				}
+				Out = 0;
+				return true;
+			}
+			if (bWinCol && (InF == WinLo - 1 || (InF == WinHi && !bChurch)))
+			{
+				Out = K.Trim;   // appui et linteau : la baie se lit de loin
+				return true;
+			}
+			// Volets ouverts, a plat de part et d'autre de la baie (murs pleins seulement : sur un pan de bois,
+			// le bois sombre se confondrait avec les colombages).
+			if (D.bShutters && !bTimberHere && !bCorner && InF >= WinLo && InF < WinHi)
+			{
+				const int32 Half = (WW + 1) / 2;
+				const bool bLeft = PIn >= Per - Half && SlotOpen(Slot + 1);
+				const bool bRight = PIn >= WW && PIn < WW + Half && SlotOpen(Slot);
+				if (bLeft || bRight)
+				{
+					Out = M.Wood;
+					return true;
+				}
+			}
+
+			if (!bTimberHere)
+			{
+				Out = Solid;
+				return true;
+			}
+			if (Floor == 0 && InF < K.PlinthVox)
+			{
+				Out = K.Ground;   // soubassement
+				return true;
+			}
+
+			// Colombages : bois de 20 cm (2 vox), sinon ils disparaissent a 20 m.
+			const bool bRail = InF == WinLo - 2 || InF == WinLo - 1 || InF == WinHi || InF == WinHi + 1;   // lisses d'appui et de linteau
+			Out = (bCorner || bRail || TimberWood(D, Along, InF, FH)) ? K.Frame : K.Infill;
+			return true;
+		}
+
+		// ---- Toit ----
+		const int32 R = LZ - WallTop;
+		const int32 Surf = DetailRoofSurf(B, D, LX, LY);
+		if (R > Surf)
+		{
+			Out = 0;
+			return true;
+		}
+		if (R >= Surf - 2 || bCoarse)
+		{
+			Out = K.Roof;
+			return true;
+		}
+		if (bHall)
+		{
+			Out = 0;
+			return true;
+		}
+
+		int32 UX0, UY0, UX1, UY1;
+		DetailWallRect(B, D, FMath::Max(B.Floors - 1, 0), UX0, UY0, UX1, UY1);
+		if (LX < UX0 || LX > UX1 || LY < UY0 || LY > UY1)
+		{
+			Out = 0;   // sous le debord
+			return true;
+		}
+		if (LX < UX0 + T || LX > UX1 - T || LY < UY0 + T || LY > UY1 - T)
+		{
+			// Pignons et murs nains : meme habillage que le dernier etage.
+			const bool bTopTimber = (B.Floors <= 1) ? K.bTimberGround : K.bTimberUpper;
+			const uint8 TopSolid = (B.Floors <= 1) ? K.Ground : K.Upper;
+			const bool bGable = D.Roof == ERoofStyle::Gable && !bHall
+				&& (D.bRidgeAlongX ? (LX < UX0 + T || LX > UX1 - T) : (LY < UY0 + T || LY > UY1 - T));
+			if (bGable)
+			{
+				const int32 GAlong = D.bRidgeAlongX ? LY - UY0 : LX - UX0;
+				const int32 GLen = D.bRidgeAlongX ? (UY1 - UY0 + 1) : (UX1 - UX0 + 1);
+				const bool bCentre = FMath::Abs(2 * GAlong - (GLen - 1)) <= 5;
+				// Fenetre du comble, au milieu du pignon, s'il reste au moins 80 cm de toit au-dessus.
+				if (bCentre && R >= 8 && R < 18 && Surf >= R + 8)
+				{
+					Out = 0;
+					return true;
+				}
+				if (bCentre && (R == 7 || R == 18) && Surf >= 26)
+				{
+					Out = K.Trim;
+					return true;
+				}
+				if (bTopTimber)
+				{
+					// Le pignon a pans de bois prolonge le quadrillage des etages.
+					Out = (R < 2 || TimberWood(D, GAlong, R % FH, FH)) ? K.Frame : K.Infill;
+					return true;
+				}
+			}
+			Out = bTopTimber ? K.Infill : TopSolid;
+			return true;
+		}
+		if (R == 0)
+		{
+			Out = DetailInHole(D, B.Floors, LX, LY) ? 0 : M.Wood;   // plancher du comble
+			return true;
+		}
+		Out = 0;
+		return true;
+	}
+
+	// Point d'entree de la grammaire. false = ce batiment n'impose rien a ce voxel.
+	bool BuildingVoxel(const FBuildingDesc& B, const FBuildingDetail& D, const FSettlementMaterials& M,
+		int32 GX, int32 GY, int32 GZ, int32 LOD, uint8& Out)
+	{
+		const int32 LX = GX - B.MinXY.X;
+		const int32 LY = GY - B.MinXY.Y;
+		if (LX < 0 || LY < 0 || LX >= B.SizeXY.X || LY >= B.SizeXY.Y) return false;
+		if (GZ < B.FoundationZ || GZ > FSettlementPlan::GetTopZ(B)) return false;
+
+		const int32 LZ = GZ - B.BaseZ;
+		if (LZ < 0)
+		{
+			Out = M.Foundation;   // fondations : comblent le terrain sous le batiment
+			return true;
+		}
+		const bool bCoarse = LOD > 0;   // de loin : volumes pleins, pas d'ouvertures
+		const int32 FH = FMath::Max(B.FloorHeightVox, 1);
+		const int32 WallTop = B.Floors * FH;
+
+		switch (B.Type)
+		{
+		case EBuildingType::WallSegment:
+		case EBuildingType::Gatehouse:
+			return VoxWall(B, M, GX, GY, LX, LY, LZ, WallTop, bCoarse, Out);
+		case EBuildingType::Tower:
+		case EBuildingType::Keep:
+			return VoxTower(B, D, M, GX, GY, LX, LY, LZ, FH, WallTop, bCoarse, Out);
+		default:
+		{
+			if (!VoxHouse(B, D, M, LX, LY, LZ, FH, WallTop, bCoarse, Out))
+			{
+				return false;
+			}
+			// Chantier : on calcule la maison finie, puis on ne garde que ce qui est deja bati.
+			// La boite reste celle de la maison finie : le terrain y est deja degage, comme sur un vrai chantier.
+			if (B.BuildStage != BuildStages::Done)
+			{
+				bool bBuilt = true;
+				switch (B.BuildStage)
+				{
+				case BuildStages::Foundations: bBuilt = (LZ == 0);       break;   // sol du RDC sur ses fondations
+				case BuildStages::GroundFloor: bBuilt = (LZ < FH);       break;   // RDC monte
+				default:                       bBuilt = (LZ < WallTop);  break;   // tous les murs, pas de toit
+				}
+				if (!bBuilt)
+				{
+					Out = 0;
+				}
+			}
+			return true;
+		}
+		}
+	}
+
+	FORCEINLINE bool InBuildingBox(const FBuildingDesc& B, const FIntVector& G)
+	{
+		return G.X >= B.MinXY.X && G.X < B.MinXY.X + B.SizeXY.X
+			&& G.Y >= B.MinXY.Y && G.Y < B.MinXY.Y + B.SizeXY.Y
+			&& G.Z >= B.FoundationZ && G.Z <= FSettlementPlan::GetTopZ(B);
+	}
+}
+
+int32 FSettlementPlan::GetTopZ(const FBuildingDesc& B)
+{
+	const int32 WallTop = B.BaseZ + B.Floors * FMath::Max(B.FloorHeightVox, 1);
+	switch (B.Type)
+	{
+	case EBuildingType::WallSegment:
+	case EBuildingType::Gatehouse:
+	case EBuildingType::Tower:
+	case EBuildingType::Keep:
+		return WallTop + CrenelVox - 1;
+	default:
+		// Le faitage depend de l'orientation : la moitie de la portee perpendiculaire.
+		return WallTop + BuildingRoofRise(B) + ChimneyExtraVox;
+	}
+}
+
+void FSettlementPlan::Reset()
+{
+	Buildings.Reset();
+	Details.Reset();
+	GrowthLots.Reset();
+	CellIndex.Reset();
+	SiteIndexById.Reset();
+	CivicCenters.Reset();
+	MajorRoadCells.Reset();
+	NextBuildingId = 1;
+	MaxTopZ = MIN_int32;
+	bBatch = false;
+}
+
+void FSettlementPlan::BeginBatch()
+{
+	bBatch = true;
+}
+
+void FSettlementPlan::EndBatch()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_EndBatch);
+
+	bBatch = false;
+	BuildIdentityCaches();
+	for (FBuildingDesc& B : Buildings)
+	{
+		AssignIdentity(B);
+	}
+
+	// Chaque detail ne depend que de son desc : calcul independant, donc parallele sans verrou.
+	// Le tableau est dimensionne AVANT : aucune reallocation pendant que les taches ecrivent.
+	Details.Reset();
+	Details.SetNum(Buildings.Num());
+	ParallelFor(Buildings.Num(), [this](int32 i)
+	{
+		Details[i] = BuildBuildingDetail(Buildings[i], Materials);
+	});
+
+	RebuildIndex();
+	LogIdentityStats();
+}
+
+void FSettlementPlan::BuildIdentityCaches()
+{
+	SiteIndexById.Reset();
+	for (int32 i = 0; i < Sites.Num(); ++i)
+	{
+		SiteIndexById.Add(Sites[i].Id, i);
+	}
+
+	// Centre civique : halle > eglise > donjon. Parcours dans l'ordre des batiments : deterministe.
+	CivicCenters.Reset();
+	TMap<int32, int32> BestRank;
+	for (const FBuildingDesc& B : Buildings)
+	{
+		int32 Rank = 0;
+		switch (B.Type)
+		{
+		case EBuildingType::MarketHall: Rank = 3; break;
+		case EBuildingType::Church:     Rank = 2; break;
+		case EBuildingType::Keep:       Rank = 1; break;
+		default: continue;
+		}
+		const int32* Cur = BestRank.Find(B.SettlementId);
+		if (Cur && *Cur >= Rank) continue;
+		BestRank.Add(B.SettlementId, Rank);
+		CivicCenters.Add(B.SettlementId, FIntPoint(B.MinXY.X + B.SizeXY.X / 2, B.MinXY.Y + B.SizeXY.Y / 2));
+	}
+
+	// Grandes routes rasterisees sur une grille grossiere : test "suis-je sur une grande rue" en O(1).
+	MajorRoadCells.Reset();
+	for (const FRoadPath& Road : Roads)
+	{
+		if (!Road.bMajor) continue;
+		const int32 N = Road.PointsXY.Num();
+		if (N == 1)
+		{
+			MajorRoadCells.Add(FIntPoint(FloorDivInt(Road.PointsXY[0].X, RoadCellVox), FloorDivInt(Road.PointsXY[0].Y, RoadCellVox)));
+		}
+		for (int32 k = 0; k + 1 < N; ++k)
+		{
+			const int32 AX = Road.PointsXY[k].X, AY = Road.PointsXY[k].Y;
+			const int32 BX = Road.PointsXY[k + 1].X, BY = Road.PointsXY[k + 1].Y;
+			// Un echantillon par demi-cellule : aucun trou dans la rasterisation.
+			const int32 Steps = FMath::Max(FMath::Abs(BX - AX), FMath::Abs(BY - AY)) / (RoadCellVox / 2) + 1;
+			for (int32 s = 0; s <= Steps; ++s)
+			{
+				const int32 X = AX + (int32)(((int64)(BX - AX) * s) / Steps);
+				const int32 Y = AY + (int32)(((int64)(BY - AY) * s) / Steps);
+				MajorRoadCells.Add(FIntPoint(FloorDivInt(X, RoadCellVox), FloorDivInt(Y, RoadCellVox)));
+			}
+		}
+	}
+}
+
+void FSettlementPlan::AssignIdentity(FBuildingDesc& B) const
+{
+	using namespace SettlementHash;
+
+	if (B.IdentityFlags & BuildingIdFlags::Assigned)
+	{
+		return;   // idempotent : sinon les etages et la hauteur d'etage seraient augmentes deux fois
+	}
+	const FSettlementIdentityParams& P = IdentityParams;
+	const int32* SiteIdx = SiteIndexById.Find(B.SettlementId);
+	const FSettlementSite* Site = SiteIdx ? &Sites[*SiteIdx] : nullptr;
+	B.SettlementType = Site ? Site->Type : ESettlementType::Village;
+	const bool bUrban = IsUrbanSettlement(B.SettlementType);
+	const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
+
+	// ---- Distance a la mairie ----
+	FIntPoint Civic(B.MinXY.X + SX / 2, B.MinXY.Y + SY / 2);
+	if (const FIntPoint* Found = CivicCenters.Find(B.SettlementId))
+	{
+		Civic = *Found;
+	}
+	else if (Site)
+	{
+		Civic = Site->CenterVox;
+	}
+	// En demi-voxels : le centre du batiment est exact en entiers, meme pour une taille impaire.
+	const int64 DX2 = (int64)B.MinXY.X * 2 + SX - (int64)Civic.X * 2;
+	const int64 DY2 = (int64)B.MinXY.Y * 2 + SY - (int64)Civic.Y * 2;
+	// sqrt IEEE 754 : arrondi exact, donc identique sur toutes les machines x64.
+	const double Dist = FMath::Sqrt((double)(DX2 * DX2 + DY2 * DY2)) * 0.5;
+	B.CivicDistVox = (int32)FMath::Min(Dist, 2.0e9);
+	const int64 Radius = Site ? FMath::Max<int64>((int64)Site->RadiusVox, 1) : 1;
+	B.Centrality = (uint8)FMath::Clamp<int64>(255 - ((int64)B.CivicDistVox * 255) / Radius, 0, 255);
+
+	// ---- Grande rue : une grande route passe-t-elle devant la facade ? ----
+	bool bMain = false;
+	{
+		int32 FX = B.MinXY.X + SX / 2, FY = B.MinXY.Y + SY / 2, NX = 0, NY = 0;
+		switch (B.Facing)
+		{
+		case 0:  FX = B.MinXY.X;          NX = -1; break;
+		case 1:  FX = B.MinXY.X + SX - 1; NX = 1;  break;
+		case 2:  FY = B.MinXY.Y;          NY = -1; break;
+		default: FY = B.MinXY.Y + SY - 1; NY = 1;  break;
+		}
+		for (int32 d = 0; d <= P.MainStreetReachVox && !bMain; d += RoadCellVox / 2)
+		{
+			bMain = MajorRoadCells.Contains(FIntPoint(FloorDivInt(FX + NX * d, RoadCellVox), FloorDivInt(FY + NY * d, RoadCellVox)));
+		}
+	}
+
+	// ---- Style regional : une seule decision par site ----
+	B.Style = EBuildingStyle::Timber;
+	if (Site)
+	{
+		if (Site->GroundZ >= P.StoneStyleAltitudeVox)
+		{
+			B.Style = EBuildingStyle::Stone;
+		}
+		else if (ToFloat01(Hash3((uint32)Site->Id, 0x5717u, 0x1Eu)) < P.BrickStyleChance)
+		{
+			B.Style = EBuildingStyle::Brick;
+		}
+	}
+
+	// ---- Richesse ----
+	int32 W = P.WealthVillage;
+	switch (B.SettlementType)
+	{
+	case ESettlementType::Hamlet:  W = P.WealthHamlet;  break;
+	case ESettlementType::Village: W = P.WealthVillage; break;
+	case ESettlementType::Town:    W = P.WealthTown;    break;
+	case ESettlementType::City:    W = P.WealthCity;    break;
+	default:                       W = P.WealthCastle;  break;
+	}
+	W += (90 * (int32)B.Centrality) / 255;
+	W += bMain ? 35 : 0;
+	if (B.Type == EBuildingType::Tavern) W += 10;
+	if (B.Type == EBuildingType::Farm)   W -= 20;
+	W += (int32)(Hash3(B.Seed, 0x3A1u, 0x7u) % 51u) - 25;   // +-25 : deux voisins ne sont jamais jumeaux
+	const bool bPublic = B.Type == EBuildingType::Church || B.Type == EBuildingType::MarketHall
+		|| B.Type == EBuildingType::Keep || B.Type == EBuildingType::Tower
+		|| B.Type == EBuildingType::WallSegment || B.Type == EBuildingType::Gatehouse;
+	if (bPublic) W = 230;   // ouvrages publics : pierre de taille
+	B.Wealth = (uint8)FMath::Clamp(W, 0, 255);
+
+	// ---- Hauteur : le gradient centre -> faubourg ----
+	const bool bDwelling = B.Type == EBuildingType::House || B.Type == EBuildingType::Tavern
+		|| B.Type == EBuildingType::Workshop || B.Type == EBuildingType::Farm;
+	if (bDwelling)
+	{
+		int32 F = 1;
+		switch (B.SettlementType)
+		{
+		case ESettlementType::Hamlet:  F = 1; break;
+		case ESettlementType::Village:
+		case ESettlementType::Castle:  F = 1 + (B.Wealth >= 120 ? 1 : 0); break;
+		case ESettlementType::Town:    F = 2 + (B.Wealth >= 170 ? 1 : 0); break;
+		// Grande ville : R+1 au faubourg, R+2 au centre, R+3 seulement pour les riches du coeur de ville.
+		default:                       F = 2 + (B.Centrality >= 128 ? 1 : 0) + ((B.Centrality >= 192 && B.Wealth >= 210) ? 1 : 0); break;
+		}
+		if (B.Type == EBuildingType::Farm)   F = FMath::Min(F, 2);
+		if (B.Type == EBuildingType::Tavern) F = FMath::Max(F, 2);   // chambres a l'etage
+		B.Floors = FMath::Clamp(F, 1, 4);
+		if (bUrban && B.Wealth >= 200)
+		{
+			// Plafonds de 3,4 m. Toujours pair : une marche fait 2 vox.
+			B.FloorHeightVox = (FMath::Max(B.FloorHeightVox, 2) + 4) & ~1;
+		}
+	}
+
+	// ---- Faitage : pignon sur rue en ville, egout sur rue au village ----
+	bool bRidgeX = SX >= SY;
+	if (bDwelling || B.Type == EBuildingType::Mill)
+	{
+		const bool bStreetOnX = B.Facing <= 1;
+		const int32 Frontage = bStreetOnX ? SY : SX;
+		const int32 Depth = bStreetOnX ? SX : SY;
+		// Ratio 1,6 : au-dela, un toit selon le grand cote deviendrait demesurement haut.
+		const bool bGableToStreet = bUrban ? !(Frontage * 10 > Depth * 16) : (Depth * 10 > Frontage * 16);
+		bRidgeX = (bStreetOnX == bGableToStreet);
+	}
+
+	// ---- Echoppe ----
+	const bool bShop = bUrban
+		&& (B.Type == EBuildingType::House || B.Type == EBuildingType::Workshop)
+		&& (B.Centrality >= 128 || bMain)
+		&& ToFloat01(Hash3(B.Seed, 0x5409u, 0x3u)) < 0.75f;
+
+	uint8 Flags = BuildingIdFlags::Assigned;
+	if (bMain)   Flags |= BuildingIdFlags::MainStreet;
+	if (bRidgeX) Flags |= BuildingIdFlags::RidgeAlongX;
+	if (bShop)   Flags |= BuildingIdFlags::ShopFront;
+	B.IdentityFlags = Flags;
+}
+
+void FSettlementPlan::LogIdentityStats() const
+{
+	struct FAcc { int32 N = 0; int64 W = 0; int32 F = 0; int32 Shops = 0; int32 Main = 0; };
+	TMap<ESettlementType, FAcc> Acc;
+	for (const FBuildingDesc& B : Buildings)
+	{
+		if (B.Type != EBuildingType::House && B.Type != EBuildingType::Tavern
+			&& B.Type != EBuildingType::Workshop && B.Type != EBuildingType::Farm) continue;
+		FAcc& A = Acc.FindOrAdd(B.SettlementType);
+		++A.N;
+		A.W += B.Wealth;
+		A.F += B.Floors;
+		A.Shops += (B.IdentityFlags & BuildingIdFlags::ShopFront) ? 1 : 0;
+		A.Main += (B.IdentityFlags & BuildingIdFlags::MainStreet) ? 1 : 0;
+	}
+	for (const TPair<ESettlementType, FAcc>& It : Acc)
+	{
+		const FAcc& A = It.Value;
+		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT identite %s : %d logis, richesse moy %lld, etages moy %.2f, echoppes %d, grande rue %d"),
+			*UEnum::GetValueAsString(It.Key), A.N, A.N ? A.W / A.N : (int64)0, A.N ? (double)A.F / A.N : 0.0, A.Shops, A.Main);
+	}
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT identite : %d centres civiques, %d cellules de grande route"),
+		CivicCenters.Num(), MajorRoadCells.Num());
+}
+
+void FSettlementPlan::AddToIndex(int32 BuildingIndex)
+{
+	const FBuildingDesc& B = Buildings[BuildingIndex];
+	const int32 CX0 = FloorDivInt(B.MinXY.X, IndexCellVox);
+	const int32 CY0 = FloorDivInt(B.MinXY.Y, IndexCellVox);
+	const int32 CX1 = FloorDivInt(B.MinXY.X + B.SizeXY.X - 1, IndexCellVox);
+	const int32 CY1 = FloorDivInt(B.MinXY.Y + B.SizeXY.Y - 1, IndexCellVox);
+	for (int32 CY = CY0; CY <= CY1; ++CY)
+	{
+		for (int32 CX = CX0; CX <= CX1; ++CX)
+		{
+			CellIndex.FindOrAdd(FIntPoint(CX, CY)).Add(BuildingIndex);
+		}
+	}
+	MaxTopZ = FMath::Max(MaxTopZ, GetTopZ(B));
+}
+
+void FSettlementPlan::RebuildIndex()
+{
+	if (Details.Num() != Buildings.Num())
+	{
+		Details.Reset();
+		Details.SetNum(Buildings.Num());
+	}
+	if (!bBatch)
+	{
+		for (int32 i = 0; i < Buildings.Num(); ++i)
+		{
+			if (!Details[i].IsValid())
+			{
+				Details[i] = BuildBuildingDetail(Buildings[i], Materials);
+			}
+		}
+	}
+	CellIndex.Reset();
+	MaxTopZ = MIN_int32;
+	for (int32 i = 0; i < Buildings.Num(); ++i)
+	{
+		AddToIndex(i);
+	}
+}
+
+int32 FSettlementPlan::AddBuilding(const FBuildingDesc& Desc)
+{
+	FBuildingDesc D = Desc;
+	if (D.Id <= 0)
+	{
+		D.Id = NextBuildingId;
+	}
+	NextBuildingId = FMath::Max(NextBuildingId, D.Id + 1);
+
+	FBuildingDetailPtr Detail;
+	if (!bBatch)
+	{
+		// Hors lot (phase 7) : l'identite arrive normalement du serveur deja remplie.
+		if (SiteIndexById.Num() != Sites.Num())
+		{
+			BuildIdentityCaches();
+		}
+		AssignIdentity(D);
+		Detail = BuildBuildingDetail(D, Materials);
+	}
+	const int32 Index = Buildings.Add(D);
+	Details.Add(Detail);   // nul pendant un lot : construit dans EndBatch
+	AddToIndex(Index);
+	return D.Id;
+}
+
+int32 FSettlementPlan::FindBuildingIndex(int32 BuildingId) const
+{
+	return Buildings.IndexOfByPredicate([BuildingId](const FBuildingDesc& B) { return B.Id == BuildingId; });
+}
+
+bool FSettlementPlan::UpdateBuilding(const FBuildingDesc& Desc)
+{
+	const int32 Index = FindBuildingIndex(Desc.Id);
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+	FBuildingDesc D = Desc;
+	if (!(D.IdentityFlags & BuildingIdFlags::Assigned))
+	{
+		if (SiteIndexById.Num() != Sites.Num())
+		{
+			BuildIdentityCaches();
+		}
+		AssignIdentity(D);
+	}
+	const bool bFootprintChanged = Buildings[Index].MinXY != D.MinXY || Buildings[Index].SizeXY != D.SizeXY;
+	Buildings[Index] = D;   // meme index : la priorite entre batiments ne change pas
+	if (Details.IsValidIndex(Index))
+	{
+		// Meme graine : l'interieur est le meme ; seuls les etages ajoutes changent la disposition.
+		Details[Index] = BuildBuildingDetail(D, Materials);
+	}
+	if (bFootprintChanged)
+	{
+		RebuildIndex();
+	}
+	else
+	{
+		MaxTopZ = FMath::Max(MaxTopZ, GetTopZ(D));   // les cellules de l'index ne changent pas
+	}
+	return true;
+}
+
+bool FSettlementPlan::RemoveBuilding(int32 BuildingId)
+{
+	const int32 Index = Buildings.IndexOfByPredicate([BuildingId](const FBuildingDesc& B) { return B.Id == BuildingId; });
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+	Buildings.RemoveAt(Index);   // garde l'ordre : la priorite ne change pas
+	if (Details.IsValidIndex(Index))
+	{
+		Details.RemoveAt(Index);
+	}
+	RebuildIndex();
+	return true;
+}
+
+void FSettlementPlan::GatherCandidates(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, TArray<int32>& Out) const
+{
+	Out.Reset();
+	const int32 CX0 = FloorDivInt(MinX, IndexCellVox);
+	const int32 CY0 = FloorDivInt(MinY, IndexCellVox);
+	const int32 CX1 = FloorDivInt(MaxX, IndexCellVox);
+	const int32 CY1 = FloorDivInt(MaxY, IndexCellVox);
+	if ((int64)(CX1 - CX0 + 1) * (int64)(CY1 - CY0 + 1) > 65536)
+	{
+		UE_LOG(LogTemp, Error, TEXT("FSettlementPlan::GatherCandidates --> requete trop grande"));
+		return;
+	}
+	for (int32 CY = CY0; CY <= CY1; ++CY)
+	{
+		for (int32 CX = CX0; CX <= CX1; ++CX)
+		{
+			if (const TArray<int32>* L = CellIndex.Find(FIntPoint(CX, CY)))
+			{
+				Out.Append(*L);
+			}
+		}
+	}
+	// Tri + dedoublonnage : un batiment peut etre dans plusieurs cellules.
+	Out.Sort();
+	int32 W = 0;
+	for (int32 i = 0; i < Out.Num(); ++i)
+	{
+		if (i == 0 || Out[i] != Out[i - 1])
+		{
+			Out[W++] = Out[i];
+		}
+	}
+	Out.SetNum(W, EAllowShrinking::No);
+}
+
+bool FSettlementPlan::IsFootprintFree(const FIntPoint& MinXY, const FIntPoint& SizeXY, int32 MarginVox) const
+{
+	const int32 AX0 = MinXY.X - MarginVox, AY0 = MinXY.Y - MarginVox;
+	const int32 AX1 = MinXY.X + SizeXY.X - 1 + MarginVox, AY1 = MinXY.Y + SizeXY.Y - 1 + MarginVox;
+	TArray<int32> Cands;
+	GatherCandidates(AX0, AY0, AX1, AY1, Cands);
+	for (const int32 i : Cands)
+	{
+		const FBuildingDesc& B = Buildings[i];
+		const bool bOverlap = !(B.MinXY.X + B.SizeXY.X - 1 < AX0 || B.MinXY.X > AX1
+			|| B.MinXY.Y + B.SizeXY.Y - 1 < AY0 || B.MinXY.Y > AY1);
+		if (bOverlap) return false;
+	}
+	return true;
+}
+
+bool FSettlementPlan::IntersectsBox(const FIntVector& MinVox, const FIntVector& MaxVox) const
+{
+	if (Buildings.Num() == 0 || MinVox.Z > MaxTopZ) return false;
+	TArray<int32> Cands;
+	GatherCandidates(MinVox.X, MinVox.Y, MaxVox.X, MaxVox.Y, Cands);
+	for (const int32 i : Cands)
+	{
+		const FBuildingDesc& B = Buildings[i];
+		if (B.MinXY.X + B.SizeXY.X - 1 < MinVox.X || B.MinXY.X > MaxVox.X) continue;
+		if (B.MinXY.Y + B.SizeXY.Y - 1 < MinVox.Y || B.MinXY.Y > MaxVox.Y) continue;
+		if (GetTopZ(B) < MinVox.Z || B.FoundationZ > MaxVox.Z) continue;
+		return true;
+	}
+	return false;
+}
+
+bool FSettlementPlan::MaterialAt(const FIntVector& G, int32 LOD, uint8& OutMaterial) const
+{
+	const TArray<int32>* List = CellIndex.Find(FIntPoint(FloorDivInt(G.X, IndexCellVox), FloorDivInt(G.Y, IndexCellVox)));
+	if (!List) return false;
+
+	// Du plus grand index au plus petit : MEME priorite que ApplyToChunk (le dernier ecrit gagne).
+	for (int32 k = List->Num() - 1; k >= 0; --k)
+	{
+		const int32 Index = (*List)[k];
+		const FBuildingDesc& B = Buildings[Index];
+		if (!InBuildingBox(B, G)) continue;
+		const FBuildingDetail* D = Details.IsValidIndex(Index) ? Details[Index].Get() : nullptr;
+		if (!D) continue;   // sans detail, pas d'apparence : on n'invente rien
+
+		// Les boites (mobilier, escaliers, foyer) passent devant la coque. La derniere gagne.
+		// Pas de mobilier dans une maison en chantier.
+		if (LOD == 0 && B.BuildStage == BuildStages::Done)
+		{
+			const int32 LX = G.X - B.MinXY.X, LY = G.Y - B.MinXY.Y, LZ = G.Z - B.BaseZ;
+			for (int32 b = D->Boxes.Num() - 1; b >= 0; --b)
+			{
+				const FDetailBox& Bx = D->Boxes[b];
+				if (LX >= Bx.X0 && LX <= Bx.X1 && LY >= Bx.Y0 && LY <= Bx.Y1 && LZ >= Bx.Z0 && LZ <= Bx.Z1)
+				{
+					OutMaterial = Bx.Mat;
+					return true;
+				}
+			}
+		}
+		if (BuildingVoxel(B, *D, Materials, G.X, G.Y, G.Z, LOD, OutMaterial))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void FSettlementPlan::ApplyToChunk(TArray<FVoxelDataStructure>& Voxels, const FIntVector& ChunkCoord, int32 LOD, int32 ChunkSize) const
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_ApplyToChunk);
+
+	const int32 Step = 1 << LOD;
+	const int32 SubSize = ChunkSize >> LOD;
+	if (SubSize <= 0 || Voxels.Num() != SubSize * SubSize * SubSize || Buildings.Num() == 0) return;
+
+	ApplyToVolume(Voxels, SubSize, ChunkCoord * ChunkSize, Step, LOD);
+}
+
+void FSettlementPlan::ApplyToVolume(TArray<FVoxelDataStructure>& Voxels, int32 Size, const FIntVector& Origin, int32 Step, int32 LOD) const
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_ApplyToVolume);
+	if (Size <= 0 || Step <= 0 || Voxels.Num() != Size * Size * Size || Buildings.Num() == 0) return;
+
+	const FIntVector& O = Origin;
+	const int32 Span = (Size - 1) * Step;   // dernier echantillon - premier, en voxels LOD0
+	const FIntVector OMax = O + FIntVector(Span);
+	if (O.Z > MaxTopZ) return;
+
+	TArray<int32> Cands;
+	GatherCandidates(O.X, O.Y, OMax.X, OMax.Y, Cands);
+
+	for (const int32 Index : Cands)   // croissant : le plus grand index ecrit en dernier
+	{
+		const FBuildingDesc& B = Buildings[Index];
+		const int32 BTop = GetTopZ(B);
+		if (BTop < O.Z || B.FoundationZ > OMax.Z) continue;
+		const FBuildingDetail* D = Details.IsValidIndex(Index) ? Details[Index].Get() : nullptr;
+		if (!D) continue;
+
+		// Echantillons i tels que O + i*Step tombe dans la boite du batiment.
+		const int32 X0 = FMath::Max(0, CeilDivInt(B.MinXY.X - O.X, Step));
+		const int32 Y0 = FMath::Max(0, CeilDivInt(B.MinXY.Y - O.Y, Step));
+		const int32 Z0 = FMath::Max(0, CeilDivInt(B.FoundationZ - O.Z, Step));
+		const int32 X1 = FMath::Min(Size - 1, FloorDivInt(B.MinXY.X + B.SizeXY.X - 1 - O.X, Step));
+		const int32 Y1 = FMath::Min(Size - 1, FloorDivInt(B.MinXY.Y + B.SizeXY.Y - 1 - O.Y, Step));
+		const int32 Z1 = FMath::Min(Size - 1, FloorDivInt(BTop - O.Z, Step));
+		for (int32 z = Z0; z <= Z1; ++z)
+		{
+			const int32 GZ = O.Z + z * Step;
+			for (int32 y = Y0; y <= Y1; ++y)
+			{
+				const int32 GY = O.Y + y * Step;
+				for (int32 x = X0; x <= X1; ++x)
+				{
+					uint8 Mat = 0;
+					if (BuildingVoxel(B, *D, Materials, O.X + x * Step, GY, GZ, LOD, Mat))
+					{
+						Voxels[x + y * Size + z * Size * Size].Material.Id = Mat;
+					}
+				}
+			}
+		}
+
+		// Boites (mobilier, escaliers, foyer), de pres seulement : de loin, une maison est un volume plein.
+		// Juste apres SA coque : meme priorite que MaterialAt (le batiment de plus grand index gagne en entier).
+		if (LOD != 0 || Step != 1 || B.BuildStage != BuildStages::Done) continue;   // pas de mobilier en chantier
+		for (const FDetailBox& Bx : D->Boxes)
+		{
+			const int32 BX0 = FMath::Max(B.MinXY.X + Bx.X0, O.X), BX1 = FMath::Min(B.MinXY.X + Bx.X1, OMax.X);
+			const int32 BY0 = FMath::Max(B.MinXY.Y + Bx.Y0, O.Y), BY1 = FMath::Min(B.MinXY.Y + Bx.Y1, OMax.Y);
+			const int32 BZ0 = FMath::Max(B.BaseZ + Bx.Z0, O.Z),   BZ1 = FMath::Min(B.BaseZ + Bx.Z1, OMax.Z);
+			for (int32 GZ = BZ0; GZ <= BZ1; ++GZ)
+				for (int32 GY = BY0; GY <= BY1; ++GY)
+					for (int32 GX = BX0; GX <= BX1; ++GX)
+						Voxels[(GX - O.X) + (GY - O.Y) * Size + (GZ - O.Z) * Size * Size].Material.Id = Bx.Mat;
+		}
+	}
+}
+
+uint32 FSettlementPlan::ComputeChecksum() const
+{
+	uint32 H = 0x12345u;
+	for (int32 i = 0; i < Buildings.Num(); ++i)
+	{
+		const FBuildingDesc& B = Buildings[i];
+		H = SettlementHash::Hash3(H ^ (uint32)B.Id,
+			(uint32)B.MinXY.X ^ ((uint32)B.MinXY.Y << 1),
+			(uint32)B.BaseZ ^ ((uint32)B.Type << 24) ^ ((uint32)B.SizeXY.X << 8));
+		// L'identite entre dans la somme : un ecart de richesse ou d'etages entre machines se verra.
+		H = SettlementHash::Hash3(H,
+			(uint32)B.Wealth | ((uint32)B.Centrality << 8) | ((uint32)B.IdentityFlags << 16) | ((uint32)B.Style << 24),
+			(uint32)B.Floors ^ ((uint32)B.FloorHeightVox << 8) ^ ((uint32)B.SettlementType << 16) ^ ((uint32)B.BuildStage << 24));
+		if (Details.IsValidIndex(i) && Details[i].IsValid())
+		{
+			// Les interieurs aussi : un ecart de meubles entre machines se verra.
+			H = SettlementHash::Hash3(H, (uint32)Details[i]->Boxes.Num(), (uint32)Details[i]->Holes.Num() ^ ((uint32)Details[i]->Walls.Num() << 8));
+		}
+	}
+	return H;
+}
+
+void FSettlementPlan::DrawDebug(const UWorld* World, const FVector& CenterCm, double RadiusCm, int32 VoxelSizeCm) const
+{
+#if ENABLE_DRAW_DEBUG
+	if (!World) return;
+	const double VS = (double)VoxelSizeCm;
+	constexpr float Life = 30.f;
+
+	for (const FSettlementSite& S : Sites)
+	{
+		FColor C = FColor::White;
+		switch (S.Type)
+		{
+		case ESettlementType::Hamlet:  C = FColor(150, 255, 150); break;
+		case ESettlementType::Village: C = FColor::Green;         break;
+		case ESettlementType::Town:    C = FColor::Orange;        break;
+		case ESettlementType::City:    C = FColor::Red;           break;
+		case ESettlementType::Castle:  C = FColor::Purple;        break;
+		}
+		const FVector Pos(S.CenterVox.X * VS, S.CenterVox.Y * VS, S.GroundZ * VS + 500.0);
+		DrawDebugCircle(World, Pos, S.RadiusVox * VS, 64, C, false, Life, 0, 50.f, FVector(1, 0, 0), FVector(0, 1, 0), false);
+		DrawDebugString(World, Pos + FVector(0, 0, 2000), FString::Printf(TEXT("#%d %s%s%s"), S.Id,
+			*UEnum::GetValueAsString(S.Type), S.bFortified ? TEXT(" [murs]") : TEXT(""), S.bHasCastle ? TEXT(" [chateau]") : TEXT("")),
+			nullptr, C, Life);
+		if (const FIntPoint* Civic = CivicCenters.Find(S.Id))
+		{
+			DrawDebugSphere(World, FVector(Civic->X * VS, Civic->Y * VS, S.GroundZ * VS + 800.0), 400.f, 12, FColor::Yellow, false, Life, 0, 30.f);
+		}
+	}
+	for (const FRoadPath& Road : Roads)
+	{
+		for (int32 k = 0; k + 1 < Road.PointsXY.Num(); ++k)
+		{
+			const FVector PA(Road.PointsXY[k].X * VS, Road.PointsXY[k].Y * VS, Road.PointsZ[k] * VS + 300.0);
+			const FVector PB(Road.PointsXY[k + 1].X * VS, Road.PointsXY[k + 1].Y * VS, Road.PointsZ[k + 1] * VS + 300.0);
+			DrawDebugLine(World, PA, PB, Road.bMajor ? FColor::Yellow : FColor(180, 140, 60), false, Life, 0, Road.bMajor ? 60.f : 30.f);
+		}
+	}
+	int32 Drawn = 0;
+	const double R2 = RadiusCm * RadiusCm;
+	for (const FBuildingDesc& B : Buildings)
+	{
+		const double Top = (double)GetTopZ(B);
+		const FVector Center((B.MinXY.X + B.SizeXY.X * 0.5) * VS, (B.MinXY.Y + B.SizeXY.Y * 0.5) * VS, (B.BaseZ + (Top - B.BaseZ) * 0.5) * VS);
+		if (FVector::DistSquared2D(Center, CenterCm) > R2) continue;
+		const FVector Ext(B.SizeXY.X * 0.5 * VS, B.SizeXY.Y * 0.5 * VS, (Top - B.BaseZ) * 0.5 * VS);
+		const bool bFort = B.Type == EBuildingType::WallSegment || B.Type == EBuildingType::Tower
+			|| B.Type == EBuildingType::Gatehouse || B.Type == EBuildingType::Keep;
+		// Logis colores par richesse : bleu = pauvre, jaune = riche. Echoppes en magenta.
+		FColor C(B.Wealth, (uint8)(80 + B.Wealth / 2), (uint8)(255 - B.Wealth));
+		if (B.IdentityFlags & BuildingIdFlags::ShopFront) C = FColor::Magenta;
+		if (bFort) C = FColor(120, 120, 120);
+		if (B.Type == EBuildingType::Church) C = FColor::Cyan;
+		if (B.BuildStage != BuildStages::Done) C = FColor::Orange;   // chantier en cours
+		DrawDebugBox(World, Center, Ext, C, false, Life, 0, 10.f);
+		if (++Drawn >= 4000) break;
+	}
+#endif
+}

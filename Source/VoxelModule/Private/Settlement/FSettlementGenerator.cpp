@@ -1,0 +1,1366 @@
+#include "Settlement/FSettlementGenerator.h"
+
+#include "VoxelMath.h"
+#include "Algo/Reverse.h"
+#include "HAL/PlatformTime.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
+using namespace SettlementHash;
+
+namespace
+{
+	constexpr int32 DX4[4] = { -1, 1, 0, 0 };
+	constexpr int32 DY4[4] = { 0, 0, -1, 1 };
+
+	enum ECellKind : uint8
+	{
+		CK_Outside = 0, CK_Free, CK_Street, CK_Wall, CK_Plaza, CK_Occupied, CK_Blocked, CK_Yard
+	};
+
+	float SiteRadiusM(ESettlementType T)
+	{
+		switch (T)
+		{
+		case ESettlementType::Hamlet:  return 40.f;
+		case ESettlementType::Village: return 120.f;
+		case ESettlementType::Town:    return 400.f;
+		case ESettlementType::City:    return 1200.f;   // ~4,5 km2
+		default:                       return 60.f;     // chateau isole
+		}
+	}
+
+	// Grille locale d'un site : cellules de LotCellM (4 m).
+	struct FSiteRaster
+	{
+		int32 G = 0;
+		int32 CellVox = 40;
+		int32 RC = 0;
+		FIntPoint OriginVox = FIntPoint::ZeroValue;
+		TArray<uint8> Kind;
+		TArray<int16> Ward;
+		TArray<int32> Ground;
+		TArray<uint8> Road;
+
+		FORCEINLINE int32 Idx(int32 X, int32 Y) const { return Y * G + X; }
+		FORCEINLINE bool In(int32 X, int32 Y) const { return X >= 0 && X < G && Y >= 0 && Y < G; }
+		FORCEINLINE FIntPoint CellMin(int32 X, int32 Y) const { return FIntPoint(OriginVox.X + X * CellVox, OriginVox.Y + Y * CellVox); }
+		FORCEINLINE FIntPoint VoxToCell(int32 VX, int32 VY) const
+		{
+			return FIntPoint(FloorDivInt(VX - OriginVox.X, CellVox), FloorDivInt(VY - OriginVox.Y, CellVox));
+		}
+	};
+
+	int32 AddBuildingDesc(FSettlementPlan& Plan, const FSettlementSite& Site, FBuildingDesc D)
+	{
+		D.Id = 0;   // le plan attribue l'Id
+		D.SettlementId = Site.Id;
+		D.Seed = Hash3(Site.Seed, (uint32)Plan.NextBuildingId, 0xB1Du);
+		return Plan.AddBuilding(D);
+	}
+}
+
+// =====================================================================
+//  Etape A
+// =====================================================================
+
+bool FSettlementGenerator::GenerateSitesAndRoads(const FSettlementGenInput& In, FSettlementPlan& OutPlan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_SitesAndRoads);
+	const double T0 = FPlatformTime::Seconds();
+
+	OutPlan = FSettlementPlan();
+	OutPlan.Materials = In.Materials;
+	OutPlan.IdentityParams = In.Params.Identity;
+
+	Generator.SetConfig(In.Config);
+	if (!Generator.IsReady() || In.VoxelSizeCm <= 0)
+	{
+		UE_LOG(LogTemp, Error, TEXT("SETTLEMENT --> generateur non pret ou VoxelSize invalide"));
+		return false;
+	}
+
+	FindSites(In, OutPlan);
+	BuildRoads(In, OutPlan);
+
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | etape A : %d sites, %d routes, %.1f ms"),
+		OutPlan.Sites.Num(), OutPlan.Roads.Num(), (FPlatformTime::Seconds() - T0) * 1000.0);
+	return true;
+}
+
+// ---------- Phase 1 : sites ----------
+
+void FSettlementGenerator::FindSites(const FSettlementGenInput& In, FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_FindSites);
+	const FSettlementParams& P = In.Params;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+
+	const int32 CellVox = FMath::Max(FMath::RoundToInt(P.SiteCellM * VoxPerM), 1);
+	const int32 Half = FMath::Max(FMath::CeilToInt(P.RegionHalfSizeM / FMath::Max(P.SiteCellM, 1.f)), 8);
+	const int32 G = 2 * Half + 1;
+	const FIntPoint CenterVox(FMath::RoundToInt(P.RegionCenterM.X * VoxPerM), FMath::RoundToInt(P.RegionCenterM.Y * VoxPerM));
+	const FIntPoint OriginVox = CenterVox - FIntPoint(Half * CellVox, Half * CellVox);
+
+	auto Idx = [G](int32 X, int32 Y) { return Y * G + X; };
+	auto CellPos = [&](int32 X, int32 Y) { return FIntPoint(OriginVox.X + X * CellVox, OriginVox.Y + Y * CellVox); };
+
+	// Altitudes de la grille grossiere.
+	TArray<float> H;
+	H.SetNumUninitialized(G * G);
+	for (int32 Y = 0; Y < G; ++Y)
+	{
+		for (int32 X = 0; X < G; ++X)
+		{
+			const FIntPoint C = CellPos(X, Y);
+			H[Idx(X, Y)] = HeightAt(C.X, C.Y);
+		}
+	}
+	const float LandMin = (float)(In.SeaLevelVox + 2);
+
+	// Distance a l'eau (mer + rivieres) : BFS multi-sources, en cellules.
+	TArray<int32> Dist;
+	Dist.Init(MAX_int32, G * G);
+	TArray<int32> Queue;
+	Queue.Reserve(G * G);
+	auto PushSource = [&](int32 X, int32 Y)
+	{
+		if (X < 0 || Y < 0 || X >= G || Y >= G) return;
+		const int32 i = Idx(X, Y);
+		if (Dist[i] != 0)
+		{
+			Dist[i] = 0;
+			Queue.Add(i);
+		}
+	};
+	for (int32 Y = 0; Y < G; ++Y)
+	{
+		for (int32 X = 0; X < G; ++X)
+		{
+			if (H[Idx(X, Y)] <= LandMin) PushSource(X, Y);
+		}
+	}
+	for (const TArray<FVector2D>& River : In.RiversXYVox)
+	{
+		for (int32 k = 0; k + 1 < River.Num(); ++k)
+		{
+			const FVector2D A = River[k];
+			const FVector2D B = River[k + 1];
+			const int32 Samples = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(A, B) / (CellVox * 0.5)));
+			for (int32 s = 0; s <= Samples; ++s)
+			{
+				const FVector2D Pt = A + (B - A) * ((double)s / Samples);
+				PushSource(FloorDivInt(FMath::RoundToInt(Pt.X) - OriginVox.X + CellVox / 2, CellVox),
+					FloorDivInt(FMath::RoundToInt(Pt.Y) - OriginVox.Y + CellVox / 2, CellVox));
+			}
+		}
+	}
+	for (int32 Head = 0; Head < Queue.Num(); ++Head)
+	{
+		const int32 c = Queue[Head];
+		const int32 cx = c % G, cy = c / G;
+		for (int32 d = 0; d < 4; ++d)
+		{
+			const int32 nx = cx + DX4[d], ny = cy + DY4[d];
+			if (nx < 0 || ny < 0 || nx >= G || ny >= G) continue;
+			const int32 n = Idx(nx, ny);
+			if (Dist[n] > Dist[c] + 1)
+			{
+				Dist[n] = Dist[c] + 1;
+				Queue.Add(n);
+			}
+		}
+	}
+
+	// Planeite, defense (proeminence), eau.
+	TArray<float> Flat, Def, Wat, Slope;
+	Flat.SetNumUninitialized(G * G);
+	Def.SetNumUninitialized(G * G);
+	Wat.SetNumUninitialized(G * G);
+	Slope.SetNumUninitialized(G * G);
+	const float WaterRangeCells = FMath::Max(P.WaterRangeM / FMath::Max(P.SiteCellM, 1.f), 1.f);
+	static const int32 RX[8] = { 3, -3, 0, 0, 2, 2, -2, -2 };
+	static const int32 RY[8] = { 0, 0, 3, -3, 2, -2, 2, -2 };
+
+	for (int32 Y = 0; Y < G; ++Y)
+	{
+		for (int32 X = 0; X < G; ++X)
+		{
+			const int32 i = Idx(X, Y);
+			const int32 xm = FMath::Max(X - 1, 0), xp = FMath::Min(X + 1, G - 1);
+			const int32 ym = FMath::Max(Y - 1, 0), yp = FMath::Min(Y + 1, G - 1);
+			const float Dhx = (H[Idx(xp, Y)] - H[Idx(xm, Y)]) / (float)((xp - xm) * CellVox);
+			const float Dhy = (H[Idx(X, yp)] - H[Idx(X, ym)]) / (float)((yp - ym) * CellVox);
+			const float Sl = FMath::Sqrt(Dhx * Dhx + Dhy * Dhy);
+			Slope[i] = Sl;
+			Flat[i] = FMath::Clamp(1.f - Sl / FMath::Max(P.MaxSiteSlope, 0.001f), 0.f, 1.f);
+
+			float Sum = 0.f;
+			for (int32 k = 0; k < 8; ++k)
+			{
+				Sum += H[Idx(FMath::Clamp(X + RX[k], 0, G - 1), FMath::Clamp(Y + RY[k], 0, G - 1))];
+			}
+			const float ProminenceM = (H[i] - Sum / 8.f) / (float)VoxPerM;
+			Def[i] = FMath::Clamp(ProminenceM / FMath::Max(P.DefenseProminenceM, 1.f), 0.f, 1.f);
+			Wat[i] = (Dist[i] == MAX_int32) ? 0.f : FMath::Clamp(1.f - (float)Dist[i] / WaterRangeCells, 0.f, 1.f);
+		}
+	}
+
+	auto Noise = [&](int32 i, uint32 Salt) { return ToFloat01(Hash3((uint32)P.Seed, (uint32)i, Salt)); };
+	const int32 GapVox = FMath::RoundToInt(200.0 * VoxPerM);
+
+	// Selection gloutonne : meilleur score d'abord, espacement minimal, ordre totalement deterministe.
+	auto Select = [&](ESettlementType Type, int32 MaxCount, float SpacingM, TFunctionRef<float(int32)> ScoreFn, float MinScore)
+	{
+		if (MaxCount <= 0) return;
+		TArray<TPair<float, int32>> Cands;
+		for (int32 Y = 3; Y < G - 3; ++Y)
+		{
+			for (int32 X = 3; X < G - 3; ++X)
+			{
+				const int32 i = Idx(X, Y);
+				if (H[i] <= LandMin) continue;
+				const float Sc = ScoreFn(i);
+				if (Sc >= MinScore) Cands.Emplace(Sc, i);
+			}
+		}
+		Cands.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B)
+		{
+			return A.Key != B.Key ? A.Key > B.Key : A.Value < B.Value;
+		});
+
+		const int32 RadiusVox = FMath::RoundToInt(SiteRadiusM(Type) * VoxPerM);
+		const int64 SpacingVox = (int64)FMath::RoundToInt(SpacingM * VoxPerM);
+		int32 Added = 0;
+
+		for (const TPair<float, int32>& Cand : Cands)
+		{
+			if (Added >= MaxCount) break;
+			const int32 X = Cand.Value % G, Y = Cand.Value / G;
+			const uint32 HS = Hash3((uint32)P.Seed, (uint32)Cand.Value, (uint32)Type + 101u);
+			const FIntPoint Base = CellPos(X, Y);
+			const FIntPoint Pos(
+				Base.X + FMath::RoundToInt((ToFloat01(HS) - 0.5f) * 0.5f * CellVox),
+				Base.Y + FMath::RoundToInt((ToFloat01(Mix(HS)) - 0.5f) * 0.5f * CellVox));
+
+			bool bOk = true;
+			for (const FSettlementSite& O : Plan.Sites)
+			{
+				const int64 Dx = (int64)Pos.X - O.CenterVox.X;
+				const int64 Dy = (int64)Pos.Y - O.CenterVox.Y;
+				const int64 MinD = FMath::Max<int64>(SpacingVox, (int64)RadiusVox + O.RadiusVox + GapVox);
+				if (Dx * Dx + Dy * Dy < MinD * MinD)
+				{
+					bOk = false;
+					break;
+				}
+			}
+			if (!bOk) continue;
+
+			FSettlementSite S;
+			S.Id = Plan.Sites.Num();
+			S.Type = Type;
+			S.CenterVox = Pos;
+			S.RadiusVox = RadiusVox;
+			S.GroundZ = FMath::RoundToInt(HeightAt(Pos.X, Pos.Y));
+			S.Score = Cand.Key;
+			S.Defense = Def[Cand.Value];
+			S.Water = Wat[Cand.Value];
+			S.Seed = Hash3((uint32)P.Seed, (uint32)S.Id, 0x5173u);
+			const float Roll = ToFloat01(S.Seed);
+			S.bFortified = (Type == ESettlementType::City) || (Type == ESettlementType::Town && (S.Defense >= 0.25f || Roll < 0.5f));
+			S.bHasCastle = (Type == ESettlementType::Castle)
+				|| (Type == ESettlementType::City && (S.Defense >= 0.15f || Roll < 0.5f))
+				|| (Type == ESettlementType::Town && S.bFortified && S.Defense >= 0.4f);   // place forte
+			Plan.Sites.Add(S);
+			++Added;
+		}
+	};
+
+	// Les plus exigeants d'abord : ils prennent les meilleurs endroits.
+	Select(ESettlementType::City, P.MaxCities, P.CitySpacingM,
+		[&](int32 i) { return 0.45f * Flat[i] + 0.45f * Wat[i] + 0.10f * Noise(i, 1u); }, 0.6f);
+	Select(ESettlementType::Town, P.MaxTowns, P.TownSpacingM,
+		[&](int32 i) { return 0.40f * Flat[i] + 0.40f * Wat[i] + 0.20f * Noise(i, 2u); }, 0.5f);
+	Select(ESettlementType::Castle, P.MaxCastles, P.CastleSpacingM,
+		[&](int32 i) { return 0.75f * Def[i] + 0.25f * (Slope[i] < 0.35f ? 1.f : 0.f); }, 0.35f);
+	Select(ESettlementType::Village, P.MaxVillages, P.VillageSpacingM,
+		[&](int32 i) { return 0.50f * Flat[i] + 0.35f * Wat[i] + 0.15f * Noise(i, 3u); }, 0.4f);
+	Select(ESettlementType::Hamlet, P.MaxHamlets, P.HamletSpacingM,
+		[&](int32 i) { return 0.60f * Flat[i] + 0.20f * Wat[i] + 0.20f * Noise(i, 4u); }, 0.35f);
+}
+
+// ---------- Phase 2 : routes ----------
+
+void FSettlementGenerator::BuildRoads(const FSettlementGenInput& In, FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_BuildRoads);
+	const FSettlementParams& P = In.Params;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+	const int32 N = Plan.Sites.Num();
+	if (N < 2) return;
+
+	struct FEdge { int64 D2; int32 A; int32 B; };
+	auto EdgeLess = [](const FEdge& L, const FEdge& R)
+	{
+		if (L.D2 != R.D2) return L.D2 < R.D2;
+		if (L.A != R.A) return L.A < R.A;
+		return L.B < R.B;
+	};
+	const int64 MaxLen = (int64)FMath::RoundToInt(P.MaxRoadLengthM * VoxPerM);
+
+	TArray<FEdge> Edges;
+	for (int32 a = 0; a < N; ++a)
+	{
+		for (int32 b = a + 1; b < N; ++b)
+		{
+			const int64 Dx = (int64)Plan.Sites[a].CenterVox.X - Plan.Sites[b].CenterVox.X;
+			const int64 Dy = (int64)Plan.Sites[a].CenterVox.Y - Plan.Sites[b].CenterVox.Y;
+			const int64 D2 = Dx * Dx + Dy * Dy;
+			if (D2 <= MaxLen * MaxLen) Edges.Add({ D2, a, b });
+		}
+	}
+	Edges.Sort(EdgeLess);
+
+	// Arbre couvrant minimal (Kruskal) : tout le monde est relie, au plus court.
+	TArray<int32> Parent;
+	Parent.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i) Parent[i] = i;
+	auto FindRoot = [&](int32 X)
+	{
+		while (Parent[X] != X) { Parent[X] = Parent[Parent[X]]; X = Parent[X]; }
+		return X;
+	};
+	auto Key = [](int32 A, int32 B) { return ((uint64)(uint32)A << 32) | (uint32)B; };
+
+	TSet<uint64> Chosen;
+	TArray<FEdge> Selected;
+	for (const FEdge& E : Edges)
+	{
+		const int32 RA = FindRoot(E.A), RB = FindRoot(E.B);
+		if (RA == RB) continue;
+		Parent[RA] = RB;
+		Selected.Add(E);
+		Chosen.Add(Key(E.A, E.B));
+	}
+	// Boucles : bourgs et villes relies a leurs 2 plus proches voisins.
+	for (int32 i = 0; i < N; ++i)
+	{
+		const ESettlementType T = Plan.Sites[i].Type;
+		if (T != ESettlementType::Town && T != ESettlementType::City) continue;
+		int32 Taken = 0;
+		for (const FEdge& E : Edges)
+		{
+			if (E.A != i && E.B != i) continue;
+			if (!Chosen.Contains(Key(E.A, E.B)))
+			{
+				Selected.Add(E);
+				Chosen.Add(Key(E.A, E.B));
+			}
+			if (++Taken >= 2) break;
+		}
+	}
+	Selected.Sort(EdgeLess);
+
+	for (const FEdge& E : Selected)
+	{
+		const FSettlementSite& SA = Plan.Sites[E.A];
+		const FSettlementSite& SB = Plan.Sites[E.B];
+		TArray<FIntPoint> Pts;
+		if (!FindRoadPath(In, SA.CenterVox, SB.CenterVox, Pts))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | route %d -> %d introuvable"), E.A, E.B);
+			continue;
+		}
+
+		FRoadPath Road;
+		Road.SiteA = E.A;
+		Road.SiteB = E.B;
+		Road.bMajor = (SA.Type >= ESettlementType::Town && SA.Type != ESettlementType::Castle)
+			|| (SB.Type >= ESettlementType::Town && SB.Type != ESettlementType::Castle);
+		Road.HalfWidthVox = FMath::RoundToInt((Road.bMajor ? 3.0 : 1.5) * VoxPerM);
+		Road.PointsXY = MoveTemp(Pts);
+
+		// Altitude lissee (moyenne glissante sur 5 points) : pente douce pour la zone « chemin ».
+		TArray<float> Raw;
+		Raw.SetNumUninitialized(Road.PointsXY.Num());
+		for (int32 k = 0; k < Road.PointsXY.Num(); ++k) Raw[k] = HeightAt(Road.PointsXY[k].X, Road.PointsXY[k].Y);
+		Road.PointsZ.SetNumUninitialized(Raw.Num());
+		for (int32 k = 0; k < Raw.Num(); ++k)
+		{
+			float Sum = 0.f; int32 Cnt = 0;
+			for (int32 j = FMath::Max(0, k - 2); j <= FMath::Min(Raw.Num() - 1, k + 2); ++j) { Sum += Raw[j]; ++Cnt; }
+			Road.PointsZ[k] = FMath::RoundToInt(Sum / Cnt);
+		}
+		Plan.Roads.Add(MoveTemp(Road));
+	}
+}
+
+bool FSettlementGenerator::FindRoadPath(const FSettlementGenInput& In, const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntPoint>& Out)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_FindRoadPath);
+	Out.Reset();
+	const FSettlementParams& P = In.Params;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+	const int32 CellVox = FMath::Max(FMath::RoundToInt(P.RoadCellM * VoxPerM), 1);
+	const int32 Margin = FMath::RoundToInt(P.RoadSearchMarginM * VoxPerM);
+
+	const FIntPoint MinV(FMath::Min(FromVox.X, ToVox.X) - Margin, FMath::Min(FromVox.Y, ToVox.Y) - Margin);
+	const FIntPoint MaxV(FMath::Max(FromVox.X, ToVox.X) + Margin, FMath::Max(FromVox.Y, ToVox.Y) + Margin);
+	const FIntPoint Org(FloorDivInt(MinV.X, CellVox) * CellVox, FloorDivInt(MinV.Y, CellVox) * CellVox);
+	const int32 W = FloorDivInt(MaxV.X - Org.X, CellVox) + 1;
+	const int32 Hc = FloorDivInt(MaxV.Y - Org.Y, CellVox) + 1;
+	if ((int64)W * Hc > 4000000)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | A* : grille trop grande (%d x %d)"), W, Hc);
+		return false;
+	}
+	const int32 Num = W * Hc;
+	auto CellOf = [&](const FIntPoint& V) { return FIntPoint(FloorDivInt(V.X - Org.X, CellVox), FloorDivInt(V.Y - Org.Y, CellVox)); };
+	const FIntPoint S = CellOf(FromVox), T = CellOf(ToVox);
+	const int32 SI = S.Y * W + S.X, TI = T.Y * W + T.X;
+
+	TArray<float> Hgt;
+	Hgt.Init(-FLT_MAX, Num);
+	auto GetH = [&](int32 X, int32 Y)
+	{
+		const int32 i = Y * W + X;
+		if (Hgt[i] == -FLT_MAX) Hgt[i] = HeightAt(Org.X + X * CellVox + CellVox / 2, Org.Y + Y * CellVox + CellVox / 2);
+		return Hgt[i];
+	};
+
+	TArray<float> GCost;   GCost.Init(FLT_MAX, Num);
+	TArray<int32> Parent;  Parent.Init(INDEX_NONE, Num);
+	TArray<uint8> Closed;  Closed.SetNumZeroed(Num);
+
+	struct FNode { float F; int32 I; };
+	auto Pred = [](const FNode& A, const FNode& B) { return A.F != B.F ? A.F < B.F : A.I < B.I; };
+	auto Heur = [&](int32 X, int32 Y) { return FMath::Sqrt((float)FMath::Square(X - T.X) + (float)FMath::Square(Y - T.Y)); };
+
+	TArray<FNode> Open;
+	GCost[SI] = 0.f;
+	Open.HeapPush({ Heur(S.X, S.Y), SI }, Pred);
+
+	static const int32 NX8[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+	static const int32 NY8[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+	const float Sea = (float)In.SeaLevelVox;
+	int32 Expanded = 0;
+	bool bFound = false;
+
+	while (Open.Num() > 0)
+	{
+		FNode Cur;
+		Open.HeapPop(Cur, Pred);
+		if (Closed[Cur.I]) continue;
+		Closed[Cur.I] = 1;
+		if (Cur.I == TI) { bFound = true; break; }
+		if (++Expanded > 1500000) break;
+
+		const int32 CX = Cur.I % W, CY = Cur.I / W;
+		const float CH = GetH(CX, CY);
+		for (int32 k = 0; k < 8; ++k)
+		{
+			const int32 NX = CX + NX8[k], NY = CY + NY8[k];
+			if (NX < 0 || NY < 0 || NX >= W || NY >= Hc) continue;
+			const int32 NI = NY * W + NX;
+			if (Closed[NI]) continue;
+			const float NH = GetH(NX, NY);
+			if (NH <= Sea && NI != TI) continue;   // pas de route dans la mer (les ponts viendront plus tard)
+
+			const float Len = (k < 4) ? 1.f : 1.41421356f;
+			const float Sl = FMath::Abs(NH - CH) / (Len * CellVox);
+			float Cost = Len * (1.f + P.RoadSlopePenalty * Sl * Sl);   // >= Len : heuristique admissible
+			if (Sl > P.MaxRoadSlope) Cost *= 10.f;
+			const float NG = GCost[Cur.I] + Cost;
+			if (NG < GCost[NI])
+			{
+				GCost[NI] = NG;
+				Parent[NI] = Cur.I;
+				Open.HeapPush({ NG + Heur(NX, NY), NI }, Pred);
+			}
+		}
+	}
+	if (!bFound) return false;
+
+	TArray<int32> Cells;
+	for (int32 c = TI; c != INDEX_NONE; c = Parent[c]) Cells.Add(c);
+	Algo::Reverse(Cells);
+
+	// Simplification : on garde les changements de direction et un point sur deux (40 m).
+	FIntPoint PrevDir(MAX_int32, MAX_int32);
+	for (int32 k = 0; k < Cells.Num(); ++k)
+	{
+		const int32 X = Cells[k] % W, Y = Cells[k] / W;
+		bool bKeep = (k == 0) || (k == Cells.Num() - 1) || (k % 2 == 0);
+		if (k > 0)
+		{
+			const FIntPoint Dir(X - Cells[k - 1] % W, Y - Cells[k - 1] / W);
+			if (Dir != PrevDir) bKeep = true;
+			PrevDir = Dir;
+		}
+		if (bKeep) Out.Add(FIntPoint(Org.X + X * CellVox + CellVox / 2, Org.Y + Y * CellVox + CellVox / 2));
+	}
+	if (Out.Num() < 2) return false;
+	Out[0] = FromVox;
+	Out.Last() = ToVox;
+	return true;
+}
+
+// =====================================================================
+//  Etape B : phases 3 (structure), 4 (parcelles), 5 (chateaux),
+//  puis identite et interieurs (EndBatch)
+// =====================================================================
+
+bool FSettlementGenerator::GenerateLayouts(const FSettlementGenInput& In, FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_Layouts);
+	const double T0 = FPlatformTime::Seconds();
+
+	Generator.SetConfig(In.Config);
+	if (!Generator.IsReady())
+	{
+		UE_LOG(LogTemp, Error, TEXT("SETTLEMENT --> generateur non pret (etape B)"));
+		return false;
+	}
+	// Materiaux et parametres d'identite AVANT Reset/AddBuilding : les interieurs en dependent.
+	Plan.Materials = In.Materials;
+	Plan.IdentityParams = In.Params.Identity;
+	Plan.Reset();        // ne touche ni Sites ni Roads (etape A)
+	Plan.BeginBatch();   // pas d'identite ni de detail avant que tous les batiments existent
+	BuildGrowthBlockers(In, Plan);
+
+	for (const FSettlementSite& Site : Plan.Sites)
+	{
+		BuildSite(In, Site, Plan);
+	}
+
+	Plan.EndBatch();     // identite, details (en parallele), index
+
+	// Ordre total et deterministe des lots : site, type, priorite, puis position et graine pour departager.
+	Plan.GrowthLots.Sort([](const FGrowthLot& A, const FGrowthLot& B)
+	{
+		if (A.SiteId != B.SiteId) return A.SiteId < B.SiteId;
+		if (A.Kind != B.Kind) return A.Kind < B.Kind;
+		if (A.Priority != B.Priority) return A.Priority < B.Priority;
+		if (A.Desc.MinXY.X != B.Desc.MinXY.X) return A.Desc.MinXY.X < B.Desc.MinXY.X;
+		if (A.Desc.MinXY.Y != B.Desc.MinXY.Y) return A.Desc.MinXY.Y < B.Desc.MinXY.Y;
+		return A.Desc.Seed < B.Desc.Seed;
+	});
+	GrowthBlocked.Reset();   // inutile apres la generation : on rend la memoire
+
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | etape B : %d batiments, %d lots de croissance, sommet %d vox, somme de controle %08x, %.1f ms"),
+		Plan.Buildings.Num(), Plan.GrowthLots.Num(), Plan.MaxTopZ, Plan.ComputeChecksum(), (FPlatformTime::Seconds() - T0) * 1000.0);
+	return true;
+}
+
+// =====================================================================
+//  Lots de croissance (phases 6 et 7)
+// =====================================================================
+
+void FSettlementGenerator::BuildGrowthBlockers(const FSettlementGenInput& In, const FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_GrowthBlockers);
+	GrowthBlocked.Reset();
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+
+	// On ne marque que pres des sites (jusqu'a la portee des faubourgs + marge) : le reste ne sert a rien.
+	struct FReach { int64 X, Y, R2; };
+	TArray<FReach> Reaches;
+	for (const FSettlementSite& S : Plan.Sites)
+	{
+		const int64 R = (int64)FMath::RoundToInt(S.RadiusVox * FMath::Max(In.Params.Growth.FaubourgReach, 1.f)) + 400;
+		Reaches.Add({ (int64)S.CenterVox.X, (int64)S.CenterVox.Y, R * R });
+	}
+	auto NearSite = [&](double X, double Y)
+	{
+		for (const FReach& Rc : Reaches)
+		{
+			const int64 Dx = (int64)X - Rc.X, Dy = (int64)Y - Rc.Y;
+			if (Dx * Dx + Dy * Dy <= Rc.R2) return true;
+		}
+		return false;
+	};
+	auto Stamp = [&](double X, double Y, int32 RadVox)
+	{
+		const int32 CX0 = FloorDivInt(FMath::FloorToInt(X) - RadVox, GrowthBlockCellVox);
+		const int32 CX1 = FloorDivInt(FMath::FloorToInt(X) + RadVox, GrowthBlockCellVox);
+		const int32 CY0 = FloorDivInt(FMath::FloorToInt(Y) - RadVox, GrowthBlockCellVox);
+		const int32 CY1 = FloorDivInt(FMath::FloorToInt(Y) + RadVox, GrowthBlockCellVox);
+		for (int32 CY = CY0; CY <= CY1; ++CY)
+			for (int32 CX = CX0; CX <= CX1; ++CX)
+				GrowthBlocked.Add(FIntPoint(CX, CY));
+	};
+	// Echantillonne un segment tous les GrowthBlockCellVox : aucune cellule sautee.
+	auto StampSegment = [&](double AX, double AY, double BX, double BY, int32 RadVox)
+	{
+		const double Len = FMath::Sqrt((BX - AX) * (BX - AX) + (BY - AY) * (BY - AY));
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(Len / GrowthBlockCellVox));
+		for (int32 s = 0; s <= Steps; ++s)
+		{
+			const double T = (double)s / Steps;
+			const double X = AX + (BX - AX) * T, Y = AY + (BY - AY) * T;
+			if (NearSite(X, Y)) Stamp(X, Y, RadVox);
+		}
+	};
+
+	for (const FRoadPath& Road : Plan.Roads)
+	{
+		for (int32 k = 0; k + 1 < Road.PointsXY.Num(); ++k)
+		{
+			StampSegment(Road.PointsXY[k].X, Road.PointsXY[k].Y, Road.PointsXY[k + 1].X, Road.PointsXY[k + 1].Y, Road.HalfWidthVox + 2);   // la chaussee seule
+		}
+	}
+	const int32 RiverRad = FMath::RoundToInt(5.0 * VoxPerM);   // pas de maison a moins de 5 m de l'axe d'une riviere
+	for (const TArray<FVector2D>& River : In.RiversXYVox)
+	{
+		for (int32 k = 0; k + 1 < River.Num(); ++k)
+		{
+			StampSegment(River[k].X, River[k].Y, River[k + 1].X, River[k + 1].Y, RiverRad);
+		}
+	}
+}
+
+bool FSettlementGenerator::IsLotBlocked(const FBuildingDesc& D) const
+{
+	const int32 CX0 = FloorDivInt(D.MinXY.X, GrowthBlockCellVox);
+	const int32 CY0 = FloorDivInt(D.MinXY.Y, GrowthBlockCellVox);
+	const int32 CX1 = FloorDivInt(D.MinXY.X + D.SizeXY.X - 1, GrowthBlockCellVox);
+	const int32 CY1 = FloorDivInt(D.MinXY.Y + D.SizeXY.Y - 1, GrowthBlockCellVox);
+	for (int32 CY = CY0; CY <= CY1; ++CY)
+		for (int32 CX = CX0; CX <= CX1; ++CX)
+			if (GrowthBlocked.Contains(FIntPoint(CX, CY))) return true;
+	return false;
+}
+
+void FSettlementGenerator::AddGrowthLot(FSettlementPlan& Plan, const FSettlementSite& Site, FBuildingDesc D, uint8 Kind, int64 Priority) const
+{
+	if (IsLotBlocked(D))
+	{
+		return;
+	}
+	D.Id = 0;
+	D.SettlementId = Site.Id;
+	D.Seed = Hash3(Site.Seed, (uint32)Plan.GrowthLots.Num(), 0x6E0u);   // graine fixee des la generation : meme maison partout
+	D.BuildStage = BuildStages::Done;
+	D.IdentityFlags = 0;   // l'identite sera calculee a la construction (centralite, richesse du moment)
+
+	FGrowthLot L;
+	L.SiteId = Site.Id;
+	L.Kind = Kind;
+	L.Priority = Priority;
+	L.Desc = D;
+	Plan.GrowthLots.Add(L);
+}
+
+void FSettlementGenerator::AddRoadLots(const FSettlementGenInput& In, const FSettlementSite& Site, int32 MinDistVox, FSettlementPlan& Plan)
+{
+	const FSettlementGrowthParams& G = In.Params.Growth;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+	const int32 Front = FMath::Max(FMath::RoundToInt(G.RoadLotFrontageM * VoxPerM), 40);
+	const int32 Depth = FMath::Max(FMath::RoundToInt(G.RoadLotDepthM * VoxPerM), 40);
+	const int32 Spacing = Front + FMath::Max(FMath::RoundToInt(G.RoadLotGapM * VoxPerM), 0);
+	const double MaxDist = (double)Site.RadiusVox * FMath::Max(G.FaubourgReach, 1.f);
+	const bool bUrban = IsUrbanSettlement(Site.Type);
+	const int32 MaxStepVox = 20;   // 2 m de denivele max sous une maison de faubourg
+	const float Sea = (float)In.SeaLevelVox;
+	uint32 LotCounter = 0;
+
+	for (const FRoadPath& Rd : Plan.Roads)
+	{
+		if (Rd.SiteA != Site.Id && Rd.SiteB != Site.Id) continue;
+		const int32 N = Rd.PointsXY.Num();
+		if (N < 2) continue;
+		// On parcourt toujours la route en partant de CE site.
+		const bool bReverse = (Rd.SiteA != Site.Id);
+		auto PointAt = [&](int32 k) { return Rd.PointsXY[bReverse ? N - 1 - k : k]; };
+
+		double Arc = 0.0, NextAt = 0.0;
+		bool bDone = false;
+		for (int32 k = 0; k + 1 < N && !bDone; ++k)
+		{
+			const FIntPoint A = PointAt(k), Bp = PointAt(k + 1);
+			const double DX = (double)(Bp.X - A.X), DY = (double)(Bp.Y - A.Y);
+			const double SegLen = FMath::Sqrt(DX * DX + DY * DY);
+			if (SegLen < 1.0) continue;
+			const double UX = DX / SegLen, UY = DY / SegLen;
+
+			while (NextAt <= Arc + SegLen)
+			{
+				const double T = NextAt - Arc;
+				const double PX = A.X + UX * T, PY = A.Y + UY * T;
+				const double CDX = PX - Site.CenterVox.X, CDY = PY - Site.CenterVox.Y;
+				const double DistC = FMath::Sqrt(CDX * CDX + CDY * CDY);
+				if (DistC > MaxDist)
+				{
+					bDone = true;   // la route est sortie de la portee du faubourg
+					break;
+				}
+				if (DistC >= (double)MinDistVox)
+				{
+					for (int32 Side = -1; Side <= 1; Side += 2)
+					{
+						const double NX = -UY * Side, NY = UX * Side;   // normale, du cote du lot
+						// 3 m entre le bord de la chaussee et la facade : plus que la marge du bloqueur de routes
+						// (HalfWidth + 2, arrondie aux cellules de 1,6 m, et elargie dans les virages en diagonale).
+						const double Off = Rd.HalfWidthVox + 30 + Depth * 0.5;
+						const double CX = PX + NX * Off, CY = PY + NY * Off;
+
+						// Les emprises sont alignees sur les axes : on prend l'axe dominant de la normale.
+						int32 SX, SY;
+						uint8 Facing;
+						if (FMath::Abs(NX) >= FMath::Abs(NY)) { SX = Depth; SY = Front; Facing = (NX > 0.0) ? 0 : 1; }   // lot a +X de la route : porte a -X
+						else                                  { SX = Front; SY = Depth; Facing = (NY > 0.0) ? 2 : 3; }
+						const FIntPoint Min(FMath::RoundToInt(CX - SX * 0.5), FMath::RoundToInt(CY - SY * 0.5));
+
+						// Sol : 4 coins + centre. Trop de pente ou sous la mer : pas de maison.
+						const float H[5] = {
+							HeightAt(Min.X, Min.Y), HeightAt(Min.X + SX - 1, Min.Y),
+							HeightAt(Min.X, Min.Y + SY - 1), HeightAt(Min.X + SX - 1, Min.Y + SY - 1),
+							HeightAt(Min.X + SX / 2, Min.Y + SY / 2) };
+						float HMin = H[0], HMax = H[0], HSum = 0.f;
+						for (const float Hk : H) { HMin = FMath::Min(HMin, Hk); HMax = FMath::Max(HMax, Hk); HSum += Hk; }
+						if (HMax - HMin > (float)MaxStepVox || HMin <= Sea + 2.f) continue;
+
+						const float Rt = ToFloat01(Hash3(Site.Seed, LotCounter++, 0xF4Bu));
+						FBuildingDesc D;
+						D.Type = bUrban ? (Rt < 0.2f ? EBuildingType::Workshop : EBuildingType::House)
+							: (Rt < 0.45f ? EBuildingType::Farm : EBuildingType::House);
+						D.MinXY = Min;
+						D.SizeXY = FIntPoint(SX, SY);
+						D.BaseZ = FMath::RoundToInt(HSum / 5.f);
+						D.FoundationZ = FMath::FloorToInt(HMin) - 3;
+						D.Floors = 1;            // l'identite fixera le nombre d'etages a la construction
+						D.FloorHeightVox = 30;
+						D.Facing = Facing;
+						AddGrowthLot(Plan, Site, D, GrowthLotKind::RoadSide, (int64)FMath::RoundToInt(NextAt) * 2 + (Side > 0 ? 0 : 1));
+					}
+				}
+				NextAt += Spacing;
+			}
+			Arc += SegLen;
+		}
+	}
+}
+
+void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettlementSite& Site, FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_BuildSite);
+	const double T0 = FPlatformTime::Seconds();
+	const FSettlementParams& P = In.Params;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+	const int32 BuildingsBefore = Plan.Buildings.Num();
+	const bool bTownLike = (Site.Type == ESettlementType::Town || Site.Type == ESettlementType::City);
+
+	// --- Grille locale ---
+	FSiteRaster R;
+	R.CellVox = FMath::Max(FMath::RoundToInt(P.LotCellM * VoxPerM), 4);
+	R.RC = FMath::Max(FMath::CeilToInt((float)Site.RadiusVox / R.CellVox), 2);
+	R.G = 2 * R.RC + 1;
+	const FIntPoint Snap(FloorDivInt(Site.CenterVox.X, R.CellVox) * R.CellVox, FloorDivInt(Site.CenterVox.Y, R.CellVox) * R.CellVox);
+	R.OriginVox = Snap - FIntPoint(R.RC * R.CellVox, R.RC * R.CellVox);
+	const int32 Num = R.G * R.G;
+	R.Kind.SetNumZeroed(Num);
+	R.Ward.Init(0, Num);
+	R.Ground.Init(0, Num);
+	R.Road.SetNumZeroed(Num);
+
+	const int32 CX0 = R.RC, CY0 = R.RC;
+	const int32 RC2 = R.RC * R.RC;
+	auto D2C = [&](int32 X, int32 Y) { return (X - CX0) * (X - CX0) + (Y - CY0) * (Y - CY0); };
+	const int32 Cell = R.CellVox;
+
+	// --- 1) Sol, mer, pentes trop fortes ---
+	for (int32 Y = 0; Y < R.G; ++Y)
+	{
+		for (int32 X = 0; X < R.G; ++X)
+		{
+			if (D2C(X, Y) > RC2) continue;
+			const int32 i = R.Idx(X, Y);
+			const FIntPoint C = R.CellMin(X, Y) + FIntPoint(Cell / 2, Cell / 2);
+			R.Ground[i] = FMath::RoundToInt(HeightAt(C.X, C.Y));
+			R.Kind[i] = (R.Ground[i] <= In.SeaLevelVox) ? CK_Blocked : CK_Free;
+		}
+	}
+	const int32 MaxStep = FMath::Max(Cell / 2, 2);   // 2 m de denivele max entre deux cellules
+	for (int32 Y = 0; Y < R.G; ++Y)
+	{
+		for (int32 X = 0; X < R.G; ++X)
+		{
+			const int32 i = R.Idx(X, Y);
+			if (R.Kind[i] != CK_Free) continue;
+			for (int32 d = 0; d < 4; ++d)
+			{
+				const int32 NX = X + DX4[d], NY = Y + DY4[d];
+				if (!R.In(NX, NY) || R.Kind[R.Idx(NX, NY)] == CK_Outside) continue;
+				if (FMath::Abs(R.Ground[i] - R.Ground[R.Idx(NX, NY)]) > MaxStep) { R.Kind[i] = CK_Blocked; break; }
+			}
+		}
+	}
+
+	auto MinGroundAround = [&](int32 X, int32 Y)
+	{
+		int32 M = R.Ground[R.Idx(X, Y)];
+		for (int32 d = 0; d < 4; ++d)
+		{
+			const int32 NX = X + DX4[d], NY = Y + DY4[d];
+			if (R.In(NX, NY) && R.Kind[R.Idx(NX, NY)] != CK_Outside) M = FMath::Min(M, R.Ground[R.Idx(NX, NY)]);
+		}
+		return M;
+	};
+
+	// --- Phase 5 : chateau (avant tout le reste : il choisit le meilleur promontoire) ---
+	auto PlaceCastle = [&]()
+	{
+		const bool bCastleSite = (Site.Type == ESettlementType::Castle);
+		const float SearchR = (bCastleSite ? 0.8f : 0.6f) * R.RC;
+		const int32 MinFromCenter = bCastleSite ? 0 : 12;
+		int32 Best = INDEX_NONE;
+		int32 BestG = MIN_int32;
+		for (int32 Y = 0; Y < R.G; ++Y)
+		{
+			for (int32 X = 0; X < R.G; ++X)
+			{
+				const int32 i = R.Idx(X, Y);
+				if (R.Kind[i] != CK_Free) continue;
+				const int32 D2 = D2C(X, Y);
+				if ((float)D2 > SearchR * SearchR || D2 < MinFromCenter * MinFromCenter) continue;
+				if (R.Ground[i] > BestG) { BestG = R.Ground[i]; Best = i; }   // ordre de parcours = depart des egalites
+			}
+		}
+		if (Best == INDEX_NONE) return;
+
+		const int32 BX = Best % R.G, BY = Best / R.G;
+		int32 CR = FMath::RoundToInt((bCastleSite ? P.CastleHalfSizeM : P.CityCastleHalfSizeM) / P.LotCellM);
+		for (; CR >= 3; --CR)
+		{
+			bool bFits = true;
+			for (int32 Dy = -CR; Dy <= CR && bFits; ++Dy)
+				for (int32 Dx = -CR; Dx <= CR && bFits; ++Dx)
+					if (!R.In(BX + Dx, BY + Dy) || R.Kind[R.Idx(BX + Dx, BY + Dy)] == CK_Outside) bFits = false;
+			if (bFits) break;
+		}
+		if (CR < 3) return;
+
+		// Porte tournee vers le centre du site (sinon vers le sud).
+		int32 GateSide = 2;
+		const int32 VX = CX0 - BX, VY = CY0 - BY;
+		if (VX != 0 || VY != 0)
+		{
+			GateSide = (FMath::Abs(VX) >= FMath::Abs(VY)) ? (VX < 0 ? 0 : 1) : (VY < 0 ? 2 : 3);
+		}
+		const int32 WallH = FMath::RoundToInt(P.WallHeightM * 1.4 * VoxPerM);
+		const int32 TowerH = WallH + FMath::RoundToInt(P.TowerExtraM * VoxPerM);
+		const int32 TowerVox = FMath::RoundToInt(7.0 * VoxPerM);
+		TArray<FBuildingDesc> Towers;
+
+		for (int32 Dy = -CR; Dy <= CR; ++Dy)
+		{
+			for (int32 Dx = -CR; Dx <= CR; ++Dx)
+			{
+				const int32 X = BX + Dx, Y = BY + Dy;
+				const int32 i = R.Idx(X, Y);
+				if (FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy)) < CR)
+				{
+					R.Kind[i] = CK_Yard;   // cour : pas de parcelles
+					continue;
+				}
+				const bool bCorner = FMath::Abs(Dx) == CR && FMath::Abs(Dy) == CR;
+				const bool bMid = (Dx == 0 || Dy == 0);
+				const bool bGate = bMid && ((GateSide == 0 && Dx == -CR) || (GateSide == 1 && Dx == CR)
+					|| (GateSide == 2 && Dy == -CR) || (GateSide == 3 && Dy == CR));
+
+				FBuildingDesc D;
+				D.MinXY = R.CellMin(X, Y);
+				D.SizeXY = FIntPoint(Cell, Cell);
+				D.BaseZ = R.Ground[i];
+				D.FoundationZ = MinGroundAround(X, Y) - 4;
+				D.Floors = 1;
+				if (bGate)
+				{
+					D.Type = EBuildingType::Gatehouse;
+					D.FloorHeightVox = TowerH;
+					D.Facing = (GateSide <= 1) ? 0 : 2;   // passage perpendiculaire au mur
+				}
+				else
+				{
+					D.Type = EBuildingType::WallSegment;
+					D.FloorHeightVox = WallH;
+				}
+				AddBuildingDesc(Plan, Site, D);
+				R.Kind[i] = CK_Wall;
+
+				if ((bCorner || bMid) && !bGate)
+				{
+					FBuildingDesc Tw;
+					Tw.Type = EBuildingType::Tower;
+					Tw.MinXY = R.CellMin(X, Y) + FIntPoint(Cell / 2 - TowerVox / 2, Cell / 2 - TowerVox / 2);
+					Tw.SizeXY = FIntPoint(TowerVox, TowerVox);
+					Tw.BaseZ = D.BaseZ;
+					Tw.FoundationZ = D.FoundationZ;
+					Tw.Floors = 1;
+					Tw.FloorHeightVox = TowerH;
+					Towers.Add(Tw);
+				}
+			}
+		}
+		for (const FBuildingDesc& Tw : Towers) AddBuildingDesc(Plan, Site, Tw);   // apres les murs : priorite
+
+		// Donjon au centre de la cour.
+		const int32 KeepVox = FMath::RoundToInt(P.KeepSizeM * VoxPerM);
+		FBuildingDesc K;
+		K.Type = EBuildingType::Keep;
+		K.MinXY = R.CellMin(BX, BY) + FIntPoint(Cell / 2 - KeepVox / 2, Cell / 2 - KeepVox / 2);
+		K.SizeXY = FIntPoint(KeepVox, KeepVox);
+		int32 KMin = MAX_int32, KSum = 0, KCnt = 0;
+		const int32 KR = FMath::Max(KeepVox / (2 * Cell), 1);
+		for (int32 Dy = -KR; Dy <= KR; ++Dy)
+			for (int32 Dx = -KR; Dx <= KR; ++Dx)
+			{
+				const int32 g = R.Ground[R.Idx(BX + Dx, BY + Dy)];
+				KMin = FMath::Min(KMin, g); KSum += g; ++KCnt;
+			}
+		K.BaseZ = FMath::RoundToInt((float)KSum / KCnt);
+		K.FoundationZ = KMin - 6;
+		K.Floors = 4;
+		K.FloorHeightVox = 40;
+		K.Facing = (uint8)GateSide;
+		AddBuildingDesc(Plan, Site, K);
+	};
+
+	if (Site.bHasCastle)
+	{
+		PlaceCastle();
+	}
+	if (Site.Type == ESettlementType::Castle)
+	{
+		// Castelnau : le village qui naitra au pied du chateau, le long de ses chemins.
+		AddRoadLots(In, Site, FMath::RoundToInt(Site.RadiusVox * 0.5f), Plan);
+		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (chateau) : %d batiments, %.1f ms"),
+			Site.Id, Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0);
+		return;
+	}
+
+	// --- Phase 3a : quartiers (Voronoi discret) ---
+	int32 NumSeeds = 1;
+	switch (Site.Type)
+	{
+	case ESettlementType::Village: NumSeeds = 5;  break;
+	case ESettlementType::Town:    NumSeeds = 16; break;
+	case ESettlementType::City:    NumSeeds = 48; break;
+	default: break;
+	}
+	TArray<FIntPoint> Seeds;
+	Seeds.Add(FIntPoint(CX0, CY0));   // quartier central
+	const float MinSeedDist = R.RC / FMath::Sqrt((float)NumSeeds) * 0.6f;
+	for (int32 k = 1; k < NumSeeds; ++k)
+	{
+		for (int32 a = 0; a < 30; ++a)
+		{
+			const uint32 Hh = Hash3(Site.Seed, (uint32)k, (uint32)a + 7u);
+			const float Ang = ToFloat01(Hh) * 2.f * PI;
+			const float Rad = FMath::Sqrt(ToFloat01(Mix(Hh))) * 0.92f * R.RC;
+			const FIntPoint Sd(CX0 + FMath::RoundToInt(Rad * FMath::Cos(Ang)), CY0 + FMath::RoundToInt(Rad * FMath::Sin(Ang)));
+			if (!R.In(Sd.X, Sd.Y) || R.Kind[R.Idx(Sd.X, Sd.Y)] == CK_Outside) continue;
+			bool bFar = true;
+			for (const FIntPoint& O : Seeds)
+			{
+				if ((float)((Sd - O).SizeSquared()) < MinSeedDist * MinSeedDist) { bFar = false; break; }
+			}
+			if (bFar) { Seeds.Add(Sd); break; }
+		}
+	}
+	for (int32 Y = 0; Y < R.G; ++Y)
+	{
+		for (int32 X = 0; X < R.G; ++X)
+		{
+			const int32 i = R.Idx(X, Y);
+			if (R.Kind[i] == CK_Outside) continue;
+			int32 BestS = 0, BestD = MAX_int32;
+			for (int32 s = 0; s < Seeds.Num(); ++s)
+			{
+				const int32 Dd = FMath::Square(X - Seeds[s].X) + FMath::Square(Y - Seeds[s].Y);
+				if (Dd < BestD) { BestD = Dd; BestS = s; }   // egalite : plus petit index
+			}
+			R.Ward[i] = (int16)BestS;
+		}
+	}
+
+	// --- Phase 3b : place centrale ---
+	int32 PlazaR = 1;
+	switch (Site.Type)
+	{
+	case ESettlementType::Village: PlazaR = 2; break;
+	case ESettlementType::Town:    PlazaR = 5; break;
+	case ESettlementType::City:    PlazaR = 9; break;
+	default: break;
+	}
+	for (int32 Y = 0; Y < R.G; ++Y)
+		for (int32 X = 0; X < R.G; ++X)
+			if (D2C(X, Y) <= PlazaR * PlazaR && R.Kind[R.Idx(X, Y)] == CK_Free) R.Kind[R.Idx(X, Y)] = CK_Plaza;
+
+	// --- Phase 3c : ruelles = frontieres entre quartiers (organiques) ---
+	if (Site.Type != ESettlementType::Hamlet)
+	{
+		for (int32 Y = 0; Y < R.G; ++Y)
+		{
+			for (int32 X = 0; X < R.G; ++X)
+			{
+				const int32 i = R.Idx(X, Y);
+				if (R.Kind[i] != CK_Free) continue;
+				const int32 NXs[2] = { X + 1, X };
+				const int32 NYs[2] = { Y, Y + 1 };
+				for (int32 k = 0; k < 2; ++k)
+				{
+					if (!R.In(NXs[k], NYs[k])) continue;
+					const int32 n = R.Idx(NXs[k], NYs[k]);
+					if (R.Kind[n] != CK_Outside && R.Ward[n] != R.Ward[i]) { R.Kind[i] = CK_Street; break; }
+				}
+			}
+		}
+	}
+
+	// --- Phase 3d : routes du site rasterisees (Bresenham) ---
+	auto MarkRoadCell = [&](int32 X, int32 Y)
+	{
+		if (!R.In(X, Y) || D2C(X, Y) > RC2) return;
+		const int32 i = R.Idx(X, Y);
+		R.Road[i] = 1;
+		if (R.Kind[i] == CK_Free || R.Kind[i] == CK_Blocked) R.Kind[i] = CK_Street;
+	};
+	for (const FRoadPath& Rd : Plan.Roads)
+	{
+		if (Rd.SiteA != Site.Id && Rd.SiteB != Site.Id) continue;
+		for (int32 k = 0; k + 1 < Rd.PointsXY.Num(); ++k)
+		{
+			FIntPoint A = R.VoxToCell(Rd.PointsXY[k].X, Rd.PointsXY[k].Y);
+			const FIntPoint B = R.VoxToCell(Rd.PointsXY[k + 1].X, Rd.PointsXY[k + 1].Y);
+			const int32 Dx = FMath::Abs(B.X - A.X), Sx = A.X < B.X ? 1 : -1;
+			const int32 Dy = -FMath::Abs(B.Y - A.Y), Sy = A.Y < B.Y ? 1 : -1;
+			int32 Err = Dx + Dy;
+			for (int32 Guard = 0; Guard < 100000; ++Guard)
+			{
+				MarkRoadCell(A.X, A.Y);
+				if (A == B) break;
+				const int32 E2 = 2 * Err;
+				if (E2 >= Dy) { Err += Dy; A.X += Sx; }
+				if (E2 <= Dx) { Err += Dx; A.Y += Sy; }
+			}
+		}
+	}
+
+	// --- Phase 3e : enceinte, portes, tours (suit les quartiers : trace irregulier) ---
+	TArray<uint8> Inside;
+	Inside.SetNumZeroed(Num);
+	if (Site.bFortified && bTownLike)
+	{
+		const float WallR = (Site.Type == ESettlementType::City ? 0.5f : 0.6f) * R.RC;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (R.Kind[i] == CK_Outside) continue;
+			const FIntPoint& Sd = Seeds[R.Ward[i]];
+			if ((float)(FMath::Square(Sd.X - CX0) + FMath::Square(Sd.Y - CY0)) <= WallR * WallR) Inside[i] = 1;
+		}
+		const int32 WallH = FMath::RoundToInt(P.WallHeightM * (Site.Type == ESettlementType::City ? 1.25 : 1.0) * VoxPerM);
+		const int32 TowerH = WallH + FMath::RoundToInt(P.TowerExtraM * VoxPerM);
+		const int32 TowerVox = FMath::RoundToInt(6.0 * VoxPerM);
+
+		TArray<uint8> IsWall;
+		IsWall.SetNumZeroed(Num);
+		TArray<int32> WallCells;
+		for (int32 Y = 0; Y < R.G; ++Y)
+		{
+			for (int32 X = 0; X < R.G; ++X)
+			{
+				const int32 i = R.Idx(X, Y);
+				if (!Inside[i] || R.Kind[i] == CK_Yard || R.Kind[i] == CK_Wall) continue;
+				bool bEdge = false;
+				for (int32 d = 0; d < 4 && !bEdge; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					bEdge = !R.In(NX, NY) || !Inside[R.Idx(NX, NY)];
+				}
+				if (bEdge) { IsWall[i] = 1; WallCells.Add(i); }
+			}
+		}
+		auto IsW = [&](int32 X, int32 Y) { return R.In(X, Y) && IsWall[R.Idx(X, Y)] != 0; };
+
+		for (const int32 i : WallCells)
+		{
+			const int32 X = i % R.G, Y = i / R.G;
+			const bool bGate = R.Road[i] != 0;
+			FBuildingDesc D;
+			D.Type = bGate ? EBuildingType::Gatehouse : EBuildingType::WallSegment;
+			D.MinXY = R.CellMin(X, Y);
+			D.SizeXY = FIntPoint(Cell, Cell);
+			D.BaseZ = R.Ground[i];
+			D.FoundationZ = MinGroundAround(X, Y) - 4;
+			D.Floors = 1;
+			D.FloorHeightVox = bGate ? TowerH : WallH;
+			if (bGate)
+			{
+				const bool bAlongX = (R.In(X - 1, Y) && R.Road[R.Idx(X - 1, Y)]) || (R.In(X + 1, Y) && R.Road[R.Idx(X + 1, Y)]);
+				D.Facing = bAlongX ? 0 : 2;
+			}
+			AddBuildingDesc(Plan, Site, D);
+			R.Kind[i] = CK_Wall;
+		}
+		for (const int32 i : WallCells)
+		{
+			if (R.Road[i]) continue;
+			const int32 X = i % R.G, Y = i / R.G;
+			const bool L = IsW(X - 1, Y), Rt = IsW(X + 1, Y), Dn = IsW(X, Y - 1), Up = IsW(X, Y + 1);
+			const bool bStraight = (L && Rt && !Dn && !Up) || (Dn && Up && !L && !Rt);
+			const bool bTower = !bStraight || (Hash3(Site.Seed, (uint32)i, 0x70Eu) % (uint32)FMath::Max(P.TowerEvery, 1) == 0);
+			if (!bTower) continue;
+			FBuildingDesc Tw;
+			Tw.Type = EBuildingType::Tower;
+			Tw.MinXY = R.CellMin(X, Y) + FIntPoint(Cell / 2 - TowerVox / 2, Cell / 2 - TowerVox / 2);
+			Tw.SizeXY = FIntPoint(TowerVox, TowerVox);
+			Tw.BaseZ = R.Ground[i];
+			Tw.FoundationZ = MinGroundAround(X, Y) - 4;
+			Tw.Floors = 1;
+			Tw.FloorHeightVox = TowerH;
+			AddBuildingDesc(Plan, Site, Tw);
+		}
+	}
+
+	// --- Phase 4 : parcelles ---
+	// Face = direction de la rue (0 -X, 1 +X, 2 -Y, 3 +Y). La parcelle s'etend a l'oppose ; la porte donne sur la rue.
+	// Mesure une parcelle SANS l'occuper. false si elle ne tient pas (hors grille, deja prise, a cheval sur deux quartiers).
+	auto ParcelDesc = [&](int32 X, int32 Y, int32 Face, int32 Wd, int32 Dp, EBuildingType Type, int32 Floors, int32 FloorH,
+		FBuildingDesc& OutD, FIntRect& OutCells) -> bool
+	{
+		int32 MinX, MinY, SX, SY;
+		if (Face <= 1) { SX = Dp; SY = Wd; MinX = (Face == 0) ? X : X - Dp + 1; MinY = Y; }
+		else           { SX = Wd; SY = Dp; MinX = X; MinY = (Face == 2) ? Y : Y - Dp + 1; }
+
+		const int16 W0 = R.Ward[R.Idx(X, Y)];
+		int32 SumG = 0, MinG = MAX_int32;
+		for (int32 YY = MinY; YY < MinY + SY; ++YY)
+		{
+			for (int32 XX = MinX; XX < MinX + SX; ++XX)
+			{
+				if (!R.In(XX, YY)) return false;
+				const int32 c = R.Idx(XX, YY);
+				if (R.Kind[c] != CK_Free) return false;
+				if (Type != EBuildingType::Church && R.Ward[c] != W0) return false;
+				SumG += R.Ground[c];
+				MinG = FMath::Min(MinG, R.Ground[c]);
+			}
+		}
+		OutD = FBuildingDesc();
+		OutD.Type = Type;
+		OutD.MinXY = R.CellMin(MinX, MinY);
+		OutD.SizeXY = FIntPoint(SX * Cell, SY * Cell);
+		OutD.BaseZ = FMath::RoundToInt((float)SumG / (float)(SX * SY));
+		OutD.FoundationZ = MinG - 3;
+		OutD.Floors = Floors;
+		OutD.FloorHeightVox = FloorH;
+		OutD.Facing = (uint8)Face;
+		OutCells = FIntRect(MinX, MinY, MinX + SX - 1, MinY + SY - 1);
+		return true;
+	};
+
+	auto TryParcel = [&](int32 X, int32 Y, int32 Face, int32 Wd, int32 Dp, EBuildingType Type, int32 Floors, int32 FloorH) -> int32
+	{
+		FBuildingDesc D;
+		FIntRect Cells;
+		if (!ParcelDesc(X, Y, Face, Wd, Dp, Type, Floors, FloorH, D, Cells)) return INDEX_NONE;
+		for (int32 YY = Cells.Min.Y; YY <= Cells.Max.Y; ++YY)
+			for (int32 XX = Cells.Min.X; XX <= Cells.Max.X; ++XX)
+				R.Kind[R.Idx(XX, YY)] = CK_Occupied;
+		AddBuildingDesc(Plan, Site, D);
+		return Plan.Buildings.Num() - 1;
+	};
+
+	// Parcelle laissee en jardin aujourd'hui : on la garde comme lot de croissance (sans l'occuper).
+	auto RecordLot = [&](int32 X, int32 Y, int32 Face, int32 Wd, int32 Dp, EBuildingType Type, uint8 Kind, int64 Priority)
+	{
+		FBuildingDesc D;
+		FIntRect Cells;
+		if (ParcelDesc(X, Y, Face, Wd, Dp, Type, 1, 30, D, Cells) || ParcelDesc(X, Y, Face, 2, 2, Type, 1, 30, D, Cells))
+		{
+			AddGrowthLot(Plan, Site, D, Kind, Priority);
+		}
+	};
+
+	auto FrontFace = [&](int32 X, int32 Y, bool bPlazaOnly) -> int32
+	{
+		for (int32 d = 0; d < 4; ++d)
+		{
+			const int32 NX = X + DX4[d], NY = Y + DY4[d];
+			if (!R.In(NX, NY)) continue;
+			const uint8 Kd = R.Kind[R.Idx(NX, NY)];
+			if (Kd == CK_Plaza || (!bPlazaOnly && Kd == CK_Street)) return d;
+		}
+		return INDEX_NONE;
+	};
+
+	TArray<int32> Order;
+	for (int32 i = 0; i < Num; ++i)
+	{
+		if (R.Kind[i] != CK_Outside) Order.Add(i);
+	}
+	Order.Sort([&](int32 A, int32 B)
+	{
+		const int32 DA = D2C(A % R.G, A / R.G), DB = D2C(B % R.G, B / R.G);
+		return DA != DB ? DA < DB : A < B;
+	});
+
+	// Halle au centre de la place (bourgs et villes).
+	if (bTownLike && PlazaR >= 2)
+	{
+		bool bFree = true;
+		int32 Sum = 0, MinG = MAX_int32;
+		for (int32 Dy = -1; Dy <= 1 && bFree; ++Dy)
+			for (int32 Dx = -1; Dx <= 1 && bFree; ++Dx)
+			{
+				const int32 c = R.Idx(CX0 + Dx, CY0 + Dy);
+				if (R.Kind[c] != CK_Plaza) bFree = false;
+				Sum += R.Ground[c]; MinG = FMath::Min(MinG, R.Ground[c]);
+			}
+		if (bFree)
+		{
+			for (int32 Dy = -1; Dy <= 1; ++Dy)
+				for (int32 Dx = -1; Dx <= 1; ++Dx)
+					R.Kind[R.Idx(CX0 + Dx, CY0 + Dy)] = CK_Occupied;
+			FBuildingDesc D;
+			D.Type = EBuildingType::MarketHall;
+			D.MinXY = R.CellMin(CX0 - 1, CY0 - 1);
+			D.SizeXY = FIntPoint(3 * Cell, 3 * Cell);
+			D.BaseZ = FMath::RoundToInt(Sum / 9.f);
+			D.FoundationZ = MinG - 2;
+			D.Floors = 1;
+			D.FloorHeightVox = 50;
+			AddBuildingDesc(Plan, Site, D);
+		}
+	}
+
+	// Eglise sur la place, avec un clocher a l'arriere.
+	if (Site.Type != ESettlementType::Hamlet)
+	{
+		const int32 ChurchW = bTownLike ? 3 : 2;
+		const int32 ChurchD = bTownLike ? 6 : 4;
+		bool bPlaced = false;
+		for (const int32 i : Order)
+		{
+			if (bPlaced) break;
+			const int32 X = i % R.G, Y = i / R.G;
+			if (R.Kind[i] != CK_Free) continue;
+			const int32 Face = FrontFace(X, Y, true);
+			if (Face == INDEX_NONE) continue;
+			const int32 CI = TryParcel(X, Y, Face, ChurchW, ChurchD, EBuildingType::Church, 1, bTownLike ? 80 : 60);
+			if (CI == INDEX_NONE) continue;
+			bPlaced = true;
+
+			const FBuildingDesc Ch = Plan.Buildings[CI];
+			const int32 TV = FMath::RoundToInt(5.0 * VoxPerM);
+			FBuildingDesc Tw;
+			Tw.Type = EBuildingType::Tower;
+			Tw.SizeXY = FIntPoint(TV, TV);
+			const int32 CxMid = Ch.MinXY.X + Ch.SizeXY.X / 2 - TV / 2;
+			const int32 CyMid = Ch.MinXY.Y + Ch.SizeXY.Y / 2 - TV / 2;
+			switch (Face)   // arriere = oppose de la porte
+			{
+			case 0:  Tw.MinXY = FIntPoint(Ch.MinXY.X + Ch.SizeXY.X - TV, CyMid); break;
+			case 1:  Tw.MinXY = FIntPoint(Ch.MinXY.X, CyMid); break;
+			case 2:  Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y + Ch.SizeXY.Y - TV); break;
+			default: Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y); break;
+			}
+			Tw.BaseZ = Ch.BaseZ;
+			Tw.FoundationZ = Ch.FoundationZ;
+			Tw.Floors = 1;
+			Tw.FloorHeightVox = bTownLike ? 220 : 160;
+			AddBuildingDesc(Plan, Site, Tw);
+		}
+	}
+
+	// Moulin : au point le plus bas pres de l'eau.
+	if (Site.Water >= 0.5f && Site.Type != ESettlementType::Hamlet)
+	{
+		TArray<int32> Low = Order;
+		Low.Sort([&](int32 A, int32 B) { return R.Ground[A] != R.Ground[B] ? R.Ground[A] < R.Ground[B] : A < B; });
+		for (const int32 i : Low)
+		{
+			if (R.Kind[i] != CK_Free) continue;
+			const int32 Face = FrontFace(i % R.G, i / R.G, false);
+			if (Face == INDEX_NONE) continue;
+			if (TryParcel(i % R.G, i / R.G, Face, 2, 3, EBuildingType::Mill, 2, 30) != INDEX_NONE) break;
+		}
+	}
+
+	// Parcelles courantes, du centre vers la peripherie.
+	for (const int32 i : Order)
+	{
+		if (Plan.Buildings.Num() - BuildingsBefore >= P.MaxBuildingsPerSite) break;
+		if (R.Kind[i] != CK_Free) continue;
+		const int32 X = i % R.G, Y = i / R.G;
+		const int32 Face = FrontFace(X, Y, false);
+		if (Face == INDEX_NONE) continue;
+
+		const uint32 Hh = Hash3(Site.Seed, (uint32)i, 0xA11u);
+		const float Dist01 = FMath::Sqrt((float)D2C(X, Y)) / R.RC;
+		const bool bInWalls = Inside[i] != 0;
+		float Prob = 0.f;
+		switch (Site.Type)
+		{
+		case ESettlementType::Hamlet:  Prob = 0.35f; break;
+		case ESettlementType::Village: Prob = 0.45f; break;
+		case ESettlementType::Town:    Prob = bInWalls ? 0.85f : 0.5f * (1.f - Dist01) + 0.1f; break;
+		case ESettlementType::City:    Prob = bInWalls ? 0.95f : 0.6f * (1.f - Dist01) + 0.1f; break;
+		default: break;
+		}
+		// Dimensions et type calcules AVANT le tirage : ce sont des hachages de i, donc les memes valeurs
+		// qu'avant ce changement. Les batiments generes restent identiques (non-regression).
+		int32 Wd = 2 + (int32)(Mix(Hh) % 2u);
+		int32 Dp = 2 + (int32)(Mix(Mix(Hh)) % 2u);
+		const float Rt = ToFloat01(Hash3(Site.Seed, (uint32)i, 0x7E7u));
+		EBuildingType Type = EBuildingType::House;
+		int32 Floors = 1;
+
+		switch (Site.Type)
+		{
+		case ESettlementType::Hamlet:
+			Type = EBuildingType::Farm;
+			break;
+		case ESettlementType::Village:
+			Type = (Rt < 0.4f) ? EBuildingType::Farm : (Rt < 0.5f ? EBuildingType::Workshop : EBuildingType::House);
+			Floors = (Type == EBuildingType::Farm) ? 1 : 1 + (int32)((Hh >> 3) % 2u);
+			break;
+		default:
+		{
+			Type = (Rt < 0.04f) ? EBuildingType::Tavern : (Rt < 0.2f ? EBuildingType::Workshop : EBuildingType::House);
+			const int32 BaseFloors = (Site.Type == ESettlementType::City) ? (bInWalls ? 3 : 2) : (bInWalls ? 2 : 1);
+			Floors = FMath::Max(1, BaseFloors + (int32)((Hh >> 5) % 2u) - (Dist01 > 0.7f ? 1 : 0));
+			if (!bInWalls && Dist01 > 0.6f && Rt > 0.7f) { Type = EBuildingType::Farm; Floors = 1; }
+			break;
+		}
+		}
+		if (Type == EBuildingType::Farm) Dp = 3;
+
+		if (ToFloat01(Hh) >= Prob)
+		{
+			// Jardin ou champ aujourd'hui, maison demain (phases 6 et 7).
+			RecordLot(X, Y, Face, Wd, Dp, Type, bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
+			continue;
+		}
+
+		// NB : le nombre d'etages des logis est recalcule par l'identite (EndBatch), selon la richesse.
+		if (TryParcel(X, Y, Face, Wd, Dp, Type, Floors, 30) == INDEX_NONE)
+		{
+			TryParcel(X, Y, Face, 2, 2, Type, Floors, 30);   // plus petit si la place manque
+		}
+	}
+
+	// Faubourgs (sites fortifies) ou village-rue (sites ouverts) : le long des routes sortantes.
+	{
+		const bool bWalled = Site.bFortified && bTownLike;
+		const float WallRCells = (Site.Type == ESettlementType::City ? 0.5f : 0.6f) * R.RC;
+		const int32 MinDist = bWalled
+			? FMath::RoundToInt(WallRCells * Cell) + 60             // juste apres la porte
+			: FMath::RoundToInt(Site.RadiusVox * 0.7f);             // en bout de village
+		AddRoadLots(In, Site, MinDist, Plan);
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms"),
+		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0);
+}
