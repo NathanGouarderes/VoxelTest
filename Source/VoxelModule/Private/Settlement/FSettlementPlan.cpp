@@ -125,8 +125,9 @@ namespace
 	}
 
 	// ---------- Maisons, eglise, halle : tout passe par D.Look ----------
+	// La geometrie (murs, encorbellement, toit) vient du CORPS qui couvre (LX, LY) ; l'apparence, de D.
 	bool VoxHouse(const FBuildingDesc& B, const FBuildingDetail& D, const FSettlementMaterials& M,
-		int32 LX, int32 LY, int32 LZ, int32 FH, int32 WallTop, bool bCoarse, uint8& Out)
+		int32 LX, int32 LY, int32 LZ, int32 FH, bool bCoarse, uint8& Out)
 	{
 		const FBuildingLook& K = D.Look;
 		const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
@@ -142,21 +143,31 @@ namespace
 			return true;
 		}
 
+		// Couche 1 : le corps qui decide ici. Aucun : rien de bati a cet endroit de la boite (air).
+		const FBuildingBody* BodyPtr = DetailBodyAt(D, LX, LY);
+		if (!BodyPtr)
+		{
+			Out = 0;
+			return true;
+		}
+		const FBuildingBody& Body = *BodyPtr;
+		const int32 WallTop = Body.Floors * FH;   // haut des murs DE CE CORPS
+
 		if (LZ < WallTop)
 		{
 			const int32 Floor = LZ / FH;
 			const int32 InF = LZ - Floor * FH;
 			int32 X0, Y0, X1, Y1;
-			DetailWallRect(B, D, Floor, X0, Y0, X1, Y1);
+			BodyWallRect(Body, Floor, X0, Y0, X1, Y1);
 			const bool bInRect = LX >= X0 && LX <= X1 && LY >= Y0 && LY <= Y1;
 
 			if (!bInRect)
 			{
 				// Contreforts, dans la bande de retrait des cotes d'egout.
-				if (D.bButtresses && LZ < WallTop - 10)
+				if (Body.bButtresses && LZ < WallTop - 10)
 				{
-					const bool bBand = D.bRidgeAlongX ? (LY < Y0 || LY > Y1) : (LX < X0 || LX > X1);
-					const int32 Along = D.bRidgeAlongX ? LX : LY;
+					const bool bBand = Body.bRidgeAlongX ? (LY < Y0 || LY > Y1) : (LX < X0 || LX > X1);
+					const int32 Along = Body.bRidgeAlongX ? LX : LY;
 					if (bBand && ((Along + 20) % 40) < 4)
 					{
 						Out = K.Ground;
@@ -164,14 +175,14 @@ namespace
 					}
 				}
 				// Poteaux sous l'encorbellement.
-				if (Floor == 0 && D.JettyFace >= 0)
+				if (Floor == 0 && Body.JettyFace >= 0)
 				{
 					int32 UX0, UY0, UX1, UY1;
-					DetailWallRect(B, D, 1, UX0, UY0, UX1, UY1);
+					BodyWallRect(Body, 1, UX0, UY0, UX1, UY1);
 					const bool bUnder = LX >= UX0 && LX <= UX1 && LY >= UY0 && LY <= UY1;
 					const bool bNearCornerX = LX <= UX0 + 1 || LX >= UX1 - 1;
 					const bool bNearCornerY = LY <= UY0 + 1 || LY >= UY1 - 1;
-					const bool bPost = (D.JettyFace <= 1) ? bNearCornerY : bNearCornerX;
+					const bool bPost = (Body.JettyFace <= 1) ? bNearCornerY : bNearCornerX;
 					if (bUnder && bPost)
 					{
 						Out = K.Frame;
@@ -317,13 +328,14 @@ namespace
 
 		// ---- Toit ----
 		const int32 R = LZ - WallTop;
-		const int32 Surf = DetailRoofSurf(B, D, LX, LY);
+		const int32 Surf = BodyRoofSurf(Body, LX, LY);
 		if (R > Surf)
 		{
 			Out = 0;
 			return true;
 		}
-		if (R >= Surf - 2 || bCoarse)
+		// Couverture d'epaisseur ceil(Rise/Run) + 1 : pas de trou entre deux colonnes voisines.
+		if (R > Surf - BodyRoofThickness(Body) || bCoarse)
 		{
 			Out = K.Roof;
 			return true;
@@ -335,7 +347,7 @@ namespace
 		}
 
 		int32 UX0, UY0, UX1, UY1;
-		DetailWallRect(B, D, FMath::Max(B.Floors - 1, 0), UX0, UY0, UX1, UY1);
+		BodyWallRect(Body, FMath::Max(Body.Floors - 1, 0), UX0, UY0, UX1, UY1);
 		if (LX < UX0 || LX > UX1 || LY < UY0 || LY > UY1)
 		{
 			Out = 0;   // sous le debord
@@ -344,14 +356,14 @@ namespace
 		if (LX < UX0 + T || LX > UX1 - T || LY < UY0 + T || LY > UY1 - T)
 		{
 			// Pignons et murs nains : meme habillage que le dernier etage.
-			const bool bTopTimber = (B.Floors <= 1) ? K.bTimberGround : K.bTimberUpper;
-			const uint8 TopSolid = (B.Floors <= 1) ? K.Ground : K.Upper;
-			const bool bGable = D.Roof == ERoofStyle::Gable && !bHall
-				&& (D.bRidgeAlongX ? (LX < UX0 + T || LX > UX1 - T) : (LY < UY0 + T || LY > UY1 - T));
+			const bool bTopTimber = (Body.Floors <= 1) ? K.bTimberGround : K.bTimberUpper;
+			const uint8 TopSolid = (Body.Floors <= 1) ? K.Ground : K.Upper;
+			const bool bGable = Body.Roof == ERoofStyle::Gable && !bHall
+				&& (Body.bRidgeAlongX ? (LX < UX0 + T || LX > UX1 - T) : (LY < UY0 + T || LY > UY1 - T));
 			if (bGable)
 			{
-				const int32 GAlong = D.bRidgeAlongX ? LY - UY0 : LX - UX0;
-				const int32 GLen = D.bRidgeAlongX ? (UY1 - UY0 + 1) : (UX1 - UX0 + 1);
+				const int32 GAlong = Body.bRidgeAlongX ? LY - UY0 : LX - UX0;
+				const int32 GLen = Body.bRidgeAlongX ? (UY1 - UY0 + 1) : (UX1 - UX0 + 1);
 				const bool bCentre = FMath::Abs(2 * GAlong - (GLen - 1)) <= 5;
 				// Fenetre du comble, au milieu du pignon, s'il reste au moins 80 cm de toit au-dessus.
 				if (bCentre && R >= 8 && R < 18 && Surf >= R + 8)
@@ -376,7 +388,7 @@ namespace
 		}
 		if (R == 0)
 		{
-			Out = DetailInHole(D, B.Floors, LX, LY) ? 0 : M.Wood;   // plancher du comble
+			Out = DetailInHole(D, Body.Floors, LX, LY) ? 0 : M.Wood;   // plancher du comble (niveau LZ / FH = Body.Floors)
 			return true;
 		}
 		Out = 0;
@@ -412,7 +424,7 @@ namespace
 			return VoxTower(B, D, M, GX, GY, LX, LY, LZ, FH, WallTop, bCoarse, Out);
 		default:
 		{
-			if (!VoxHouse(B, D, M, LX, LY, LZ, FH, WallTop, bCoarse, Out))
+			if (!VoxHouse(B, D, M, LX, LY, LZ, FH, bCoarse, Out))
 			{
 				return false;
 			}

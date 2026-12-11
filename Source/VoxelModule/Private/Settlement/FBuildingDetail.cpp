@@ -66,6 +66,22 @@ namespace
 		uint32 Rand() { return Hash3(B.Seed, Counter++, 0xD37Au); }
 		float Rand01() { return ToFloat01(Rand()); }
 
+		// Couche 1 : ajoute un corps, rogne a la boite du desc (regle : aucun corps ne deborde de la boite,
+		// sinon IsFootprintFree, l'index spatial et la priorite entre batiments seraient faux).
+		// ATTENTION : la reference rendue n'est valable que jusqu'au prochain AddBody (le tableau peut grandir).
+		FBuildingBody& AddBody(int32 X0, int32 Y0, int32 X1, int32 Y1, int32 Floors, EBodyRole Role)
+		{
+			checkf(D.Bodies.Num() < FBuildingDetail::MaxBodies, TEXT("Batiment %d : plus de %d corps"), B.Id, FBuildingDetail::MaxBodies);
+			FBuildingBody& Body = D.Bodies.AddDefaulted_GetRef();
+			Body.X0 = (int16)FMath::Max(X0, 0);
+			Body.Y0 = (int16)FMath::Max(Y0, 0);
+			Body.X1 = (int16)FMath::Min(X1, B.SizeXY.X - 1);
+			Body.Y1 = (int16)FMath::Min(Y1, B.SizeXY.Y - 1);
+			Body.Floors = (int16)Floors;   // tel quel : les gardes (journal, identite) imposent deja >= 1
+			Body.Role = Role;
+			return Body;
+		}
+
 		// Toute boite est rognee a la boite du batiment : la priorite entre batiments reste juste.
 		void Box(int32 X0, int32 Y0, int32 Z0, int32 X1, int32 Y1, int32 Z1, uint8 Mat)
 		{
@@ -566,13 +582,16 @@ namespace
 		const bool bUrban = IsUrbanSettlement(B.SettlementType);
 
 		D.WallThickness = 2;
-		D.bRidgeAlongX = BuildingRidgeAlongX(B);
+		// Couche 1 : un seul corps, qui occupe toute la boite (l'ancienne "boite unique").
+		// Reference valable tant qu'on n'ajoute pas d'autre corps (aucun dans cette fonction).
+		FBuildingBody& Body = C.AddBody(0, 0, SX - 1, SY - 1, B.Floors, EBodyRole::Main);
+		Body.bRidgeAlongX = BuildingRidgeAlongX(B);
 		// Croupe : surtout a la campagne ; la ville aligne ses pignons.
-		D.Roof = (C.Rand01() < (bUrban ? 0.1f : 0.35f)) ? ERoofStyle::Hip : ERoofStyle::Gable;
+		Body.Roof = (C.Rand01() < (bUrban ? 0.1f : 0.35f)) ? ERoofStyle::Hip : ERoofStyle::Gable;
 		// Debords : 30 cm cote egouts, 20 cm en rive de pignon (le toit depasse aussi du pignon).
-		const int16 Eave = 3, Verge = (D.Roof == ERoofStyle::Hip) ? 3 : 2;
-		if (D.bRidgeAlongX) { D.InY0 = D.InY1 = Eave; D.InX0 = D.InX1 = Verge; }
-		else                { D.InX0 = D.InX1 = Eave; D.InY0 = D.InY1 = Verge; }
+		const int16 Eave = 3, Verge = (Body.Roof == ERoofStyle::Hip) ? 3 : 2;
+		if (Body.bRidgeAlongX) { Body.InY0 = Body.InY1 = Eave; Body.InX0 = Body.InX1 = Verge; }
+		else                   { Body.InX0 = Body.InX1 = Eave; Body.InY0 = Body.InY1 = Verge; }
 		ResolveLook(C);
 
 		// Encorbellement : marque urbaine, uniquement sur des etages a pans de bois.
@@ -580,8 +599,8 @@ namespace
 		const float JettyChance = bUrban ? 0.8f : 0.25f;
 		if (B.Floors >= 2 && D.Look.bTimberUpper && T != EBuildingType::Farm && C.Rand01() < JettyChance)
 		{
-			D.JettyFace = (int8)B.Facing;
-			D.JettyDepth = (int16)(3 + (C.Rand() & 1u));
+			Body.JettyFace = (int8)B.Facing;
+			Body.JettyDepth = (int16)(3 + (C.Rand() & 1u));
 		}
 		D.Framing = (EFramingStyle)(C.Rand() % 3u);
 
@@ -608,7 +627,7 @@ namespace
 		}
 
 		int32 X0, Y0, X1, Y1;
-		DetailWallRect(B, D, 0, X0, Y0, X1, Y1);
+		BodyWallRect(Body, 0, X0, Y0, X1, Y1);
 		const int32 Tk = D.WallThickness;
 		const int32 CX0 = X0 + Tk, CY0 = Y0 + Tk, CX1 = X1 - Tk, CY1 = Y1 - Tk;
 		if (CX1 - CX0 < 20 || CY1 - CY0 < 20) return;   // trop petit : coque seule (deja habillee)
@@ -626,8 +645,8 @@ namespace
 		// ---- 1) Escaliers (et comble, si la hauteur sous toit le permet) ----
 		bool bAttic = false;
 		FStairPlan Stairs;
-		const bool bRidgeAlongL = (D.bRidgeAlongX == bLongX);
-		if (D.Roof == ERoofStyle::Gable && bRidgeAlongL)
+		const bool bRidgeAlongL = (Body.bRidgeAlongX == bLongX);
+		if (Body.Roof == ERoofStyle::Gable && bRidgeAlongL)
 		{
 			Stairs = PlanStairs(B, L0, L1, S0, S1, B.Floors - 1, true);
 			if (Stairs.bValid)
@@ -635,8 +654,8 @@ namespace
 				// Hauteur libre au-dessus de la tremie du comble : Surf - 3 (toit de 3 vox) >= 20 vox.
 				const FIntRect H = StairHoleRect(Ax, Stairs, B.Floors - 1);
 				const int32 Worst = FMath::Min(
-					FMath::Min(DetailRoofSurf(B, D, H.Min.X, H.Min.Y), DetailRoofSurf(B, D, H.Max.X, H.Min.Y)),
-					FMath::Min(DetailRoofSurf(B, D, H.Min.X, H.Max.Y), DetailRoofSurf(B, D, H.Max.X, H.Max.Y)));
+					FMath::Min(BodyRoofSurf(Body, H.Min.X, H.Min.Y), BodyRoofSurf(Body, H.Max.X, H.Min.Y)),
+					FMath::Min(BodyRoofSurf(Body, H.Min.X, H.Max.Y), BodyRoofSurf(Body, H.Max.X, H.Max.Y)));
 				bAttic = Worst >= 23;
 			}
 		}
@@ -674,8 +693,8 @@ namespace
 			D.ChimX1 = (int16)Ch.Max.X; D.ChimY1 = (int16)Ch.Max.Y;
 			// Sommet : 6 vox au-dessus du point de toit le PLUS HAUT de son emprise.
 			const int32 RoofMax = FMath::Max(
-				FMath::Max(DetailRoofSurf(B, D, Ch.Min.X, Ch.Min.Y), DetailRoofSurf(B, D, Ch.Max.X, Ch.Min.Y)),
-				FMath::Max(DetailRoofSurf(B, D, Ch.Min.X, Ch.Max.Y), DetailRoofSurf(B, D, Ch.Max.X, Ch.Max.Y)));
+				FMath::Max(BodyRoofSurf(Body, Ch.Min.X, Ch.Min.Y), BodyRoofSurf(Body, Ch.Max.X, Ch.Min.Y)),
+				FMath::Max(BodyRoofSurf(Body, Ch.Min.X, Ch.Max.Y), BodyRoofSurf(Body, Ch.Max.X, Ch.Max.Y)));
 			const int32 TopLZ = FSettlementPlan::GetTopZ(B) - B.BaseZ;
 			D.ChimTopLZ = (int16)FMath::Min(WallTopLZ + RoofMax + FSettlementPlan::ChimneyExtraVox, TopLZ);
 
@@ -847,15 +866,17 @@ namespace
 		const bool bLongX = SX >= SY;
 
 		D.WallThickness = 6;
-		D.bButtresses = true;
-		D.Roof = ERoofStyle::Gable;
-		D.bRidgeAlongX = BuildingRidgeAlongX(B);
-		if (D.bRidgeAlongX) { D.InY0 = D.InY1 = 6; }   // contreforts le long des egouts
-		else                { D.InX0 = D.InX1 = 6; }
+		// Couche 1 : la nef, un seul corps sur toute la boite (le clocher est un batiment Tower a part).
+		FBuildingBody& Nave = C.AddBody(0, 0, SX - 1, SY - 1, B.Floors, EBodyRole::Main);
+		Nave.bButtresses = true;
+		Nave.Roof = ERoofStyle::Gable;
+		Nave.bRidgeAlongX = BuildingRidgeAlongX(B);
+		if (Nave.bRidgeAlongX) { Nave.InY0 = Nave.InY1 = 6; }   // contreforts le long des egouts
+		else                   { Nave.InX0 = Nave.InX1 = 6; }
 		ResolveLook(C);
 
 		int32 X0, Y0, X1, Y1;
-		DetailWallRect(B, D, 0, X0, Y0, X1, Y1);
+		BodyWallRect(Nave, 0, X0, Y0, X1, Y1);
 		const int32 Tk = D.WallThickness;
 		const int32 CX0 = X0 + Tk, CY0 = Y0 + Tk, CX1 = X1 - Tk, CY1 = Y1 - Tk;
 		if (CX1 - CX0 < 30 || CY1 - CY0 < 20) return;
@@ -899,7 +920,7 @@ namespace
 		const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
 		const int32 FH = FMath::Max(B.FloorHeightVox, 2);
 		D.WallThickness = 12;
-		D.bRidgeAlongX = SX >= SY;
+		// Aucun corps : le donjon est rendu par VoxTower (terrasse crenelee, pas de toit).
 		ResolveLook(C);
 
 		const int32 Tk = D.WallThickness;
@@ -943,8 +964,10 @@ namespace
 	void BuildHall(FCtx& C)
 	{
 		const FBuildingDesc& B = C.B;
-		C.D.Roof = ERoofStyle::Hip;
-		C.D.bRidgeAlongX = BuildingRidgeAlongX(B);
+		// Couche 1 : un seul corps, toit a croupe sur toute la boite, sans retrait (les poteaux sont au bord).
+		FBuildingBody& HallBody = C.AddBody(0, 0, B.SizeXY.X - 1, B.SizeXY.Y - 1, B.Floors, EBodyRole::Main);
+		HallBody.Roof = ERoofStyle::Hip;
+		HallBody.bRidgeAlongX = BuildingRidgeAlongX(B);
 		ResolveLook(C);
 		FRoom R;
 		R.Floor = 0;
@@ -977,6 +1000,22 @@ FBuildingDetailPtr BuildBuildingDetail(const FBuildingDesc& B, const FSettlement
 	default:
 		BuildHouse(C);
 		break;
+	}
+
+	// Regles des corps, verifiees en developpement (ensure : un message, une fois, sans arreter le jeu).
+	// Un corps hors de la boite ou plus haut que GetTopZ serait coupe SANS AUCUN message :
+	// ApplyToVolume, MaterialAt, IntersectsBox et RegenerateVoxelBox s'arretent tous a la boite du desc.
+	{
+		const int32 FH = FMath::Max(B.FloorHeightVox, 1);
+		const int32 TopLZ = FSettlementPlan::GetTopZ(B) - B.BaseZ;
+		for (const FBuildingBody& Body : D->Bodies)
+		{
+			ensureMsgf(Body.X0 >= 0 && Body.Y0 >= 0 && Body.X1 < B.SizeXY.X && Body.Y1 < B.SizeXY.Y && Body.X0 <= Body.X1 && Body.Y0 <= Body.Y1,
+				TEXT("Batiment %d : corps (%d,%d)-(%d,%d) hors de la boite %dx%d"), B.Id, Body.X0, Body.Y0, Body.X1, Body.Y1, B.SizeXY.X, B.SizeXY.Y);
+			ensureMsgf(Body.Floors * FH + BodyRoofRise(Body) <= TopLZ,
+				TEXT("Batiment %d : faitage d'un corps a %d vox, au-dessus de GetTopZ (%d vox) : il serait coupe"),
+				B.Id, Body.Floors * FH + BodyRoofRise(Body), TopLZ);
+		}
 	}
 	return D;
 }
