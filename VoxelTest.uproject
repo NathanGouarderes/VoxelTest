@@ -37,6 +37,11 @@
 			"Type": "Runtime", 
 			"LoadingPhase": "Default"
 		},
+		{
+			"Name": "VoxelWeatherModule",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
 	],
 	"Plugins": [
 		{
