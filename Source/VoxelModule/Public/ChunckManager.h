@@ -21,6 +21,7 @@
 #include "Structs/FVoxelEditJournal.h"
 #include "Structs/FClipmapDesiredBuilder.h"
 #include "Structs/FClipmapChunkGen.h"
+#include "World/FWorldMapBuilder.h"   // FWorldMap, FWorldMapParams, FWorldMapBuildReport (mission terrain)
 #include "Structs/FVoxelBrushIndex.h"
 #include "Structs/FTerrainZoneJournal.h"
 #include "Structs/FRiverGenerator.h"
@@ -354,6 +355,32 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Voxel | World")
 	int32 MasterWorldSeed = 1338;
+
+	// --- Carte du monde (mission terrain). Phase 1 : conteneur, cache, somme ; le terrain ne la lit pas encore.
+	//     Pas encore copiee dans FChunkGenJob : aucun worker ne la lit. Elle le sera en phase 6.
+	UPROPERTY(EditAnywhere, Category = "Voxel | Carte du monde")
+	FWorldMapParams WorldMapParams;
+
+	/** Immuable une fois publiee : les workers la liront sans verrou. Nulle tant que le calcul n'est pas fini. */
+	FWorldMapPtr WorldMap;
+	FWorldMapBuildReport WorldMapReport;   // dernier chargement ou calcul (WorldMap.Info)
+	uint32 WorldMapChecksum = 0;           // somme de la carte LOCALE
+	bool bWorldMapBuildInFlight = false;
+
+	// Somme de la carte du SERVEUR. Chaque client la compare a la sienne (meme principe que les villes).
+	UPROPERTY(ReplicatedUsing = OnRep_ServerWorldMapChecksum)
+	uint32 ServerWorldMapChecksum = 0;
+
+	UFUNCTION()
+	void OnRep_ServerWorldMapChecksum();
+	void CheckWorldMapChecksum();
+	/** Lance le calcul (ou la lecture du cache) sur un worker ; OnWorldMapReady publie au game thread. */
+	void StartWorldMapBuild(bool bForceRebuild);
+	void OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildReport& Report);
+	/** Client dont la somme differe : chemin du telechargement (PAS ENCORE IMPLEMENTE, voir le .cpp). */
+	void RequestWorldMapFromServer();
+	void WorldMapInfo();                                 // commande WorldMap.Info
+	void WorldMapExportPng(const FString& FieldName);    // commande WorldMap.Export
 	double FillStartTime = 0.0;
 	bool   bFillLogged = false;
 	UPROPERTY(EditAnywhere, Category = "Voxel | Debug")

@@ -181,6 +181,9 @@ void AChunckManager::BeginPlay()
 
 
     TerrainGenerator.SetConfig(TerrainConfig);
+    // Carte du monde (mission terrain) : lue du cache ou calculee sur un worker, publiee au game thread.
+    // Phase 1 : le terrain ne la lit pas encore, elle n'a donc aucun effet visible.
+    StartWorldMapBuild(/*bForceRebuild*/ false);
     // Rivieres de la generation du monde : meme calcul sur le serveur et chaque client (aucune replication).
     // Version SYNCHRONE : la phase 8.B du cours la deplace sur un worker (a ecrire par toi).
     if (bGenerateRivers)
@@ -1442,6 +1445,7 @@ bool AChunckManager::ResolveVoxelWorldIfNeeded()
 void AChunckManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);    // garde les proprietes repliquees d'AActor
+    DOREPLIFETIME(AChunckManager, ServerWorldMapChecksum);  // somme de la carte du monde, comparee par chaque client
     DOREPLIFETIME(AChunckManager, EditJournal);             // le journal est envoye a tous les clients
     DOREPLIFETIME(AChunckManager, ZoneJournal);             // zones d'influence nees en jeu
 }

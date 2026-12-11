@@ -11,7 +11,8 @@ public class VoxelModule : ModuleRules
             {
                 "Core",                  // ← OBLIGATOIRE pour Misc/PlatformMisc.h
                 "CoreUObject",
-                "Engine"
+                "Engine",
+                "ImageWrapper"           // export PNG de la carte du monde (WorldMap.Export)
             }
         );
 
