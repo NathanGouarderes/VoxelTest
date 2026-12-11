@@ -1,5 +1,6 @@
 #include "World/FWorldMapBuilder.h"
 
+#include "World/FWorldMapClimate.h"
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 
@@ -190,6 +191,7 @@ uint32 FWorldMapBuilder::ComputeInputFingerprint(const FWorldMapParams& Params)
     // de chaque phase, enchaines dans l'ordre des phases. Les phases suivantes ajouteront ici leurs reglages.
     uint32 Crc = WorldMapBuild::HashReflectedStruct(FWorldMapTectonicParams::StaticStruct(), &Params.Tectonics, 0);
     Crc = WorldMapBuild::HashReflectedStruct(FWorldMapHydrologyParams::StaticStruct(), &Params.Hydrology, Crc);
+    Crc = WorldMapBuild::HashReflectedStruct(FWorldMapClimateParams::StaticStruct(), &Params.Climate, Crc);
     return Crc;
 }
 
@@ -237,6 +239,7 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
                 // Pas de calcul : seules les statistiques lues dans les champs (surface, extremes) sont disponibles.
                 FWorldMapTectonics::ComputeFieldStats(OutMap, Report.Tectonics);
                 FWorldMapHydrology::ComputeFieldStats(OutMap, Report.Hydrology);
+                FWorldMapClimate::ComputeFieldStats(OutMap, Report.Hydrology, Report.Climate);
                 Report.TotalMs = (FPlatformTime::Seconds() - T0) * 1000.0;
                 return true;
             }
@@ -269,10 +272,16 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
             Report.Message += TEXT(" ; tectonique impossible : ") + Error;
             return false;
         }
-        // Phase 3 : erosion du relief des terres, ecoulement, lacs, bassins. Les phases suivantes s'enchaineront ici.
+        // Phase 3 : erosion du relief des terres, ecoulement, lacs, bassins.
         if (!FWorldMapHydrology::Build(OutMap, Report.Hydrology, Error))
         {
             Report.Message += TEXT(" ; hydrologie impossible : ") + Error;
+            return false;
+        }
+        // Phase 4 : climat sur le relief erode, puis vrai debit et ancienne glaciation. Les phases suivantes s'enchaineront ici.
+        if (!FWorldMapClimate::Build(OutMap, Report.Hydrology, Report.Climate, Error))
+        {
+            Report.Message += TEXT(" ; climat impossible : ") + Error;
             return false;
         }
         // Les statistiques de la phase 2 (surface, sommets) decrivent maintenant le relief erode.

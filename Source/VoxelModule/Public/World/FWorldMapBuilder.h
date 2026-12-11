@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "World/FWorldMap.h"
+#include "World/FWorldMapClimate.h"
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 
@@ -24,6 +25,7 @@ struct FWorldMapBuildReport
     uint32 Checksum = 0;
     FWorldMapTectonicReport Tectonics;   // phase 2 : bilan (complet apres un calcul, statistiques seules apres le cache)
     FWorldMapHydrologyReport Hydrology;  // phase 3 : idem
+    FWorldMapClimateReport Climate;      // phase 4 : idem
 };
 
 /**

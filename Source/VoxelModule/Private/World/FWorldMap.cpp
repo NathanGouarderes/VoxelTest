@@ -32,12 +32,14 @@ static const FWorldMapFieldInfo GWorldMapFieldInfos[] =
     { TEXT("ClimateZone"),   EWorldMapGrid::Macro,  1, false, 0,    EWorldMapFieldKind::Category },
     { TEXT("Height"),        EWorldMapGrid::Relief, 2, true,  0,    EWorldMapFieldKind::Altitude },
     { TEXT("FlowDir"),       EWorldMapGrid::Relief, 1, false, 0xFF, EWorldMapFieldKind::Category },
-    { TEXT("Discharge"),     EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Scalar   },
+    { TEXT("DrainageArea"),  EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Scalar   },
     { TEXT("LakeId"),        EWorldMapGrid::Relief, 2, false, 0,    EWorldMapFieldKind::Category },
     { TEXT("Rock"),          EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Category },
     { TEXT("SoilDepth"),     EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Scalar   },
     { TEXT("SpecialRelief"), EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Category },
     { TEXT("Basin"),         EWorldMapGrid::Relief, 2, false, 0,    EWorldMapFieldKind::Category },
+    { TEXT("TemperatureRange"), EWorldMapGrid::Macro, 1, false, 0,  EWorldMapFieldKind::Scalar   },
+    { TEXT("Discharge"),     EWorldMapGrid::Relief, 1, false, 0,    EWorldMapFieldKind::Scalar   },
 };
 static_assert(UE_ARRAY_COUNT(GWorldMapFieldInfos) == (int32)EWorldMapField::Count,
     "GWorldMapFieldInfos doit avoir une ligne par valeur d'EWorldMapField, dans le meme ordre");

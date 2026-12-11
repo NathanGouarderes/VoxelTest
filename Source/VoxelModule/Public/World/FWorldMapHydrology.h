@@ -79,7 +79,7 @@ struct FWorldMapHydrologyReport
 struct VOXELMODULE_API FWorldMapHydrology
 {
     /**
-     * Erode le relief des terres (Height), puis remplit FlowDir, Discharge, LakeId et Basin.
+     * Erode le relief des terres (Height), puis remplit FlowDir, DrainageArea, LakeId et Basin.
      * Lit Uplift (grille macro). Map doit sortir de la phase 2. Faux (OutError) si la carte n'a pas de terre.
      */
     static bool Build(FWorldMap& Map, FWorldMapHydrologyReport& OutReport, FString& OutError);

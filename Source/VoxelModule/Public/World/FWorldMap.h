@@ -24,6 +24,7 @@
  * Phase 2 : tectonique (plaques, soulevement, failles, volcanisme), contour de l'ile et bathymetrie
  *           (FWorldMapTectonics).
  * Phase 3 : soulevement et erosion fluviale, ecoulement, bassins versants, rivieres et lacs (FWorldMapHydrology).
+ * Phase 4 : climat (temperature, vent, pluie, zones), ancienne glaciation et vrai debit des rivieres (FWorldMapClimate).
  * Le terrain ne lit pas encore la carte (phase 6).
  */
 
@@ -33,8 +34,10 @@
  *   1 = phase 1 : relief provisoire copie de FTerrainGenerator::ComputeNaturalHeight, autres champs vides.
  *   2 = phase 2 : tectonique, contour de l'ile, bathymetrie ; la carte ne depend plus du generateur actuel.
  *   3 = phase 3 : erosion du relief des terres, ecoulement, debit, lacs ; nouveau champ Basin.
+ *   4 = phase 4 : climat (temperature, vent, pluie, zones, ancienne glaciation) ; l'ancien champ Discharge
+ *       (surface drainee) s'appelle DrainageArea ; nouveaux champs TemperatureRange et Discharge (vrai debit).
  */
-constexpr uint32 WorldMapGeneratorVersion = 3;
+constexpr uint32 WorldMapGeneratorVersion = 4;
 
 /** Hauteur stockee : 1 unite = 25 cm. Un int16 couvre donc -8,19 km a +8,19 km. */
 constexpr int32 WorldMapHeightUnitCm = 25;
@@ -46,6 +49,30 @@ enum class EWorldMapCrust : uint8
     Continental = 1,    // croute continentale ordinaire : granite, gneiss, sediments
     VolcanicArc = 2,    // arc volcanique au-dessus d'une subduction : andesite
     Rift = 3,           // continent etire et aminci, en train de se dechirer : basalte, fosse d'effondrement
+};
+
+/**
+ * Zone climatique (champ ClimateZone) : classification de Koppen simplifiee. Valeurs ENREGISTREES : ajouter a la fin.
+ * Ordre des tests (comme Koppen) : polaire (E), puis sec (B), puis tropical (A), tempere (C), continental (D).
+ */
+enum class EWorldMapClimate : uint8
+{
+    None = 0,               // mer
+    TropicalRainforest = 1, // Af : mois le plus froid >= 18 C, tres humide
+    TropicalSavanna = 2,    // Aw : mois le plus froid >= 18 C, moins humide
+    HotDesert = 3,          // BWh
+    ColdDesert = 4,         // BWk
+    HotSteppe = 5,          // BSh
+    ColdSteppe = 6,         // BSk
+    Mediterranean = 7,      // Cs : tempere a ete sec (approche : voir FWorldMapClimate.cpp)
+    HumidSubtropical = 8,   // Cfa : tempere, ete chaud (mois le plus chaud >= 22 C)
+    Oceanic = 9,            // Cfb : tempere, ete doux
+    HotContinental = 10,    // Dfa : mois le plus froid < 0 C, ete chaud
+    Continental = 11,       // Dfb : mois le plus froid < 0 C, ete doux
+    Subarctic = 12,         // Dfc : ete court (mois le plus chaud < 15 C)
+    Tundra = 13,            // ET : mois le plus chaud entre 0 et 10 C (en montagne : pelouses alpines, rocaille)
+    IceCap = 14,            // EF : mois le plus chaud < 0 C : glaciers actuels
+    Count
 };
 
 /** Drapeaux du champ Faults (combinables). Valeurs ENREGISTREES : ne jamais changer un bit existant. */
@@ -265,6 +292,91 @@ struct VOXELMODULE_API FWorldMapHydrologyParams
     int32 RiverMinAreaKm2 = 100;
 };
 
+/**
+ * Reglages du climat (phase 4). TOUS ENTIERS, comme les phases precedentes.
+ *
+ * Climat ANNUEL moyen d'aujourd'hui (la meteo du jour sera calculee par la mission meteo, a partir de ces champs),
+ * plus le climat du dernier maximum glaciaire pour l'ancienne glaciation. Les references sont dans FWorldMapClimate.h.
+ */
+USTRUCT()
+struct VOXELMODULE_API FWorldMapClimateParams
+{
+    GENERATED_BODY()
+
+    /**
+     * Latitude du centre du monde, en centiemes de degre (+ = nord). +Y = nord, 111,32 km par degre.
+     * DOIT rester egale a AWorldClock::CenterLatitudeDeg (soleil et saisons) tant que l'horloge ne lit pas la carte.
+     */
+    UPROPERTY(EditAnywhere, Category = "Climat", meta = (ClampMin = "-8900", ClampMax = "8900"))
+    int32 CenterLatitudeCentiDeg = 4500;
+
+    /** Decalage de toutes les temperatures (centiemes de degre) : monde plus chaud ou plus froid. */
+    UPROPERTY(EditAnywhere, Category = "Climat")
+    int32 TemperatureOffsetCentiC = 0;
+
+    /** Refroidissement avec l'altitude, en centiemes de degre par km (6,5 C/km : atmosphere standard). */
+    UPROPERTY(EditAnywhere, Category = "Climat", meta = (ClampMin = "0"))
+    int32 LapseRateCentiCPerKm = 650;
+
+    /** Distance parcourue sur terre par le vent pour un climat pleinement continental (grands ecarts ete-hiver), en km (Siberie : plusieurs milliers). */
+    UPROPERTY(EditAnywhere, Category = "Climat", meta = (ClampMin = "1"))
+    int32 ContinentalityKm = 2500;
+
+    /** Ecart maximal de la direction du vent autour du regime de sa latitude, en degres (bruit lent). */
+    UPROPERTY(EditAnywhere, Category = "Vent", meta = (ClampMin = "0", ClampMax = "90"))
+    int32 WindNoiseDeg = 25;
+
+    /** Taille des variations de direction du vent, en km. */
+    UPROPERTY(EditAnywhere, Category = "Vent", meta = (ClampMin = "10"))
+    int32 WindNoisePeriodKm = 500;
+
+    /** Pluie de fond sur terrain plat, air sature, aux latitudes moyennes (mm/an). Multipliee par un profil de latitude. */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "0"))
+    int32 BackgroundPrecipMm = 850;
+
+    /** Pluie orographique : mm/an ajoutes par pour cent de pente montante face au vent (air sature). */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "0"))
+    int32 OrographicMmPerPct = 500;
+
+    /** Pente montante au-dela de laquelle la pluie orographique n'augmente plus (%). */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "1"))
+    int32 OrographicMaxSlopePct = 6;
+
+    /** Ombre pluviometrique : baisse de la pluie de fond (%) par pour cent de pente descendante (air qui descend et se rechauffe). */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "0"))
+    int32 LeeDryingPctPerPct = 20;
+
+    /** Distance sur terre (km) au bout de laquelle la pluie de fond a vide l'air de son humidite (l'evaporation des terres rend une part de la pluie : distance longue). */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "10"))
+    int32 MoistureRangeKm = 1200;
+
+    /** Distance au-dessus de la mer (km) pour que l'air reprenne l'essentiel de son humidite. */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "10"))
+    int32 SeaRechargeKm = 250;
+
+    /** Lissage du relief vu par le vent (km) : la pluie orographique suit les grandes pentes, pas chaque colline. */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "0"))
+    int32 OrographicSmoothingKm = 8;
+
+    /** Longueur maximale de la remontee du vent pour chaque point (km), et pas de cette remontee (m). */
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "10"))
+    int32 MaxTraceKm = 500;
+    UPROPERTY(EditAnywhere, Category = "Pluie", meta = (ClampMin = "250"))
+    int32 TraceStepM = 2000;
+
+    /** Refroidissement du dernier maximum glaciaire au centre du monde (centiemes de degre ; environ 6 a 8 C en Europe). */
+    UPROPERTY(EditAnywhere, Category = "Glaciation", meta = (ClampMin = "0"))
+    int32 GlacialCoolingCentiC = 800;
+
+    /** Refroidissement glaciaire supplementaire par degre de latitude vers le pole (centiemes de degre) : les glaces venaient du nord. */
+    UPROPERTY(EditAnywhere, Category = "Glaciation", meta = (ClampMin = "0"))
+    int32 GlacialCoolingPerDegCentiC = 60;
+
+    /** Fonte d'un glacier sous sa ligne d'equilibre, relative a l'accumulation au-dessus (%) : plus haut = langues plus courtes. */
+    UPROPERTY(EditAnywhere, Category = "Glaciation", meta = (ClampMin = "10"))
+    int32 AblationPct = 250;
+};
+
 /** Reglages de la carte, editables dans le panneau Details de l'AChunckManager. */
 USTRUCT()
 struct VOXELMODULE_API FWorldMapParams
@@ -298,6 +410,10 @@ struct VOXELMODULE_API FWorldMapParams
     /** Erosion, rivieres et lacs (phase 3). */
     UPROPERTY(EditAnywhere, Category = "Carte du monde")
     FWorldMapHydrologyParams Hydrology;
+
+    /** Climat et ancienne glaciation (phase 4). */
+    UPROPERTY(EditAnywhere, Category = "Carte du monde")
+    FWorldMapClimateParams Climate;
 };
 
 /**
@@ -314,6 +430,7 @@ namespace WorldMapFlow
     /**
      * Surface drainee (en cases) -> code 8 bits : 8 x partie entiere de log2, plus 3 bits de mantisse.
      * Monotone, exact en entiers, environ 9 % de precision ; 255 = 2^31 cases, bien au-dela de toute ile.
+     * Le champ Discharge (phase 4) utilise le MEME codage pour un debit en litres par seconde.
      */
     inline uint8 EncodeAreaCells(int64 Cells)
     {
@@ -361,20 +478,23 @@ enum class EWorldMapField : uint8
     Volcanism,       // uint8  : intensite volcanique 0..255 (phase 2)
     Temperature,     // int16  : temperature moyenne annuelle au niveau du sol, en 0,01 degre C (phase 4)
     Precipitation,   // uint16 : precipitations, en mm/an (phase 4)
-    WindDir,         // uint8  : direction du vent dominant, 256 = un tour (phase 4)
+    WindDir,         // uint8  : direction VERS laquelle souffle le vent dominant, 256 = un tour, 0 = est, sens inverse des aiguilles d'une montre (phase 4)
     WindSpeed,       // uint8  : vitesse du vent dominant, en 0,25 m/s (phase 4)
-    Glaciation,      // uint8  : intensite de l'ancienne glaciation 0..255 (phase 4)
+    Glaciation,      // uint8  : epaisseur relative de la glace du dernier maximum glaciaire (racine du flux), 0 = jamais englace (phase 4)
     Country,         // uint8  : pays, 0 = aucun (mer) (phase 9)
-    ClimateZone,     // uint8  : zone climatique (phase 4)
+    ClimateZone,     // uint8  : zone climatique EWorldMapClimate (phase 4)
     // ---- Grille de relief ----
     Height,          // int16  : altitude du sol (fond des lacs compris), en unites de 25 cm (WorldMapHeightUnitCm)
     FlowDir,         // uint8  : direction d'ecoulement D8 vers la case aval (WorldMapFlow), 255 = aucune / mer (phase 3)
-    Discharge,       // uint8  : surface drainee, code logarithmique (WorldMapFlow::DecodeAreaCells) (phase 3)
+    DrainageArea,    // uint8  : surface drainee en cases, code logarithmique (WorldMapFlow::DecodeAreaCells) (phase 3)
     LakeId,          // uint16 : lac, 0 = aucun ; 1 = le plus grand (phase 3)
     Rock,            // uint8  : type de roche (phase 5)
     SoilDepth,       // uint8  : epaisseur de sol et d'alterite, en 10 cm (phase 5)
     SpecialRelief,   // uint8  : drapeaux karst, canyon, delta, fjord, falaise (phase 7)
     Basin,           // uint16 : bassin versant, 0 = mer ; 1 = le plus grand ; 65535 = petits bassins cotiers au-dela (phase 3)
+    // ---- Ajouts de la phase 4 (a la fin, voir plus haut) ----
+    TemperatureRange,// uint8  (macro)  : ecart annuel, mois le plus chaud - mois le plus froid, en 0,25 degre C (phase 4)
+    Discharge,       // uint8  (relief) : debit moyen annuel en litres par seconde, code logarithmique (WorldMapFlow) (phase 4)
     Count
 };
 

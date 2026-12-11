@@ -565,7 +565,7 @@ bool FWorldMapHydrology::Build(FWorldMap& Map, FWorldMapHydrologyReport& OutRepo
     Accumulate(G, Dir, Order, Count, Area);
 
     uint8* FlowData = Map.GetMutableFieldData(EWorldMapField::FlowDir);
-    uint8* DischargeData = Map.GetMutableFieldData(EWorldMapField::Discharge);
+    uint8* AreaData = Map.GetMutableFieldData(EWorldMapField::DrainageArea);
     uint8* BasinData = Map.GetMutableFieldData(EWorldMapField::Basin);
 
     // Embouchures (cases dont l'aval est la mer), de la plus grande surface drainee a la plus petite.
@@ -655,7 +655,7 @@ bool FWorldMapHydrology::Build(FWorldMap& Map, FWorldMapHydrologyReport& OutRepo
         const int64 Global = G.GlobalIndex(L);
         Write16(HeightData, Global, (int32)FloorDiv(SeaLevelMm + H[L], UnitMm));
         FlowData[Global] = (uint8)(Dir[L] & DirMask);
-        DischargeData[Global] = WorldMapFlow::EncodeAreaCells(Area[L]);
+        AreaData[Global] = WorldMapFlow::EncodeAreaCells(Area[L]);
         MaxAfter = FMath::Max(MaxAfter, H[L]);
     }
     OutReport.MaxHeightAfterM = MaxAfter / 1000;
@@ -675,7 +675,7 @@ void FWorldMapHydrology::ComputeFieldStats(const FWorldMap& Map, FWorldMapHydrol
     const int64 SeaLevelCm = (int64)Map.GetSeaLevelVox() * Map.GetVoxelSizeCm();
     const uint8* HeightData = Map.GetFieldData(EWorldMapField::Height);
     const uint8* FlowData = Map.GetFieldData(EWorldMapField::FlowDir);
-    const uint8* DischargeData = Map.GetFieldData(EWorldMapField::Discharge);
+    const uint8* AreaData = Map.GetFieldData(EWorldMapField::DrainageArea);
     const uint8* LakeData = Map.GetFieldData(EWorldMapField::LakeId);
     const uint8* BasinData = Map.GetFieldData(EWorldMapField::Basin);
 
@@ -695,7 +695,7 @@ void FWorldMapHydrology::ComputeFieldStats(const FWorldMap& Map, FWorldMapHydrol
             continue;
         }
         ++LandCells;
-        RiverCells += DischargeData[Idx] >= RiverCode ? 1 : 0;
+        RiverCells += AreaData[Idx] >= RiverCode ? 1 : 0;
         const uint32 Lake = ReadU16(LakeData, Idx);
         LakeCells += Lake != 0 ? 1 : 0;
         MaxLake = FMath::Max(MaxLake, Lake);

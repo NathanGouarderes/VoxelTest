@@ -1,4 +1,4 @@
-// Carte du monde (mission terrain, phases 1 a 3) : construction, publication, somme de controle, commandes de debug.
+// Carte du monde (mission terrain, phases 1 a 4) : construction, publication, somme de controle, commandes de debug.
 // Fichier separe de ChunckManager.cpp, comme ChunckManagerRivers.cpp : ce sont des fonctions MEMBRES
 // de AChunckManager, definies ici pour ne pas alourdir le coeur du manager.
 // Le terrain NE LIT PAS encore la carte : rien ici n'est sur le chemin de generation des chunks.
@@ -6,6 +6,7 @@
 #include "ChunckManager.h"
 #include "World/FWorldMap.h"
 #include "World/FWorldMapBuilder.h"
+#include "World/FWorldMapClimate.h"
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
@@ -76,6 +77,54 @@ namespace WorldMapDebug
         }
     }
 
+    /** Une ligne de bilan de la phase 4 (climat, glaciation, debit, temps). */
+    void LogClimateSummary(const TCHAR* Role, const FWorldMapClimateReport& R, int32 MacroCellM)
+    {
+        const double CellKm2 = (double)MacroCellM * MacroCellM / 1.0e6;
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : climat des terres %.1f C (%.1f .. %.1f), pluie %d mm/an (%d .. %d), anciennement englace %.0f km2 (%.0f au bord de la mer), plus fort debit %.0f m3/s, %d lacs fermes"),
+            Role, R.MeanTempCentiC / 100.0, R.MinTempCentiC / 100.0, R.MaxTempCentiC / 100.0, R.MeanPrecipMm, R.MinPrecipMm, R.MaxPrecipMm,
+            R.GlaciatedCells * CellKm2, R.GlaciatedCoastCells * CellKm2, R.MaxDischargeLs / 1000.0, R.EndorheicLakes);
+        if (R.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : climat calcule en %.0f ms (champs %.0f, pluie %.0f, debit et glaciers %.0f)"),
+                Role, R.FieldsMs + R.PrecipMs + R.ReliefMs, R.FieldsMs, R.PrecipMs, R.ReliefMs);
+        }
+    }
+
+    /** Nom de la direction (rose a 8 directions) d'un angle WindDir (256 = un tour, 0 = est, sens trigonometrique). */
+    const TCHAR* CompassName(int32 Angle256)
+    {
+        static const TCHAR* Names[8] = { TEXT("est"), TEXT("nord-est"), TEXT("nord"), TEXT("nord-ouest"),
+            TEXT("ouest"), TEXT("sud-ouest"), TEXT("sud"), TEXT("sud-est") };
+        return Names[((Angle256 + 16) / 32) & 7];
+    }
+
+    /** WorldMap.Climate : bilan du climat et part des terres dans chaque zone. */
+    void LogClimate(const AChunckManager& Manager)
+    {
+        if (!Manager.WorldMap.IsValid())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | pas de carte"));
+            return;
+        }
+        const FWorldMapParams& P = Manager.WorldMap->GetParams();
+        const FWorldMapClimateReport& R = Manager.WorldMapReport.Climate;
+        const double MacroKm2 = (double)P.MacroCellM * P.MacroCellM / 1.0e6;
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | latitude du centre %.2f degres (de %.2f au sud a %.2f au nord du domaine)"),
+            P.Climate.CenterLatitudeCentiDeg / 100.0,
+            FWorldMapClimate::LatitudeCentiDegAt(P, -(int64)P.DomainSizeKm * 500) / 100.0,
+            FWorldMapClimate::LatitudeCentiDegAt(P, (int64)P.DomainSizeKm * 500) / 100.0);
+        LogClimateSummary(TEXT("climat"), R, P.MacroCellM);
+        for (int32 Z = 1; Z < (int32)EWorldMapClimate::Count; ++Z)
+        {
+            if (R.ZoneCells[Z] > 0)
+            {
+                UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   %-24s %8.0f km2  %5.1f %%"), FWorldMapClimate::ZoneName(Z),
+                    R.ZoneCells[Z] * MacroKm2, R.LandCells > 0 ? 100.0 * R.ZoneCells[Z] / R.LandCells : 0.0);
+            }
+        }
+    }
+
     /** Coordonnee (km, origine au centre du monde) de l'echantillon I de la grille de relief. */
     double ReliefIndexToKm(const FWorldMapParams& P, int32 I)
     {
@@ -100,16 +149,20 @@ namespace WorldMapDebug
         for (int32 K = 0; K < R.Rivers.Num() && K < MaxLines; ++K)
         {
             const FWorldMapRiver& V = R.Rivers[K];
-            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | riviere %d (bassin %d) : %.0f km2 draines, %d km, source (%.1f, %.1f) km -> embouchure (%.1f, %.1f) km"),
-                K + 1, V.BasinId, V.AreaCells * CellKm2, V.LengthM / 1000,
+            const uint8 Flow = (uint8)Manager.WorldMap->GetValue(EWorldMapField::Discharge, V.MouthI, V.MouthJ);
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | riviere %d (bassin %d) : %.0f km2 draines, ~%.1f m3/s, %d km, source (%.1f, %.1f) km -> embouchure (%.1f, %.1f) km"),
+                K + 1, V.BasinId, V.AreaCells * CellKm2, Flow > 0 ? WorldMapFlow::DecodeAreaCells(Flow) / 1000.0 : 0.0, V.LengthM / 1000,
                 ReliefIndexToKm(P, V.SourceI), ReliefIndexToKm(P, V.SourceJ), ReliefIndexToKm(P, V.MouthI), ReliefIndexToKm(P, V.MouthJ));
         }
         for (int32 K = 0; K < R.Lakes.Num() && K < MaxLines; ++K)
         {
             const FWorldMapLake& L = R.Lakes[K];
-            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | lac %d : %.1f km2, surface a %.1f m, profondeur %.0f m, exutoire (%.1f, %.1f) km"),
+            // Debit de sortie (phase 4) : code 0 = au plus 1 litre par seconde, le lac est ferme (l'evaporation l'emporte).
+            const uint8 Out = L.OutletI >= 0 ? (uint8)Manager.WorldMap->GetValue(EWorldMapField::Discharge, L.OutletI, L.OutletJ) : 0;
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | lac %d : %.1f km2, surface a %.1f m, profondeur %.0f m, exutoire (%.1f, %.1f) km, %s"),
                 L.Id, L.Cells * CellKm2, L.LevelCm / 100.0, L.MaxDepthCm / 100.0,
-                ReliefIndexToKm(P, L.OutletI), ReliefIndexToKm(P, L.OutletJ));
+                ReliefIndexToKm(P, L.OutletI), ReliefIndexToKm(P, L.OutletJ),
+                Out > 0 ? *FString::Printf(TEXT("sortie ~%.1f m3/s"), WorldMapFlow::DecodeAreaCells(Out) / 1000.0) : TEXT("ferme (sans ecoulement)"));
         }
     }
 
@@ -254,6 +307,7 @@ void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildRe
         WorldMapDebug::ToMo(Report.MemoryBytes), WorldMapDebug::ToMo(Report.FileBytes), *Report.Message);
     WorldMapDebug::LogTectonicSummary(Role, Report.Tectonics);
     WorldMapDebug::LogHydrologySummary(Role, Report.Hydrology, NewMap.IsValid() ? NewMap->GetParams().ReliefCellM : 250);
+    WorldMapDebug::LogClimateSummary(Role, Report.Climate, NewMap.IsValid() ? NewMap->GetParams().MacroCellM : 1000);
 
     // Second calcul (WorldMap.Rebuild) : meme machine, meme entrees -> la somme DOIT etre la meme.
     if (Previous != 0)
@@ -335,6 +389,7 @@ void AChunckManager::WorldMapInfo()
         WorldMapReport.bFromCache ? TEXT("relue") : TEXT("calculee"), WorldMapReport.TotalMs, *WorldMapReport.CachePath, *WorldMapReport.Message);
     WorldMapDebug::LogTectonicSummary(Role, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
     WorldMapDebug::LogHydrologySummary(Role, WorldMapReport.Hydrology, Map.GetParams().ReliefCellM);
+    WorldMapDebug::LogClimateSummary(Role, WorldMapReport.Climate, Map.GetParams().MacroCellM);
 
     // Au point du joueur : la carte (interpolee) contre le generateur actuel. Depuis la phase 2, ce sont deux
     // mondes differents (le terrain ne lira la carte qu'en phase 6) : l'ecart n'est qu'une information.
@@ -373,7 +428,20 @@ void AChunckManager::WorldMapInfo()
         (Faults & WorldMapFaultFlags::Transform) ? TEXT(" decrochement") : TEXT(""),
         (Faults & WorldMapFaultFlags::Subduction) ? TEXT(" subduction") : TEXT(""));
 
-    // Hydrologie au plus proche echantillon de relief : surface drainee, lac, bassin, chemin de l'eau jusqu'a la mer.
+    // Climat au plus proche echantillon macro. Le vent est stocke VERS ou il souffle ; on l'annonce d'ou il vient.
+    const int32 Wind = Map.GetValue(EWorldMapField::WindDir, MX, MY);
+    const int32 Zone = Map.GetValue(EWorldMapField::ClimateZone, MX, MY);
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   climat %s : %.1f C en moyenne (ecart ete-hiver %.1f C), %d mm/an, vent de %s (%.0f degres) a %.1f m/s, ancienne glace %d/255, latitude %.2f"),
+        FWorldMapClimate::ZoneName(Zone),
+        Map.GetValue(EWorldMapField::Temperature, MX, MY) / 100.0,
+        Map.GetValue(EWorldMapField::TemperatureRange, MX, MY) * 0.25,
+        Map.GetValue(EWorldMapField::Precipitation, MX, MY),
+        WorldMapDebug::CompassName(Wind + 128), ((Wind + 128) & 255) * 360.0 / 256.0,
+        Map.GetValue(EWorldMapField::WindSpeed, MX, MY) * 0.25,
+        Map.GetValue(EWorldMapField::Glaciation, MX, MY),
+        FWorldMapClimate::LatitudeCentiDegAt(Map.GetParams(), (int64)V.Y * (int64)VoxelSize / 100) / 100.0);
+
+    // Hydrologie au plus proche echantillon de relief : surface drainee, debit, lac, bassin, chemin de l'eau jusqu'a la mer.
     const int32 RX = (int32)Pixel(EWorldMapGrid::Relief, V.X);
     const int32 RY = (int32)Pixel(EWorldMapGrid::Relief, V.Y);
     const int32 Flow = Map.GetValue(EWorldMapField::FlowDir, RX, RY);
@@ -383,11 +451,12 @@ void AChunckManager::WorldMapInfo()
         return;
     }
     const double CellKm2 = (double)Map.GetParams().ReliefCellM * Map.GetParams().ReliefCellM / 1.0e6;
-    const int64 AreaCells = WorldMapFlow::DecodeAreaCells((uint8)Map.GetValue(EWorldMapField::Discharge, RX, RY));
+    const int64 AreaCells = WorldMapFlow::DecodeAreaCells((uint8)Map.GetValue(EWorldMapField::DrainageArea, RX, RY));
     TArray<FIntPoint> Path;
     const int64 ToSeaM = FWorldMapHydrology::TraceDownstream(Map, RX, RY, 100000, Path);
-    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   ecoulement vers %d, surface drainee ~%.2f km2, lac %d, bassin %d, %.1f km jusqu'a la mer (%d cases)"),
-        Flow, AreaCells * CellKm2, Map.GetValue(EWorldMapField::LakeId, RX, RY), Map.GetValue(EWorldMapField::Basin, RX, RY),
+    const uint8 FlowCode = (uint8)Map.GetValue(EWorldMapField::Discharge, RX, RY);
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   ecoulement vers %d, surface drainee ~%.2f km2, debit ~%.3f m3/s, lac %d, bassin %d, %.1f km jusqu'a la mer (%d cases)"),
+        Flow, AreaCells * CellKm2, FlowCode > 0 ? WorldMapFlow::DecodeAreaCells(FlowCode) / 1000.0 : 0.0, Map.GetValue(EWorldMapField::LakeId, RX, RY), Map.GetValue(EWorldMapField::Basin, RX, RY),
         ToSeaM / 1000.0, Path.Num());
 }
 
@@ -488,6 +557,17 @@ static FAutoConsoleCommandWithWorldAndArgs GWorldMapRiversCommand(
             if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
             {
                 WorldMapDebug::LogRivers(*Manager, Args.Num() > 0 ? FMath::Max(1, FCString::Atoi(*Args[0])) : 10);
+            }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GWorldMapClimateCommand(
+    TEXT("WorldMap.Climate"),
+    TEXT("Carte du monde : latitude, temperatures, pluie, ancienne glaciation, et surface de chaque zone climatique."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                WorldMapDebug::LogClimate(*Manager);
             }
         }));
 
