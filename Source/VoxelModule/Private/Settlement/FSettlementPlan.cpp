@@ -1042,10 +1042,15 @@ uint32 FSettlementPlan::ComputeChecksum() const
 		H = SettlementHash::Hash3(H,
 			(uint32)B.Wealth | ((uint32)B.Centrality << 8) | ((uint32)B.IdentityFlags << 16) | ((uint32)B.Style << 24),
 			(uint32)B.Floors ^ ((uint32)B.FloorHeightVox << 8) ^ ((uint32)B.SettlementType << 16) ^ ((uint32)B.BuildStage << 24));
+		// Champs absents jusqu'a la phase 1 de la mission : un ecart sur eux passait inapercu.
+		H = SettlementHash::Hash3(H, (uint32)B.SizeXY.Y ^ ((uint32)B.Facing << 24), (uint32)B.FoundationZ);
+		H = SettlementHash::Hash3(H, B.Seed, (uint32)B.SettlementId ^ ((uint32)B.CivicDistVox << 8));
 		if (Details.IsValidIndex(i) && Details[i].IsValid())
 		{
 			// Les interieurs aussi : un ecart de meubles entre machines se verra.
 			H = SettlementHash::Hash3(H, (uint32)Details[i]->Boxes.Num(), (uint32)Details[i]->Holes.Num() ^ ((uint32)Details[i]->Walls.Num() << 8));
+			// Et la composition (couche 1) : nombre de corps.
+			H = SettlementHash::Hash3(H, (uint32)Details[i]->Bodies.Num(), 0xB0D1u);
 		}
 	}
 	return H;

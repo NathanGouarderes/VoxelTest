@@ -5,6 +5,30 @@ using namespace SettlementHash;
 
 namespace
 {
+	// =================================================================
+	//  Hasard A CLE : chaque tirage vaut Hash3(graine du batiment, regle, indice).
+	//  Une regle = un identifiant FIGE. Ajouter, retirer ou deplacer un tirage ne change QUE lui :
+	//  avec l'ancien compteur (Rand() incrementait un compteur), un tirage ajoute decalait tous les suivants.
+	//  Ne jamais renumeroter ni reutiliser un identifiant : toutes les parties existantes changeraient.
+	//  Les numeros evitent ceux d'AssignIdentity (0x3A1, 0x5409), tires sur la meme graine.
+	// =================================================================
+	namespace BuildingRule
+	{
+		constexpr uint32 RoofShape      = 0xB0D10001u;   // pignon ou croupe
+		constexpr uint32 RoofCover      = 0xB0D10002u;   // couverture du pan de bois de richesse moyenne
+		constexpr uint32 JettyPresence  = 0xB0D10003u;   // encorbellement ou non
+		constexpr uint32 JettyDepth     = 0xB0D10004u;   // 30 ou 40 cm par niveau
+		constexpr uint32 FramingMotif   = 0xB0D10005u;   // poteaux, echarpes, croix de Saint-Andre
+		constexpr uint32 WinPeriod      = 0xB0D10006u;   // pas des baies (disparaitra en phase 3)
+		constexpr uint32 WinPhase       = 0xB0D10007u;   // decalage des baies (idem)
+		constexpr uint32 Shutters       = 0xB0D10008u;   // volets
+		// Mobilier : indice = cle de la piece x 256 + rang de l'objet dans la piece (voir Furnish).
+		constexpr uint32 ItemWallSide   = 0xB0D10009u;   // mur de depart d'un objet contre un mur
+		constexpr uint32 ItemWallOffset = 0xB0D1000Au;   // decalage le long de ce mur
+		constexpr uint32 ItemRotate     = 0xB0D1000Bu;   // objet pose librement : tourne ou non
+		constexpr uint32 TableRotate    = 0xB0D1000Cu;   // table et bancs : tournes ou non
+	}
+
 	enum class EItem : uint8
 	{
 		Table, Bench, Bed, Chest, Barrel, Shelf, Counter, Anvil, Hay, Trough, Altar, Millstone, Sack, Crate
@@ -53,7 +77,6 @@ namespace
 		FBuildingDetail& D;
 		int32 MinLZ = 0;
 		int32 MaxLZ = 0;
-		uint32 Counter = 0;
 
 		FCtx(const FBuildingDesc& InB, const FSettlementMaterials& InM, FBuildingDetail& InD)
 			: B(InB), M(InM), D(InD)
@@ -62,9 +85,11 @@ namespace
 			MaxLZ = FSettlementPlan::GetTopZ(B) - B.BaseZ;
 		}
 
-		// Suite pseudo-aleatoire PROPRE a ce batiment : meme graine -> memes choix partout.
-		uint32 Rand() { return Hash3(B.Seed, Counter++, 0xD37Au); }
-		float Rand01() { return ToFloat01(Rand()); }
+		// Tirage a cle (voir BuildingRule) : meme graine, meme regle, meme indice -> meme valeur, partout.
+		// const : un tirage ne modifie aucun etat, l'ordre des appels n'a donc plus d'importance.
+		uint32 Roll(uint32 Rule, uint32 Index = 0) const { return Hash3(B.Seed, Rule, Index); }
+		// Entier de 0 a 999, compare a un seuil entier en pour mille : jamais de flottant.
+		uint32 PerMille(uint32 Rule, uint32 Index = 0) const { return Roll(Rule, Index) % 1000u; }
 
 		// Couche 1 : ajoute un corps, rogne a la boite du desc (regle : aucun corps ne deborde de la boite,
 		// sinon IsFootprintFree, l'index spatial et la priorite entre batiments seraient faux).
@@ -106,6 +131,7 @@ namespace
 		int32 Floor = 0;
 		int32 Z = 1;
 		int32 X0 = 0, Y0 = 0, X1 = -1, Y1 = -1;
+		uint32 Key = 0;          // identite de la piece pour le hasard du mobilier : etage x 8 + rang de la piece
 		TArray<FIntRect> Used;
 
 		bool IsValid() const { return X1 - X0 >= 6 && Y1 - Y0 >= 6; }
@@ -223,12 +249,13 @@ namespace
 		}
 	}
 
-	bool PlaceAgainstWall(FCtx& C, FRoom& R, EItem I)
+	// Index : R.Key * 256 + rang de l'objet (voir Furnish).
+	bool PlaceAgainstWall(FCtx& C, FRoom& R, EItem I, uint32 Index)
 	{
 		if (!R.IsValid()) return false;
 		const FIntPoint Sz = ItemSize(I);
-		const int32 First = (int32)(C.Rand() % 4u);
-		const int32 Offset = (int32)(C.Rand() % 6u);
+		const int32 First = (int32)(C.Roll(BuildingRule::ItemWallSide, Index) % 4u);
+		const int32 Offset = (int32)(C.Roll(BuildingRule::ItemWallOffset, Index) % 6u);
 		for (int32 n = 0; n < 4; ++n)
 		{
 			const int32 Side = (First + n) % 4;
@@ -281,11 +308,11 @@ namespace
 		return false;
 	}
 
-	bool PlaceFree(FCtx& C, FRoom& R, EItem I)
+	bool PlaceFree(FCtx& C, FRoom& R, EItem I, uint32 Index)
 	{
 		if (!R.IsValid()) return false;
 		const FIntPoint Sz = ItemSize(I);
-		const bool bRot = (C.Rand() & 1u) != 0;
+		const bool bRot = (C.Roll(BuildingRule::ItemRotate, Index) & 1u) != 0;
 		const int32 W = bRot ? Sz.Y : Sz.X, H = bRot ? Sz.X : Sz.Y;
 		int32 AX0, AY0;
 		if (!FindSpiral(R, W, H, AX0, AY0)) return false;
@@ -294,10 +321,10 @@ namespace
 		return true;
 	}
 
-	bool PlaceTableGroup(FCtx& C, FRoom& R, bool bBenches)
+	bool PlaceTableGroup(FCtx& C, FRoom& R, bool bBenches, uint32 Index)
 	{
 		if (!R.IsValid()) return false;
-		const bool bRot = (C.Rand() & 1u) != 0;
+		const bool bRot = (C.Roll(BuildingRule::TableRotate, Index) & 1u) != 0;
 		const int32 TW = bRot ? 9 : 16, TH = bRot ? 16 : 9;
 		const int32 Pad = bBenches ? 5 : 0;
 		const int32 GW = bRot ? TW + 2 * Pad : TW;
@@ -339,9 +366,12 @@ namespace
 			WallItems.Add(EItem::Chest);
 			WallItems.Add(EItem::Shelf);
 		}
-		for (int32 t = 0; t < Tables; ++t) PlaceTableGroup(C, R, bBenches);
-		for (const EItem I : WallItems) PlaceAgainstWall(C, R, I);
-		for (const EItem I : FreeItems) PlaceFree(C, R, I);
+		// Rang de chaque objet dans la piece : tables 0..63, objets contre un mur 64..127, objets libres 128..191.
+		// Le tirage d'un objet ne depend que de (piece, rang) : ajouter un objet a une liste ne bouge pas les autres pieces.
+		const uint32 Base = R.Key * 256u;
+		for (int32 t = 0; t < Tables; ++t) PlaceTableGroup(C, R, bBenches, Base + (uint32)t);
+		for (int32 i = 0; i < WallItems.Num(); ++i) PlaceAgainstWall(C, R, WallItems[i], Base + 64u + (uint32)i);
+		for (int32 i = 0; i < FreeItems.Num(); ++i) PlaceFree(C, R, FreeItems[i], Base + 128u + (uint32)i);
 	}
 
 	// Repere virtuel grand axe (L) / petit axe (S), avec miroirs.
@@ -524,7 +554,7 @@ namespace
 				K.Infill = M.Plaster;
 				K.Upper = M.Plaster;
 				// En ville, une maison sur quatre a fait venir l'ardoise : les toits ne sont pas tous rouges.
-				K.Roof = bUrban ? (((C.Rand() & 3u) == 0) ? M.Slate : M.Roof) : (((C.Rand() & 1u) != 0) ? M.Thatch : M.Roof);
+				K.Roof = bUrban ? ((C.Roll(BuildingRule::RoofCover) % 4u == 0) ? M.Slate : M.Roof) : ((C.Roll(BuildingRule::RoofCover) % 2u != 0) ? M.Thatch : M.Roof);
 			}
 			else
 			{
@@ -587,7 +617,7 @@ namespace
 		FBuildingBody& Body = C.AddBody(0, 0, SX - 1, SY - 1, B.Floors, EBodyRole::Main);
 		Body.bRidgeAlongX = BuildingRidgeAlongX(B);
 		// Croupe : surtout a la campagne ; la ville aligne ses pignons.
-		Body.Roof = (C.Rand01() < (bUrban ? 0.1f : 0.35f)) ? ERoofStyle::Hip : ERoofStyle::Gable;
+		Body.Roof = (C.PerMille(BuildingRule::RoofShape) < (bUrban ? 100u : 350u)) ? ERoofStyle::Hip : ERoofStyle::Gable;
 		// Debords : 30 cm cote egouts, 20 cm en rive de pignon (le toit depasse aussi du pignon).
 		const int16 Eave = 3, Verge = (Body.Roof == ERoofStyle::Hip) ? 3 : 2;
 		if (Body.bRidgeAlongX) { Body.InY0 = Body.InY1 = Eave; Body.InX0 = Body.InX1 = Verge; }
@@ -596,13 +626,13 @@ namespace
 
 		// Encorbellement : marque urbaine, uniquement sur des etages a pans de bois.
 		// Chaque etage avance sur la rue : 30 ou 40 cm par niveau.
-		const float JettyChance = bUrban ? 0.8f : 0.25f;
-		if (B.Floors >= 2 && D.Look.bTimberUpper && T != EBuildingType::Farm && C.Rand01() < JettyChance)
+		const uint32 JettyPerMille = bUrban ? 800u : 250u;
+		if (B.Floors >= 2 && D.Look.bTimberUpper && T != EBuildingType::Farm && C.PerMille(BuildingRule::JettyPresence) < JettyPerMille)
 		{
 			Body.JettyFace = (int8)B.Facing;
-			Body.JettyDepth = (int16)(3 + (C.Rand() & 1u));
+			Body.JettyDepth = (int16)(3 + (C.Roll(BuildingRule::JettyDepth) & 1u));
 		}
-		D.Framing = (EFramingStyle)(C.Rand() % 3u);
+		D.Framing = (EFramingStyle)(C.Roll(BuildingRule::FramingMotif) % 3u);
 
 		// ---- Fenetres : un rythme par maison ----
 		{
@@ -610,17 +640,17 @@ namespace
 			if (D.Look.bTimberUpper || D.Look.bTimberGround)
 			{
 				// Calees entre deux poteaux (panneaux de 16 vox, poteaux de 2) : la baie ne coupe pas le bois.
-				D.WinPeriod = (Tier == 0 || (C.Rand() % 3u) == 0) ? 32 : 16;
+				D.WinPeriod = (Tier == 0 || (C.Roll(BuildingRule::WinPeriod) % 3u) == 0) ? 32 : 16;
 				D.WinWidth = (Tier == 2) ? 8 : 6;
 				const int32 Start = (Tier == 2) ? 5 : 6;   // premier vox de la baie dans le panneau
 				D.WinPhase = (int16)(D.WinPeriod - Start);
 			}
 			else
 			{
-				D.WinPeriod = (int16)((Tier == 0) ? 24 + (int32)(C.Rand() % 9u) : (Tier == 1 ? 17 + (int32)(C.Rand() % 6u) : 15 + (int32)(C.Rand() % 4u)));
+				D.WinPeriod = (int16)((Tier == 0) ? 24 + (int32)(C.Roll(BuildingRule::WinPeriod) % 9u) : (Tier == 1 ? 17 + (int32)(C.Roll(BuildingRule::WinPeriod) % 6u) : 15 + (int32)(C.Roll(BuildingRule::WinPeriod) % 4u)));
 				D.WinWidth = (Tier == 2) ? 9 : (Tier == 1 ? 7 : 5);
-				D.WinPhase = (int16)(C.Rand() % (uint32)D.WinPeriod);
-				D.bShutters = (Tier <= 1) && (C.Rand() % 3u) != 0;
+				D.WinPhase = (int16)(C.Roll(BuildingRule::WinPhase) % (uint32)D.WinPeriod);
+				D.bShutters = (Tier <= 1) && (C.Roll(BuildingRule::Shutters) % 3u) != 0;
 			}
 			D.bMullion = (Tier == 2) && D.WinWidth >= 8;
 			D.WinSkipPerMille = (uint8)((Tier == 0) ? 380 : (Tier == 1 ? 180 : 60));
@@ -741,10 +771,11 @@ namespace
 		}
 
 		// ---- 4) Cloison : grande salle cote cheminee (L1), arriere-salle cote escalier (L0) ----
-		float HallFrac = 0.45f;
-		if (T == EBuildingType::Tavern) HallFrac = 0.65f;
-		if (T == EBuildingType::Farm)   HallFrac = 0.5f;
-		int32 P = L1 - FMath::RoundToInt(Len * HallFrac);
+		// Part de la grande salle, en pour cent. (Len * Pct + 50) / 100 = arrondi au plus proche, en entiers.
+		int32 HallPct = 45;
+		if (T == EBuildingType::Tavern) HallPct = 65;
+		if (T == EBuildingType::Farm)   HallPct = 50;
+		int32 P = L1 - (Len * HallPct + 50) / 100;
 		if (!bDoorOnL && FMath::Abs(P - LMid) < 12)
 		{
 			P = LMid - 12;   // porte sur le long pan : la cloison ne doit pas tomber dans l'entree
@@ -770,10 +801,12 @@ namespace
 			}
 		}
 
-		auto MakeRoom = [&](int32 Fl, int32 La, int32 Lb) -> FRoom
+		// Slot : 0 = grande salle, 1 = arriere-salle. Le comble prend le slot 2.
+		auto MakeRoom = [&](int32 Fl, int32 Slot, int32 La, int32 Lb) -> FRoom
 		{
 			FRoom R;
 			R.Floor = Fl;
+			R.Key = (uint32)Fl * 8u + (uint32)Slot;
 			R.Z = Fl * FH + 1;
 			const FIntRect Rr = Ax.Rect(La, S0, Lb, S1);
 			R.X0 = Rr.Min.X; R.Y0 = Rr.Min.Y; R.X1 = Rr.Max.X; R.Y1 = Rr.Max.Y;
@@ -792,8 +825,8 @@ namespace
 		using IA = TArray<EItem>;
 		for (int32 f = 0; f < B.Floors; ++f)
 		{
-			FRoom Hall = bWall ? MakeRoom(f, P + 1, L1) : MakeRoom(f, L0, L1);
-			FRoom Back = bWall ? MakeRoom(f, L0, P - 1) : FRoom();
+			FRoom Hall = bWall ? MakeRoom(f, 0, P + 1, L1) : MakeRoom(f, 0, L0, L1);
+			FRoom Back = bWall ? MakeRoom(f, 1, L0, P - 1) : FRoom();
 
 			if (f == 0)
 			{
@@ -839,6 +872,7 @@ namespace
 			{
 				FRoom A;
 				A.Floor = B.Floors;
+				A.Key = (uint32)B.Floors * 8u + 2u;
 				A.Z = B.Floors * FH + 1;
 				const FIntRect Rr = bLongX ? FIntRect(L0 + 10, Sa, L1 - 10, Sb) : FIntRect(Sa, L0 + 10, Sb, L1 - 10);
 				A.X0 = Rr.Min.X; A.Y0 = Rr.Min.Y; A.X1 = Rr.Max.X; A.Y1 = Rr.Max.Y;
@@ -945,6 +979,7 @@ namespace
 		{
 			FRoom R;
 			R.Floor = f;
+			R.Key = (uint32)f * 8u;
 			R.Z = f * FH + 1;
 			R.X0 = CX0; R.Y0 = CY0; R.X1 = CX1; R.Y1 = CY1;
 			R.Reserve(StairReserve);
