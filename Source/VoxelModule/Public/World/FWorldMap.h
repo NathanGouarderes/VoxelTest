@@ -25,6 +25,7 @@
  *           (FWorldMapTectonics).
  * Phase 3 : soulevement et erosion fluviale, ecoulement, bassins versants, rivieres et lacs (FWorldMapHydrology).
  * Phase 4 : climat (temperature, vent, pluie, zones), ancienne glaciation et vrai debit des rivieres (FWorldMapClimate).
+ * Phase 5 : roche affleurante et epaisseur de sol (FWorldMapGeology).
  * Le terrain ne lit pas encore la carte (phase 6).
  */
 
@@ -36,8 +37,9 @@
  *   3 = phase 3 : erosion du relief des terres, ecoulement, debit, lacs ; nouveau champ Basin.
  *   4 = phase 4 : climat (temperature, vent, pluie, zones, ancienne glaciation) ; l'ancien champ Discharge
  *       (surface drainee) s'appelle DrainageArea ; nouveaux champs TemperatureRange et Discharge (vrai debit).
+ *   5 = phase 5 : geologie (Rock, SoilDepth) issue de la tectonique, de l'erosion et du climat.
  */
-constexpr uint32 WorldMapGeneratorVersion = 4;
+constexpr uint32 WorldMapGeneratorVersion = 5;
 
 /** Hauteur stockee : 1 unite = 25 cm. Un int16 couvre donc -8,19 km a +8,19 km. */
 constexpr int32 WorldMapHeightUnitCm = 25;
@@ -74,6 +76,36 @@ enum class EWorldMapClimate : uint8
     IceCap = 14,            // EF : mois le plus chaud < 0 C : glaciers actuels
     Count
 };
+
+/**
+ * Roche affleurante (champ Rock) : la roche en place sous le sol, ou un depot meuble recent qui la recouvre.
+ * Valeurs ENREGISTREES dans la carte : ajouter a la fin seulement.
+ * Materiaux actuels du jeu (FTerrainGenerator::MaterialIdAt) : 5 basalte (commente "Andesite" dans le code),
+ * 6 gneiss, 7 granite, 8 andesite, 9 calcaire. Les autres roches demanderont des materiaux en phase 6.
+ */
+enum class EWorldMapRock : uint8
+{
+    None = 0,           // pas encore calcule
+    Basalt = 1,         // lave fluide : croute oceanique, rifts, points chauds, coulees
+    Andesite = 2,       // lave des arcs volcaniques au-dessus d'une subduction
+    Granite = 3,        // magma refroidi en profondeur : socles, coeurs de chaines, batholites des arcs
+    Gneiss = 4,         // roche metamorphique profonde : coeurs des chaines de collision, vieux socles
+    Schist = 5,         // roche metamorphique moins profonde : flancs des chaines de collision (feuillete, tendre)
+    Limestone = 6,      // calcaire : anciennes mers chaudes peu profondes (karst en phase 7)
+    Sandstone = 7,      // gres : sables anciens (deltas, piemonts des chaines, deserts anciens)
+    Shale = 8,          // argilite et marne : boues anciennes des bassins (tendre, ravinee)
+    Alluvium = 9,       // alluvions : limons et graviers des plaines d'inondation, fonds de lacs, deltas (meuble)
+    Till = 10,          // moraine : depots laisses par les anciens glaciers (meuble, blocs)
+    Sand = 11,          // sable : plages, dunes des deserts, fonds marins cotiers (meuble)
+    Mud = 12,           // vase : fonds marins au-dela de la cote (meuble)
+    Count
+};
+
+/**
+ * Durete de chaque roche, 0 (meuble) a 10 (tres dure), dans l'ordre d'EWorldMapRock. Sert a l'erosion locale
+ * et aux falaises (phase 7 : canyons etages, surplombs ou une roche dure surmonte une roche tendre).
+ */
+constexpr uint8 WorldMapRockHardness[(int32)EWorldMapRock::Count] = { 0, 8, 7, 9, 9, 5, 6, 5, 2, 1, 2, 0, 0 };
 
 /** Drapeaux du champ Faults (combinables). Valeurs ENREGISTREES : ne jamais changer un bit existant. */
 namespace WorldMapFaultFlags
@@ -377,6 +409,71 @@ struct VOXELMODULE_API FWorldMapClimateParams
     int32 AblationPct = 250;
 };
 
+/**
+ * Reglages de la geologie (phase 5). TOUS ENTIERS.
+ *
+ * Chaque point a une COLONNE de roches : une couverture sedimentaire (trois couches, dont l'ordre depend du milieu
+ * de depot), puis le socle (granite et gneiss ; schistes puis gneiss sous les chaines de collision ; laves d'arc sur
+ * un batholite ; basalte sous la mer). La roche affleurante est celle qui se trouve a la PROFONDEUR D'EXHUMATION :
+ * ce que les vallees ont entaille sous l'enveloppe des sommets, plus ce que le soulevement a fait remonter. Puis les
+ * depots recents (alluvions, moraines, sable, laves des volcans) recouvrent la roche en place.
+ */
+USTRUCT()
+struct VOXELMODULE_API FWorldMapGeologyParams
+{
+    GENERATED_BODY()
+
+    /** Epaisseur moyenne de la couverture sedimentaire sur un continent stable (m), et son ecart (+-, bruit lent). */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 CoverThicknessM = 1800;
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 CoverNoiseM = 700;
+
+    /** Taille des provinces sedimentaires (calcaires, gres, marnes), en km. */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "10"))
+    int32 FaciesPeriodKm = 140;
+
+    /** Soulevement (centiemes de mm/an) ou commence une chaine de collision, et ou elle est pleine. */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 OrogenUpliftMinCentiMm = 150;
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "1"))
+    int32 OrogenUpliftFullCentiMm = 500;
+
+    /** Profondeur supplementaire mise a nu au coeur d'une chaine pleine (m) : le soulevement a deja enleve ces roches. */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 OrogenExhumationM = 6000;
+
+    /** Epaisseur de schistes sous la couverture d'une chaine, avant le gneiss (m). */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 SchistThicknessM = 2500;
+
+    /** Epaisseur des laves d'un arc volcanique au-dessus de son batholite de granite (m). */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "0"))
+    int32 ArcLavaThicknessM = 2500;
+
+    /** Volcanisme (0..255) a partir duquel la surface est couverte de laves recentes : les cones et leurs abords. */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "1", ClampMax = "255"))
+    int32 LavaSurfaceVolcanism = 160;
+
+    /** Rayon de l'enveloppe des sommets (km) : la profondeur d'une vallee se mesure sous cette enveloppe. */
+    UPROPERTY(EditAnywhere, Category = "Geologie", meta = (ClampMin = "1"))
+    int32 EnvelopeRadiusKm = 6;
+
+    /** Alluvions : rivieres drainant au moins cette surface (km2), et cases a moins de AlluviumMaxRiseM au-dessus d'elles. */
+    UPROPERTY(EditAnywhere, Category = "Depots", meta = (ClampMin = "1"))
+    int32 AlluviumMinAreaKm2 = 150;
+    UPROPERTY(EditAnywhere, Category = "Depots", meta = (ClampMin = "0"))
+    int32 AlluviumMaxRiseM = 12;
+
+    /** Moraines : sous cette pente (%), sur les terres anciennement englacees, sous l'ancienne ligne d'equilibre. */
+    UPROPERTY(EditAnywhere, Category = "Depots", meta = (ClampMin = "0"))
+    int32 TillMaxSlopePct = 12;
+
+    /** Echelle de l'epaisseur des sols (%). */
+    UPROPERTY(EditAnywhere, Category = "Sols", meta = (ClampMin = "0"))
+    int32 SoilScalePct = 100;
+};
+
 /** Reglages de la carte, editables dans le panneau Details de l'AChunckManager. */
 USTRUCT()
 struct VOXELMODULE_API FWorldMapParams
@@ -414,6 +511,10 @@ struct VOXELMODULE_API FWorldMapParams
     /** Climat et ancienne glaciation (phase 4). */
     UPROPERTY(EditAnywhere, Category = "Carte du monde")
     FWorldMapClimateParams Climate;
+
+    /** Roches et sols (phase 5). */
+    UPROPERTY(EditAnywhere, Category = "Carte du monde")
+    FWorldMapGeologyParams Geology;
 };
 
 /**
@@ -488,8 +589,8 @@ enum class EWorldMapField : uint8
     FlowDir,         // uint8  : direction d'ecoulement D8 vers la case aval (WorldMapFlow), 255 = aucune / mer (phase 3)
     DrainageArea,    // uint8  : surface drainee en cases, code logarithmique (WorldMapFlow::DecodeAreaCells) (phase 3)
     LakeId,          // uint16 : lac, 0 = aucun ; 1 = le plus grand (phase 3)
-    Rock,            // uint8  : type de roche (phase 5)
-    SoilDepth,       // uint8  : epaisseur de sol et d'alterite, en 10 cm (phase 5)
+    Rock,            // uint8  : roche affleurante EWorldMapRock (phase 5)
+    SoilDepth,       // uint8  : epaisseur de materiau meuble (sol, alterite, ou depot meuble), en 10 cm ; 0 en mer (phase 5)
     SpecialRelief,   // uint8  : drapeaux karst, canyon, delta, fjord, falaise (phase 7)
     Basin,           // uint16 : bassin versant, 0 = mer ; 1 = le plus grand ; 65535 = petits bassins cotiers au-dela (phase 3)
     // ---- Ajouts de la phase 4 (a la fin, voir plus haut) ----

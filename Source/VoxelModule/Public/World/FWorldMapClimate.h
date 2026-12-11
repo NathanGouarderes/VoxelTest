@@ -75,6 +75,14 @@ struct VOXELMODULE_API FWorldMapClimate
     /** Latitude (centiemes de degre) a l'ordonnee YM (m, origine au centre du monde, +Y = nord). */
     static int32 LatitudeCentiDegAt(const FWorldMapParams& Params, int64 YM);
 
+    /**
+     * Bilan glaciaire du dernier maximum glaciaire en un point, en centiemes de degre : temperature d'ete a la ligne
+     * d'equilibre (Ohmura et al. 1992, approche lineaire : T = (P - 645) / 296) moins la temperature d'ete refroidie.
+     * Positif : la neige s'accumule (zone d'accumulation) ; negatif : la glace fond (zone d'ablation, ou se deposent
+     * les moraines). TCenti = moyenne annuelle actuelle au point, RangeCenti = ecart ete-hiver, RainMm = pluie annuelle.
+     */
+    static int64 GlacialBalanceCentiC(const FWorldMapClimateParams& Params, int64 LatCenti, int64 TCenti, int64 RangeCenti, int64 RainMm);
+
     /** Nom francais d'une zone climatique (EWorldMapClimate), pour les logs. */
     static const TCHAR* ZoneName(int32 Zone);
 };

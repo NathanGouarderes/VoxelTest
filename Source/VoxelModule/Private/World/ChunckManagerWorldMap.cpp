@@ -1,4 +1,4 @@
-// Carte du monde (mission terrain, phases 1 a 4) : construction, publication, somme de controle, commandes de debug.
+// Carte du monde (mission terrain, phases 1 a 5) : construction, publication, somme de controle, commandes de debug.
 // Fichier separe de ChunckManager.cpp, comme ChunckManagerRivers.cpp : ce sont des fonctions MEMBRES
 // de AChunckManager, definies ici pour ne pas alourdir le coeur du manager.
 // Le terrain NE LIT PAS encore la carte : rien ici n'est sur le chemin de generation des chunks.
@@ -7,6 +7,7 @@
 #include "World/FWorldMap.h"
 #include "World/FWorldMapBuilder.h"
 #include "World/FWorldMapClimate.h"
+#include "World/FWorldMapGeology.h"
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
@@ -88,6 +89,56 @@ namespace WorldMapDebug
         {
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : climat calcule en %.0f ms (champs %.0f, pluie %.0f, debit et glaciers %.0f)"),
                 Role, R.FieldsMs + R.PrecipMs + R.ReliefMs, R.FieldsMs, R.PrecipMs, R.ReliefMs);
+        }
+    }
+
+    /** Une ligne de bilan de la phase 5 : les trois roches les plus repandues, les sols, le temps. */
+    void LogGeologySummary(const TCHAR* Role, const FWorldMapGeologyReport& R)
+    {
+        // Les trois plus grandes parts, sans trier tout le tableau (13 valeurs).
+        int32 Top[3] = { 0, 0, 0 };
+        for (int32 K = 0; K < 3; ++K)
+        {
+            for (int32 Rock = 1; Rock < (int32)EWorldMapRock::Count; ++Rock)
+            {
+                const bool bTaken = (K > 0 && Top[0] == Rock) || (K > 1 && Top[1] == Rock);
+                if (!bTaken && (Top[K] == 0 || R.RockCells[Rock] > R.RockCells[Top[K]]))
+                {
+                    Top[K] = Rock;
+                }
+            }
+        }
+        auto Pct = [&R](int32 Rock) { return R.LandCells > 0 ? 100.0 * R.RockCells[Rock] / R.LandCells : 0.0; };
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : roches %s %.0f %%, %s %.0f %%, %s %.0f %% ; sol %.1f m en moyenne (max %.1f m)"),
+            Role, FWorldMapGeology::RockName(Top[0]), Pct(Top[0]), FWorldMapGeology::RockName(Top[1]), Pct(Top[1]),
+            FWorldMapGeology::RockName(Top[2]), Pct(Top[2]), R.MeanSoilDm / 10.0, R.MaxSoilDm / 10.0);
+        if (R.bComputed)
+        {
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : geologie calculee en %.0f ms (macro %.0f, relief %.0f)"),
+                Role, R.MacroMs + R.ReliefMs, R.MacroMs, R.ReliefMs);
+        }
+    }
+
+    /** WorldMap.Geology : surface de chaque roche affleurante sur les terres, et sa durete. */
+    void LogGeology(const AChunckManager& Manager)
+    {
+        if (!Manager.WorldMap.IsValid())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | pas de carte"));
+            return;
+        }
+        const FWorldMapParams& P = Manager.WorldMap->GetParams();
+        const FWorldMapGeologyReport& R = Manager.WorldMapReport.Geology;
+        const double CellKm2 = (double)P.ReliefCellM * P.ReliefCellM / 1.0e6;
+        LogGeologySummary(TEXT("geologie"), R);
+        for (int32 Rock = 1; Rock < (int32)EWorldMapRock::Count; ++Rock)
+        {
+            if (R.RockCells[Rock] > 0)
+            {
+                UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   %-18s %8.0f km2  %5.1f %%  durete %d/10"), FWorldMapGeology::RockName(Rock),
+                    R.RockCells[Rock] * CellKm2, R.LandCells > 0 ? 100.0 * R.RockCells[Rock] / R.LandCells : 0.0,
+                    (int32)WorldMapRockHardness[Rock]);
+            }
         }
     }
 
@@ -308,6 +359,7 @@ void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildRe
     WorldMapDebug::LogTectonicSummary(Role, Report.Tectonics);
     WorldMapDebug::LogHydrologySummary(Role, Report.Hydrology, NewMap.IsValid() ? NewMap->GetParams().ReliefCellM : 250);
     WorldMapDebug::LogClimateSummary(Role, Report.Climate, NewMap.IsValid() ? NewMap->GetParams().MacroCellM : 1000);
+    WorldMapDebug::LogGeologySummary(Role, Report.Geology);
 
     // Second calcul (WorldMap.Rebuild) : meme machine, meme entrees -> la somme DOIT etre la meme.
     if (Previous != 0)
@@ -390,6 +442,7 @@ void AChunckManager::WorldMapInfo()
     WorldMapDebug::LogTectonicSummary(Role, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
     WorldMapDebug::LogHydrologySummary(Role, WorldMapReport.Hydrology, Map.GetParams().ReliefCellM);
     WorldMapDebug::LogClimateSummary(Role, WorldMapReport.Climate, Map.GetParams().MacroCellM);
+    WorldMapDebug::LogGeologySummary(Role, WorldMapReport.Geology);
 
     // Au point du joueur : la carte (interpolee) contre le generateur actuel. Depuis la phase 2, ce sont deux
     // mondes differents (le terrain ne lira la carte qu'en phase 6) : l'ecart n'est qu'une information.
@@ -445,6 +498,11 @@ void AChunckManager::WorldMapInfo()
     const int32 RX = (int32)Pixel(EWorldMapGrid::Relief, V.X);
     const int32 RY = (int32)Pixel(EWorldMapGrid::Relief, V.Y);
     const int32 Flow = Map.GetValue(EWorldMapField::FlowDir, RX, RY);
+    // Roche et sol (phase 5), sur terre comme sur le fond marin.
+    const int32 Rock = Map.GetValue(EWorldMapField::Rock, RX, RY);
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   roche %s (durete %d/10), sol ou depot meuble %.1f m"),
+        FWorldMapGeology::RockName(Rock), Rock < (int32)EWorldMapRock::Count ? (int32)WorldMapRockHardness[Rock] : 0,
+        Map.GetValue(EWorldMapField::SoilDepth, RX, RY) / 10.0);
     if (Flow == WorldMapFlow::None)
     {
         UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   en mer (pas d'ecoulement)"));
@@ -568,6 +626,17 @@ static FAutoConsoleCommandWithWorldAndArgs GWorldMapClimateCommand(
             if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
             {
                 WorldMapDebug::LogClimate(*Manager);
+            }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GWorldMapGeologyCommand(
+    TEXT("WorldMap.Geology"),
+    TEXT("Carte du monde : surface et durete de chaque roche affleurante, epaisseur des sols."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (const AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                WorldMapDebug::LogGeology(*Manager);
             }
         }));
 

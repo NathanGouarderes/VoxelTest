@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "World/FWorldMap.h"
 #include "World/FWorldMapClimate.h"
+#include "World/FWorldMapGeology.h"
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 
@@ -26,6 +27,7 @@ struct FWorldMapBuildReport
     FWorldMapTectonicReport Tectonics;   // phase 2 : bilan (complet apres un calcul, statistiques seules apres le cache)
     FWorldMapHydrologyReport Hydrology;  // phase 3 : idem
     FWorldMapClimateReport Climate;      // phase 4 : idem
+    FWorldMapGeologyReport Geology;      // phase 5 : idem
 };
 
 /**
