@@ -24,6 +24,17 @@ void FTerrainGenerator::Reconfigure()
 {
     const FTerrainConfig& C = *CachedRaw;
 
+    // --- Carte du monde (phase 6) : si la config en porte une, elle remplace les couches pour le relief et la roche.
+    //     Les grottes et les filons ci-dessous restent communs aux deux generateurs.
+    if (C.WorldMap.IsValid())
+    {
+        MapSampler.Configure(C.WorldMap, C.MapDetail, C.Global.MasterSeed, C.Global.SeaLevel);
+    }
+    else
+    {
+        MapSampler.Reset();
+    }
+
     // --- Champs de controle -------------------------------------------------
     ControlNoise.SetNum(C.ControlFields.Num());
     for (int32 i = 0; i < C.ControlFields.Num(); ++i)
@@ -175,6 +186,11 @@ float FTerrainGenerator::ComputeNaturalHeight(float WorldX, float WorldY) const
     {
         return 0.0f;
     }
+    // Phase 6 : relief de la carte du monde + amplification locale (voir FTerrainMapSampler).
+    if (MapSampler.IsValid())
+    {
+        return MapSampler.Height(WorldX, WorldY);
+    }
     const FTerrainConfig& C = *CachedRaw;
 
     // 1) Warp : deforme l'espace AVANT tout echantillonnage.
@@ -280,6 +296,17 @@ float FTerrainGenerator::GetMaxPossibleHeight() const
     }
     const FTerrainConfig& C = *CachedRaw;
 
+    // Phase 6 : sommet de la carte + amplitudes maximales du detail, puis les zones (plus bas).
+    if (MapSampler.IsValid())
+    {
+        float MapMax = MapSampler.MaxPossibleHeight();
+        if (C.Zones.IsValid())
+        {
+            MapMax = FMath::Max(MapMax, C.Zones->GetMaxImposedZ());
+        }
+        return MapMax;
+    }
+
     // 1) Base maximale : même choix que ComputeHeight (spline si valide, sinon BaseHeight).
     float Max = static_cast<float>(C.Global.BaseHeight);
     if (GetBaseSpline())
@@ -306,10 +333,19 @@ float FTerrainGenerator::GetMaxPossibleHeight() const
     }
     return Max;
 }
-float FTerrainGenerator::ComputeProvince(float WorldX, float WorldY) const
+FTerrainColumnGeology FTerrainGenerator::ComputeColumnGeology(float WorldX, float WorldY) const
 {
-    if (!CachedRaw) return 0.0f;
-    return ProvinceNoise.GetNoise(WorldX, WorldY);
+    if (!CachedRaw)
+    {
+        return FTerrainColumnGeology();
+    }
+    if (MapSampler.IsValid())
+    {
+        return MapSampler.Geology(WorldX, WorldY);   // roche et sol de la carte
+    }
+    FTerrainColumnGeology G;                           // ancien generateur : seul le bruit de provinces
+    G.Province = ProvinceNoise.GetNoise(WorldX, WorldY);
+    return G;
 }
 
 uint8 FTerrainGenerator::OreIdAt(uint32 h, int32 Depth, int32 gx, int32 gy, int32 gz) const
@@ -428,7 +464,7 @@ void FTerrainGenerator::DebugLogStats(int32 HalfExtentVoxels, int32 StepVoxels) 
     LogPercentiles(TEXT("Hauteur (voxels)"), Heights);
 }
 
-uint8 FTerrainGenerator::MaterialIdAt(float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride) const
+uint8 FTerrainGenerator::MaterialIdAt(const FTerrainColumnGeology& Geology, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride) const
 {
     if (!CachedRaw) return 0;
 
@@ -445,6 +481,31 @@ uint8 FTerrainGenerator::MaterialIdAt(float Province, float Height, int32 gx, in
     {
         return SurfaceOverride;
     }
+
+    // 2bis) Carte du monde (phase 6) : sol et roche alteree de la carte, puis filons selon la roche, puis roche en place.
+    if (MapSampler.IsValid())
+    {
+        if (const uint8 Loose = MapSampler.LooseMaterial(Geology, Depth, gz, Step))
+        {
+            return Loose;
+        }
+        if (Depth >= WorldGlobalSettings.VeinMinDepth && Depth < WorldGlobalSettings.VeinMaxDepth)
+        {
+            const int32 CS = WorldGlobalSettings.VeinCellSize;
+            const uint32 h = HashCell3D(FloorDivInt(gx, CS), FloorDivInt(gy, CS), FloorDivInt(gz, CS),
+                (uint32)WorldGlobalSettings.MasterSeed);
+            if ((h % 1000u) < 20u)
+            {
+                const uint8 Ore = OreIdAt(h, Depth, gx, gy, gz);
+                if (Ore != 0 && FTerrainMapSampler::OreAllowed(Geology.Rock, Ore))
+                {
+                    return Ore;
+                }
+            }
+        }
+        return MapSampler.BedrockMaterial(Geology, gz);
+    }
+    const float Province = Geology.Province;
 
     // 2) Couches superficielles. AVANT les filons : pas de minerai dans l'herbe.
     if (Depth < Step) return (gz <= WorldGlobalSettings.SeaLevel) ? 2 : 1;   // sable / herbe

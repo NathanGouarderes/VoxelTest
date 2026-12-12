@@ -5,6 +5,15 @@
 #include "../../Public/VoxelMath.h"
 #include "../../Public/Structs/FHeightMaxPyramid.h"
 #include "FTerrainConfig.h"
+#include "FTerrainMapSampler.h"
+
+/**
+ * Version du generateur de terrain, ecrite dans les sauvegardes : une sauvegarde d'une autre version est refusee
+ * (le journal des destructions est relatif au terrain de base).
+ *   1 = bruits en couches (avant la mission terrain) ;
+ *   2 = phase 6 : relief, roches et sols lus dans la carte du monde (FTerrainMapSampler).
+ */
+constexpr int32 TerrainGeneratorVersion = 2;
 
 /**
  * Generateur de terrain : objet pur, sans thread, sans UObject.
@@ -44,7 +53,13 @@ public:
     /** Altitude NATURELLE (bruits + spline), sans les zones. Sert a placer les zones elles-memes. */
     float ComputeNaturalHeight(float WorldX, float WorldY) const;
 
-    float ComputeProvince(float WorldX, float WorldY) const;
+    /** Geologie d'une colonne (roche, sol, strates ; province de l'ancien generateur). UNE fois par colonne. */
+    FTerrainColumnGeology ComputeColumnGeology(float WorldX, float WorldY) const;
+
+    /** Vrai : le terrain vient de la carte du monde (phase 6). Faux : ancien generateur en couches. */
+    bool UsesWorldMap() const { return MapSampler.IsValid(); }
+    /** Lecture de la carte (debug : Terrain.Info). Inactif sans carte. */
+    const FTerrainMapSampler& GetMapSampler() const { return MapSampler; }
 
     uint8 OreIdAt(uint32 h, int32 Depth, int32 gx, int32 gy, int32 gz) const;
 
@@ -63,7 +78,7 @@ public:
     float GetMaxPossibleHeight() const;
 
     /** SurfaceOverride != 0 : materiau impose par une zone sur les premieres couches (chemin, place...). */
-    uint8 MaterialIdAt(const float Province, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride = 0) const;
+    uint8 MaterialIdAt(const FTerrainColumnGeology& Geology, float Height, int32 gx, int32 gy, int32 gz, int32 LOD, uint8 SurfaceOverride = 0) const;
     float CaveNoiseAt(float gx, float gy, float gz) const;
     float GetCaveThreshold() const;
 
@@ -92,4 +107,5 @@ private:
     FastNoiseLite         WarpNoiseY;
     FastNoiseLite         ProvinceNoise;  
     FastNoiseLite         VeinNoise;
+    FTerrainMapSampler    MapSampler;     // phase 6 : actif si la config porte une carte du monde
 };

@@ -494,8 +494,42 @@ void AWorldClock::UpdateSunLight()
 	const FSimSunState Sun = GetSunAt(ViewCm);
 	// La lumiere voyage DU soleil VERS le sol : son axe avant est l'oppose de la direction du soleil.
 	// Repere : +X = est, +Y = nord, +Z = haut.
-	const FVector ToSun(Sun.DirEast, Sun.DirNorth, Sun.DirUp);
-	const FQuat Wanted = (-ToSun).ToOrientationQuat();
+	FVector ToLight(Sun.DirEast, Sun.DirNorth, Sun.DirUp);
+
+	// Jour, crepuscule, nuit : une seule lumiere, soleil ou lune selon la hauteur du soleil.
+	if (!bHasDayLight)
+	{
+		bHasDayLight = true;
+		DayIntensity = LightComponent->Intensity;          // le reglage du niveau, garde pour le jour
+		DayColor = LightComponent->GetLightColor();
+	}
+	float Intensity = DayIntensity;
+	FLinearColor Color = DayColor;
+	if (bMoonLight && Sun.ElevationDeg < 0.0)
+	{
+		// T : 0 au coucher, 1 a TwilightDeg sous l'horizon (et au-dela).
+		const double T = FMath::Clamp(-Sun.ElevationDeg / TwilightDeg, 0.0, 1.0);
+		if (T < 0.5)
+		{
+			// Premiere moitie : le soleil, sous l'horizon, n'eclaire plus le sol mais colore encore le ciel.
+			Intensity = DayIntensity * (float)(1.0 - 2.0 * T);
+		}
+		else
+		{
+			// Seconde moitie : la lune, a l'oppose du soleil (donc au-dessus de l'horizon), monte de 0 a son plein eclat.
+			ToLight = -ToLight;
+			Intensity = MoonIntensityLux * (float)(2.0 * T - 1.0);
+			Color = MoonColor;
+		}
+	}
+	// Intensite : seulement si elle a change de plus de 1 % (chaque appel marque le rendu de la lumiere comme sale).
+	if (LastIntensity < 0.0f || FMath::Abs(Intensity - LastIntensity) > 0.01f * FMath::Max(LastIntensity, 0.01f))
+	{
+		LightComponent->SetIntensity(Intensity);
+		LightComponent->SetLightColor(Color);
+		LastIntensity = Intensity;
+	}
+	const FQuat Wanted = (-ToLight).ToOrientationQuat();
 
 	if (bHasSunRotation && FMath::RadiansToDegrees(Wanted.AngularDistance(LastSunRotation)) < SunUpdateMinDeltaDeg)
 	{

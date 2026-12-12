@@ -8,6 +8,7 @@
 #include "Interface/Core/RealtimeMeshBuilder.h"
 #include "FChunkGenResult.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "ChunckGenWorker.h"
 #include "DebugMacro.h"
@@ -180,10 +181,11 @@ void AChunckManager::BeginPlay()
     Cfg.ControlFields.Add(MountainChains);
 
 
+    // Carte du monde (mission terrain, phase 6) : lue du cache (ou calculee la premiere fois) AVANT tout le reste,
+    // puis branchee dans la config. Rivieres, villes, chunks et point d'apparition voient d'emblee le terrain final.
+    Cfg.MapDetail = TerrainMapDetail;
+    LoadWorldMapBlocking();
     TerrainGenerator.SetConfig(TerrainConfig);
-    // Carte du monde (mission terrain) : lue du cache ou calculee sur un worker, publiee au game thread.
-    // Phase 1 : le terrain ne la lit pas encore, elle n'a donc aucun effet visible.
-    StartWorldMapBuild(/*bForceRebuild*/ false);
     // Rivieres de la generation du monde : meme calcul sur le serveur et chaque client (aucune replication).
     // Version SYNCHRONE : la phase 8.B du cours la deplace sur un worker (a ecrire par toi).
     if (bGenerateRivers)
@@ -223,6 +225,7 @@ void AChunckManager::BeginPlay()
                             Rivers.Num(), Zones.Num(), Ms, FRiverGenerator::Checksum(Rivers));
                         Manager->GeneratedRivers = MoveTemp(Rivers);
                         Manager->GeneratedZones = MoveTemp(Zones);
+                        Manager->bRiversGenerated = true;   // TrySafeSpawn attendait ce moment (les villes suivent ici meme)
                         Manager->BuildRiverWater();
                         Manager->bZoneJournalDirty = true;   // le Tick appliquera GeneratedZones + journal
                     });
@@ -1366,6 +1369,18 @@ void AChunckManager::TrySafeSpawn()
         return;
     }
 
+    // Phase 6 : on ne pose un pawn que sur le terrain DEFINITIF. Avant, il etait pose des le premier passage, puis
+    // le terrain changeait sous lui : lits des rivieres et plateaux des villes (zones appliquees au Tick suivant),
+    // batiments (plan publie au retour des rivieres). Le pawn se retrouvait dans la roche ou dans un mur.
+    // En attendant, il est immobilise (pas de chute dans le vide, ou il n'y a encore aucun chunk).
+    const double Now = World->GetTimeSeconds();
+    if (SafeSpawnStartTime < 0.0)
+    {
+        SafeSpawnStartTime = Now;
+    }
+    const bool bTerrainFinal = (!bGenerateRivers || bRiversGenerated) && !bZoneJournalDirty;
+    const bool bGiveUpWaiting = Now - SafeSpawnStartTime > (double)SafeSpawnMaxWaitSeconds;
+
     for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
     {
         APlayerController* PC = It->Get();
@@ -1373,6 +1388,20 @@ void AChunckManager::TrySafeSpawn()
         if (!IsValid(Pawn) || SafeSpawnedPawns.Contains(Pawn))
         {
             continue;   // pas encore possede (le timer repassera), ou deja place
+        }
+        ACharacter* WaitingCharacter = Cast<ACharacter>(Pawn);
+        if (!bTerrainFinal && !bGiveUpWaiting)
+        {
+            if (WaitingCharacter && WaitingCharacter->GetCharacterMovement())
+            {
+                WaitingCharacter->GetCharacterMovement()->DisableMovement();   // MOVE_None : ni gravite ni deplacement
+            }
+            continue;
+        }
+        if (!bTerrainFinal)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("SPAWN SUR | rivieres toujours pas revenues apres %.0f s : %s pose quand meme"),
+                SafeSpawnMaxWaitSeconds, *Pawn->GetName());
         }
 
         float HalfHeightCm = 0.0f;
@@ -1392,6 +1421,10 @@ void AChunckManager::TrySafeSpawn()
         }
         Safe.Z = GroundZ + HalfHeightCm + 5.0f * VoxelSize;
         Pawn->SetActorLocation(Safe, false, nullptr, ETeleportType::TeleportPhysics);
+        if (WaitingCharacter && WaitingCharacter->GetCharacterMovement())
+        {
+            WaitingCharacter->GetCharacterMovement()->SetMovementMode(MOVE_Falling);   // rend la main a la physique
+        }
         SafeSpawnedPawns.Add(Pawn);
         NotifyPawnTeleported();   // le saut d'apparition n'est pas une vitesse (clipmap)
         UE_LOG(LogTemp, Display, TEXT("SPAWN SUR | %s place a Z=%.0f cm (sol %.0f cm)"), *Pawn->GetName(), Safe.Z, GroundZ);
@@ -2673,8 +2706,8 @@ bool AChunckManager::SetVoxelAtNoLock(const FIntVector& VoxelGlobal,
     // --- 1) Couche d'edition : la verite persistante ---------------------
 
     const float Height = TerrainGenerator.ComputeHeight((float)VoxelGlobal.X, (float)VoxelGlobal.Y);
-    const float Province = TerrainGenerator.ComputeProvince((float)VoxelGlobal.X, (float)VoxelGlobal.Y);
-    const uint8 BaseId = TerrainGenerator.MaterialIdAt(Province, Height, VoxelGlobal.X, VoxelGlobal.Y, VoxelGlobal.Z, LOD);
+    const FTerrainColumnGeology Geology = TerrainGenerator.ComputeColumnGeology((float)VoxelGlobal.X, (float)VoxelGlobal.Y);
+    const uint8 BaseId = TerrainGenerator.MaterialIdAt(Geology, Height, VoxelGlobal.X, VoxelGlobal.Y, VoxelGlobal.Z, LOD);
     if (NewValue.Material.Id == BaseId)
     {
         // Retour a l'etat d'origine : on SUPPRIME l'exception au lieu d'en
@@ -6007,30 +6040,30 @@ void AChunckManager::ComputeColumnMaterials(int32 X, int32 Y, int32 ZMin, int32 
     // 1) Generateur. La hauteur et la province (le bruit 2D, le gros du cout) UNE fois par colonne,
     //    et pas du tout si la colonne est la meme qu'a l'appel precedent (cache de l'appelant).
     float Height = 0.0f;
-    float Province = 0.0f;
+    FTerrainColumnGeology Geology;
     const void* ConfigKey = TerrainGenerator.GetConfig();
     if (Cache && Cache->bValid && Cache->X == X && Cache->Y == Y && Cache->ConfigKey == ConfigKey)
     {
         Height = Cache->Height;
-        Province = Cache->Province;
+        Geology = Cache->Geology;
     }
     else
     {
         Height = TerrainGenerator.ComputeHeight((float)X, (float)Y);
-        Province = TerrainGenerator.ComputeProvince((float)X, (float)Y);
+        Geology = TerrainGenerator.ComputeColumnGeology((float)X, (float)Y);
         if (Cache)
         {
             Cache->bValid = true;
             Cache->X = X;
             Cache->Y = Y;
             Cache->Height = Height;
-            Cache->Province = Province;
+            Cache->Geology = Geology;
             Cache->ConfigKey = ConfigKey;
         }
     }
     for (int32 i = 0; i < Count; ++i)
     {
-        OutMaterials[i] = TerrainGenerator.MaterialIdAt(Province, Height, X, Y, ZMin + i, 0);
+        OutMaterials[i] = TerrainGenerator.MaterialIdAt(Geology, Height, X, Y, ZMin + i, 0);
     }
 
     // 2) Pinceaux qui touchent la colonne, en ordre de Seq : le dernier gagne (comme le worker).

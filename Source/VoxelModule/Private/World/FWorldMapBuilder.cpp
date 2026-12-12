@@ -243,6 +243,7 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
                 FWorldMapHydrology::ComputeFieldStats(OutMap, Report.Hydrology);
                 FWorldMapClimate::ComputeFieldStats(OutMap, Report.Hydrology, Report.Climate);
                 FWorldMapGeology::ComputeFieldStats(OutMap, Report.Geology);
+                PrepareForGame(OutMap, Report);
                 Report.TotalMs = (FPlatformTime::Seconds() - T0) * 1000.0;
                 return true;
             }
@@ -323,6 +324,16 @@ bool FWorldMapBuilder::LoadOrBuild(const FWorldMapParams& Params, int32 Seed, in
         }
         Report.SaveMs = (FPlatformTime::Seconds() - T) * 1000.0;
     }
+    PrepareForGame(OutMap, Report);
     Report.TotalMs = (FPlatformTime::Seconds() - T0) * 1000.0;
     return true;
+}
+
+void FWorldMapBuilder::PrepareForGame(FWorldMap& Map, FWorldMapBuildReport& Report)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(WorldMap_PrepareForGame);
+    const double T = FPlatformTime::Seconds();
+    Map.ComputeHeightRange();
+    FWorldMapSpawn::FindAndApplyAnchor(Map, Report.Spawn);
+    Report.PrepareMs = (FPlatformTime::Seconds() - T) * 1000.0;
 }

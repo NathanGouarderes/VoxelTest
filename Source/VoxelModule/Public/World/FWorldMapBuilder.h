@@ -5,6 +5,7 @@
 #include "World/FWorldMapClimate.h"
 #include "World/FWorldMapGeology.h"
 #include "World/FWorldMapHydrology.h"
+#include "World/FWorldMapSpawn.h"
 #include "World/FWorldMapTectonics.h"
 
 /** Ce qui s'est passe pendant LoadOrBuild : affiche par le manager et par WorldMap.Info. */
@@ -28,6 +29,8 @@ struct FWorldMapBuildReport
     FWorldMapHydrologyReport Hydrology;  // phase 3 : idem
     FWorldMapClimateReport Climate;      // phase 4 : idem
     FWorldMapGeologyReport Geology;      // phase 5 : idem
+    FWorldMapSpawnReport Spawn;          // phase 6 : ancrage du monde sur la carte (refait a chaque chargement)
+    double PrepareMs = 0.0;              // phase 6 : altitudes extremes + ancrage, apres le calcul ou la lecture
 };
 
 /**
@@ -73,6 +76,12 @@ struct VOXELMODULE_API FWorldMapBuilder
      * puis (phase 3) ceux de l'erosion et de l'hydrologie.
      */
     static uint32 ComputeInputFingerprint(const FWorldMapParams& Params);
+
+    /**
+     * Derniere etape, apres un calcul OU une lecture du cache : altitudes extremes (borne haute du terrain) et
+     * ancrage du monde (FWorldMapSpawn). Rien de tout cela n'est dans le fichier : c'est deduit des champs.
+     */
+    static void PrepareForGame(FWorldMap& Map, FWorldMapBuildReport& Report);
 
     /** Cache si valable, sinon calcul puis ecriture du cache. bForceRebuild : ignore le cache en lecture. */
     static bool LoadOrBuild(const FWorldMapParams& Params, int32 Seed, int32 VoxelSizeCm, int32 SeaLevelVox,

@@ -1,7 +1,7 @@
-// Carte du monde (mission terrain, phases 1 a 5) : construction, publication, somme de controle, commandes de debug.
+// Carte du monde (mission terrain) : construction, publication, somme de controle, commandes de debug.
 // Fichier separe de ChunckManager.cpp, comme ChunckManagerRivers.cpp : ce sont des fonctions MEMBRES
 // de AChunckManager, definies ici pour ne pas alourdir le coeur du manager.
-// Le terrain NE LIT PAS encore la carte : rien ici n'est sur le chemin de generation des chunks.
+// Depuis la phase 6, le terrain LIT la carte : LoadWorldMapBlocking la branche dans TerrainConfig au debut de BeginPlay.
 
 #include "ChunckManager.h"
 #include "World/FWorldMap.h"
@@ -11,6 +11,7 @@
 #include "World/FWorldMapHydrology.h"
 #include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
+#include "Structs/FTerrainMapSampler.h"
 
 #include "Async/Async.h"
 #include "Engine/World.h"
@@ -51,49 +52,49 @@ namespace WorldMapDebug
     }
 
     /** Une ligne de bilan de la phase 2 (surface, extremes, croutes, volcans, temps). */
-    void LogTectonicSummary(const TCHAR* Role, const FWorldMapTectonicReport& T)
+    void LogTectonicSummary(const TCHAR* NetRole, const FWorldMapTectonicReport& T)
     {
         UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : terres %lld km2 | de %d m a %d m | croute (echantillons macro) ocean %d, continent %d, arc %d, rift %d | failles %d"),
-            Role, T.LandKm2, T.MinElevationM, T.MaxElevationM,
+            NetRole, T.LandKm2, T.MinElevationM, T.MaxElevationM,
             T.CrustCells[0], T.CrustCells[1], T.CrustCells[2], T.CrustCells[3], T.FaultCells);
         if (T.bComputed)
         {
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : %d plaques, %d volcans, seuil du masque %d | macro %.0f ms, volcans %.0f ms, cote fine %.0f ms, distance %.0f ms, altitude %.0f ms"),
-                Role, T.Plates.Num(), T.Volcanoes.Num(), T.MaskThreshold,
+                NetRole, T.Plates.Num(), T.Volcanoes.Num(), T.MaskThreshold,
                 T.MacroMs, T.VolcanoMs, T.ReliefMaskMs, T.DistanceMs, T.HeightMs);
         }
     }
 
     /** Une ligne de bilan de la phase 3 (erosion, rivieres, lacs, temps). */
-    void LogHydrologySummary(const TCHAR* Role, const FWorldMapHydrologyReport& R, int32 ReliefCellM)
+    void LogHydrologySummary(const TCHAR* NetRole, const FWorldMapHydrologyReport& R, int32 ReliefCellM)
     {
         const double CellKm2 = (double)ReliefCellM * ReliefCellM / 1.0e6;
         UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : %d bassins, rivieres sur %.0f km2, %d lacs (%.0f km2)"),
-            Role, R.NumBasins, R.RiverCells * CellKm2, R.NumLakes, R.LakeCells * CellKm2);
+            NetRole, R.NumBasins, R.RiverCells * CellKm2, R.NumLakes, R.LakeCells * CellKm2);
         if (R.bComputed)
         {
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : erosion %d pas, sommet %d m -> %d m, %.1f km3 enleves, %d cases de cuvettes comblees | inondations %.0f ms, erosion %.0f ms, lissage %.0f ms, passe finale %.0f ms"),
-                Role, R.Steps, R.MaxHeightBeforeM, R.MaxHeightAfterM, R.ErodedVolumeKm3x100 / 100.0, R.FilledCells,
+                NetRole, R.Steps, R.MaxHeightBeforeM, R.MaxHeightAfterM, R.ErodedVolumeKm3x100 / 100.0, R.FilledCells,
                 R.FloodMs, R.ErosionMs, R.DiffusionMs, R.FinalMs);
         }
     }
 
     /** Une ligne de bilan de la phase 4 (climat, glaciation, debit, temps). */
-    void LogClimateSummary(const TCHAR* Role, const FWorldMapClimateReport& R, int32 MacroCellM)
+    void LogClimateSummary(const TCHAR* NetRole, const FWorldMapClimateReport& R, int32 MacroCellM)
     {
         const double CellKm2 = (double)MacroCellM * MacroCellM / 1.0e6;
         UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : climat des terres %.1f C (%.1f .. %.1f), pluie %d mm/an (%d .. %d), anciennement englace %.0f km2 (%.0f au bord de la mer), plus fort debit %.0f m3/s, %d lacs fermes"),
-            Role, R.MeanTempCentiC / 100.0, R.MinTempCentiC / 100.0, R.MaxTempCentiC / 100.0, R.MeanPrecipMm, R.MinPrecipMm, R.MaxPrecipMm,
+            NetRole, R.MeanTempCentiC / 100.0, R.MinTempCentiC / 100.0, R.MaxTempCentiC / 100.0, R.MeanPrecipMm, R.MinPrecipMm, R.MaxPrecipMm,
             R.GlaciatedCells * CellKm2, R.GlaciatedCoastCells * CellKm2, R.MaxDischargeLs / 1000.0, R.EndorheicLakes);
         if (R.bComputed)
         {
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : climat calcule en %.0f ms (champs %.0f, pluie %.0f, debit et glaciers %.0f)"),
-                Role, R.FieldsMs + R.PrecipMs + R.ReliefMs, R.FieldsMs, R.PrecipMs, R.ReliefMs);
+                NetRole, R.FieldsMs + R.PrecipMs + R.ReliefMs, R.FieldsMs, R.PrecipMs, R.ReliefMs);
         }
     }
 
     /** Une ligne de bilan de la phase 5 : les trois roches les plus repandues, les sols, le temps. */
-    void LogGeologySummary(const TCHAR* Role, const FWorldMapGeologyReport& R)
+    void LogGeologySummary(const TCHAR* NetRole, const FWorldMapGeologyReport& R)
     {
         // Les trois plus grandes parts, sans trier tout le tableau (13 valeurs).
         int32 Top[3] = { 0, 0, 0 };
@@ -110,12 +111,12 @@ namespace WorldMapDebug
         }
         auto Pct = [&R](int32 Rock) { return R.LandCells > 0 ? 100.0 * R.RockCells[Rock] / R.LandCells : 0.0; };
         UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : roches %s %.0f %%, %s %.0f %%, %s %.0f %% ; sol %.1f m en moyenne (max %.1f m)"),
-            Role, FWorldMapGeology::RockName(Top[0]), Pct(Top[0]), FWorldMapGeology::RockName(Top[1]), Pct(Top[1]),
+            NetRole, FWorldMapGeology::RockName(Top[0]), Pct(Top[0]), FWorldMapGeology::RockName(Top[1]), Pct(Top[1]),
             FWorldMapGeology::RockName(Top[2]), Pct(Top[2]), R.MeanSoilDm / 10.0, R.MaxSoilDm / 10.0);
         if (R.bComputed)
         {
             UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : geologie calculee en %.0f ms (macro %.0f, relief %.0f)"),
-                Role, R.MacroMs + R.ReliefMs, R.MacroMs, R.ReliefMs);
+                NetRole, R.MacroMs + R.ReliefMs, R.MacroMs, R.ReliefMs);
         }
     }
 
@@ -335,43 +336,83 @@ void AChunckManager::StartWorldMapBuild(bool bForceRebuild)
         });
 }
 
+void AChunckManager::LoadWorldMapBlocking()
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_LoadWorldMapBlocking);
+    if (!TerrainConfig.IsValid())
+    {
+        return;
+    }
+    TerrainConfig->WorldMap.Reset();
+    if (!WorldMapParams.bEnabled)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | %s : carte desactivee (WorldMapParams.bEnabled) : ANCIEN generateur en couches"),
+            WorldMapDebug::NetRoleName(*this));
+        return;
+    }
+
+    // Meme appel que StartWorldMapBuild, mais ici, sur le game thread : la suite de BeginPlay en a besoin tout de suite.
+    // Pas de course possible avec un calcul asynchrone : aucun n'a encore ete lance a ce stade.
+    TSharedPtr<FWorldMap, ESPMode::ThreadSafe> Map = MakeShared<FWorldMap, ESPMode::ThreadSafe>();
+    FWorldMapBuildReport Report;
+    FWorldMapBuilder::LoadOrBuild(WorldMapParams, TerrainConfig->Global.MasterSeed, (int32)VoxelSize,
+        (int32)TerrainConfig->Global.SeaLevel, /*bForceRebuild*/ false, *Map, Report);
+    OnWorldMapReady(Report.bOk ? FWorldMapPtr(Map) : FWorldMapPtr(), Report);
+    if (!WorldMap.IsValid())
+    {
+        UE_LOG(LogTemp, Error, TEXT("WORLDMAP | %s : pas de carte : ANCIEN generateur en couches (%s)"),
+            WorldMapDebug::NetRoleName(*this), *Report.Message);
+        return;
+    }
+
+    // Branchement : la config porte la carte ; chaque copie (zones, villes, rivieres) et chaque job la portera aussi.
+    TerrainConfig->WorldMap = WorldMap;
+    const FWorldMapSpawnReport& S = Report.Spawn;
+    UE_LOG(LogTemp, Display,
+        TEXT("WORLDMAP | %s : terrain branche sur la carte | altitudes %d .. %d vox | origine du monde = case relief (%d, %d), %d m, mer a %d km, %s (niveau de repli %d), cherchee en %.0f ms"),
+        WorldMapDebug::NetRoleName(*this), WorldMap->GetMinHeightVox(), WorldMap->GetMaxHeightVox(), S.CellI, S.CellJ,
+        S.AltitudeM, S.SeaDistanceKm, FWorldMapClimate::ZoneName(S.ClimateZone), S.RelaxLevel, Report.PrepareMs);
+}
+
 void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildReport& Report)
 {
     bWorldMapBuildInFlight = false;
     WorldMapReport = Report;
-    const TCHAR* Role = WorldMapDebug::NetRoleName(*this);
+    const TCHAR* NetRole = WorldMapDebug::NetRoleName(*this);
     if (!NewMap.IsValid())
     {
-        UE_LOG(LogTemp, Error, TEXT("WORLDMAP | %s : carte NON construite : %s"), Role, *Report.Message);
+        UE_LOG(LogTemp, Error, TEXT("WORLDMAP | %s : carte NON construite : %s"), NetRole, *Report.Message);
         return;
     }
 
     const uint32 Previous = WorldMapChecksum;
     // Publication : un lecteur qui tient encore l'ancienne carte la garde jusqu'au bout (compteur de references).
+    // Le TERRAIN, lui, garde la carte branchee au demarrage (TerrainConfig->WorldMap) : un nouveau calcul
+    // (WorldMap.Rebuild) ne change pas le monde en cours de partie, il ne sert qu'a mesurer et a comparer.
     WorldMap = NewMap;
     WorldMapChecksum = Report.Checksum;
 
     UE_LOG(LogTemp, Display,
         TEXT("WORLDMAP | %s : somme %08x | %s en %.0f ms (empreinte %.0f, lecture %.0f, calcul %.0f, somme %.0f, ecriture %.0f) | %.1f Mo en memoire, fichier %.1f Mo | %s"),
-        Role, WorldMapChecksum, Report.bFromCache ? TEXT("relue du cache") : TEXT("calculee"),
+        NetRole, WorldMapChecksum, Report.bFromCache ? TEXT("relue du cache") : TEXT("calculee"),
         Report.TotalMs, Report.FingerprintMs, Report.LoadMs, Report.BuildMs, Report.ChecksumMs, Report.SaveMs,
         WorldMapDebug::ToMo(Report.MemoryBytes), WorldMapDebug::ToMo(Report.FileBytes), *Report.Message);
-    WorldMapDebug::LogTectonicSummary(Role, Report.Tectonics);
-    WorldMapDebug::LogHydrologySummary(Role, Report.Hydrology, NewMap.IsValid() ? NewMap->GetParams().ReliefCellM : 250);
-    WorldMapDebug::LogClimateSummary(Role, Report.Climate, NewMap.IsValid() ? NewMap->GetParams().MacroCellM : 1000);
-    WorldMapDebug::LogGeologySummary(Role, Report.Geology);
+    WorldMapDebug::LogTectonicSummary(NetRole, Report.Tectonics);
+    WorldMapDebug::LogHydrologySummary(NetRole, Report.Hydrology, NewMap.IsValid() ? NewMap->GetParams().ReliefCellM : 250);
+    WorldMapDebug::LogClimateSummary(NetRole, Report.Climate, NewMap.IsValid() ? NewMap->GetParams().MacroCellM : 1000);
+    WorldMapDebug::LogGeologySummary(NetRole, Report.Geology);
 
     // Second calcul (WorldMap.Rebuild) : meme machine, meme entrees -> la somme DOIT etre la meme.
     if (Previous != 0)
     {
         if (Previous == WorldMapChecksum)
         {
-            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : meme somme que la carte precedente : calcul deterministe sur cette machine"), Role);
+            UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : meme somme que la carte precedente : calcul deterministe sur cette machine"), NetRole);
         }
         else
         {
             UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | %s : la somme a CHANGE (%08x -> %08x) : reglages modifies, ou calcul non deterministe"),
-                Role, Previous, WorldMapChecksum);
+                NetRole, Previous, WorldMapChecksum);
         }
     }
 
@@ -422,30 +463,33 @@ void AChunckManager::RequestWorldMapFromServer()
 
 void AChunckManager::WorldMapInfo()
 {
-    const TCHAR* Role = WorldMapDebug::NetRoleName(*this);
+    const TCHAR* NetRole = WorldMapDebug::NetRoleName(*this);
     if (!WorldMap.IsValid())
     {
-        UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | %s : pas de carte (%s)"), Role,
+        UE_LOG(LogTemp, Warning, TEXT("WORLDMAP | %s : pas de carte (%s)"), NetRole,
             bWorldMapBuildInFlight ? TEXT("calcul en cours") : *WorldMapReport.Message);
         return;
     }
     const FWorldMap& Map = *WorldMap;
     const FWorldMapParams& P = Map.GetParams();
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : version %u, graine %d, somme %08x (serveur %08x), empreinte des entrees %08x"),
-        Role, WorldMapGeneratorVersion, Map.GetSeed(), WorldMapChecksum, ServerWorldMapChecksum, Map.GetInputFingerprint());
+        NetRole, WorldMapGeneratorVersion, Map.GetSeed(), WorldMapChecksum, ServerWorldMapChecksum, Map.GetInputFingerprint());
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   domaine %d km, macro %d x %d au pas de %d m, relief %d x %d au pas de %d m, %.1f Mo"),
         P.DomainSizeKm, Map.GetSize(EWorldMapGrid::Macro), Map.GetSize(EWorldMapGrid::Macro), P.MacroCellM,
         Map.GetSize(EWorldMapGrid::Relief), Map.GetSize(EWorldMapGrid::Relief), P.ReliefCellM,
         WorldMapDebug::ToMo(Map.GetAllocatedBytes()));
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   %s en %.0f ms, cache %s (%s)"),
         WorldMapReport.bFromCache ? TEXT("relue") : TEXT("calculee"), WorldMapReport.TotalMs, *WorldMapReport.CachePath, *WorldMapReport.Message);
-    WorldMapDebug::LogTectonicSummary(Role, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
-    WorldMapDebug::LogHydrologySummary(Role, WorldMapReport.Hydrology, Map.GetParams().ReliefCellM);
-    WorldMapDebug::LogClimateSummary(Role, WorldMapReport.Climate, Map.GetParams().MacroCellM);
-    WorldMapDebug::LogGeologySummary(Role, WorldMapReport.Geology);
+    WorldMapDebug::LogTectonicSummary(NetRole, WorldMapReport.Tectonics);   // avant le test du joueur : utile meme sans pion
+    WorldMapDebug::LogHydrologySummary(NetRole, WorldMapReport.Hydrology, Map.GetParams().ReliefCellM);
+    WorldMapDebug::LogClimateSummary(NetRole, WorldMapReport.Climate, Map.GetParams().MacroCellM);
+    WorldMapDebug::LogGeologySummary(NetRole, WorldMapReport.Geology);
 
-    // Au point du joueur : la carte (interpolee) contre le generateur actuel. Depuis la phase 2, ce sont deux
-    // mondes differents (le terrain ne lira la carte qu'en phase 6) : l'ecart n'est qu'une information.
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   origine du monde (voxel 0, 0) a %lld, %lld vox du centre de la carte | terrain %s"),
+        Map.GetAnchorXVox(), Map.GetAnchorYVox(),
+        TerrainGenerator.UsesWorldMap() ? TEXT("branche sur la carte") : TEXT("ANCIEN generateur (pas de carte branchee)"));
+
+    // Au point du joueur : la carte seule (interpolee) contre le terrain (carte + detail local, zones exclues).
     const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
     const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
     if (!Pawn)
@@ -455,20 +499,19 @@ void AChunckManager::WorldMapInfo()
     const FIntVector V = WorldToVoxelGlobal(Pawn->GetActorLocation());
     const double MapH = (double)Map.SampleHeightVox256(V.X, V.Y) / 256.0;
     const double GenH = (double)TerrainGenerator.ComputeNaturalHeight((float)V.X, (float)V.Y);
-    // Pixel du joueur dans les PNG (WorldMap.Export) : echantillon le plus proche.
-    auto Pixel = [&Map](EWorldMapGrid G, int32 C) -> int64
+    // Pixel du joueur dans les PNG (WorldMap.Export) : echantillon le plus proche (origine deplacee comprise).
+    auto Pixel = [&Map](EWorldMapGrid G, int32 C, bool bAxisY) -> int64
         {
-            const int64 Cell = Map.GetCellVox(G);
-            return FMath::Clamp<int64>(((int64)C - Map.GetOriginVox() + Cell / 2) / Cell, 0, Map.GetSize(G) - 1);
+            return Map.NearestCell(G, (int64)C, bAxisY);
         };
-    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   joueur en voxel (%d, %d) : carte %.1f vox, generateur %.1f vox (ecart %.1f m) | pixel relief (%lld, %lld), macro (%lld, %lld)"),
+    UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   joueur en voxel (%d, %d) : carte %.1f vox, terrain %.1f vox (detail %.1f m) | pixel relief (%lld, %lld), macro (%lld, %lld)"),
         V.X, V.Y, MapH, GenH, (MapH - GenH) * (double)VoxelSize / 100.0,
-        Pixel(EWorldMapGrid::Relief, V.X), Pixel(EWorldMapGrid::Relief, V.Y),
-        Pixel(EWorldMapGrid::Macro, V.X), Pixel(EWorldMapGrid::Macro, V.Y));
+        Pixel(EWorldMapGrid::Relief, V.X, false), Pixel(EWorldMapGrid::Relief, V.Y, true),
+        Pixel(EWorldMapGrid::Macro, V.X, false), Pixel(EWorldMapGrid::Macro, V.Y, true));
 
     // Tectonique au plus proche echantillon macro.
-    const int32 MX = (int32)Pixel(EWorldMapGrid::Macro, V.X);
-    const int32 MY = (int32)Pixel(EWorldMapGrid::Macro, V.Y);
+    const int32 MX = (int32)Pixel(EWorldMapGrid::Macro, V.X, false);
+    const int32 MY = (int32)Pixel(EWorldMapGrid::Macro, V.Y, true);
     const int32 Faults = Map.GetValue(EWorldMapField::Faults, MX, MY);
     UE_LOG(LogTemp, Display, TEXT("WORLDMAP |   plaque %d, croute %s, soulevement %.2f mm/an, volcanisme %d/255, failles%s%s%s%s%s"),
         Map.GetValue(EWorldMapField::PlateId, MX, MY),
@@ -492,11 +535,11 @@ void AChunckManager::WorldMapInfo()
         WorldMapDebug::CompassName(Wind + 128), ((Wind + 128) & 255) * 360.0 / 256.0,
         Map.GetValue(EWorldMapField::WindSpeed, MX, MY) * 0.25,
         Map.GetValue(EWorldMapField::Glaciation, MX, MY),
-        FWorldMapClimate::LatitudeCentiDegAt(Map.GetParams(), (int64)V.Y * (int64)VoxelSize / 100) / 100.0);
+        FWorldMapClimate::LatitudeCentiDegAt(Map.GetParams(), Map.WorldVoxToDomainM((int64)V.Y, true)) / 100.0);
 
     // Hydrologie au plus proche echantillon de relief : surface drainee, debit, lac, bassin, chemin de l'eau jusqu'a la mer.
-    const int32 RX = (int32)Pixel(EWorldMapGrid::Relief, V.X);
-    const int32 RY = (int32)Pixel(EWorldMapGrid::Relief, V.Y);
+    const int32 RX = (int32)Pixel(EWorldMapGrid::Relief, V.X, false);
+    const int32 RY = (int32)Pixel(EWorldMapGrid::Relief, V.Y, true);
     const int32 Flow = Map.GetValue(EWorldMapField::FlowDir, RX, RY);
     // Roche et sol (phase 5), sur terre comme sur le fond marin.
     const int32 Rock = Map.GetValue(EWorldMapField::Rock, RX, RY);
@@ -648,5 +691,117 @@ static FAutoConsoleCommandWithWorldAndArgs GWorldMapRebuildCommand(
             if (AChunckManager* Manager = WorldMapDebug::FindManager(World))
             {
                 Manager->StartWorldMapBuild(/*bForceRebuild*/ true);
+            }
+        }));
+
+// ---- Terrain branche sur la carte (phase 6) ----
+
+void AChunckManager::TerrainInfo()
+{
+    const TCHAR* NetRole = WorldMapDebug::NetRoleName(*this);
+    const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+    const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    if (!Pawn || !TerrainGenerator.IsReady())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("TERRAIN | %s : pas de joueur ou generateur pas pret"), NetRole);
+        return;
+    }
+    const FIntVector V = WorldToVoxelGlobal(Pawn->GetActorLocation());
+    const float X = (float)V.X;
+    const float Y = (float)V.Y;
+    const float Natural = TerrainGenerator.ComputeNaturalHeight(X, Y);
+    uint8 Surface = 0;
+    const float Final = TerrainGenerator.ComputeHeightAndSurface(X, Y, Surface);
+    UE_LOG(LogTemp, Display, TEXT("TERRAIN | %s : joueur en voxel (%d, %d, %d) | sol naturel %.1f vox, avec zones %.1f vox (materiau impose %d) | plafond %.0f vox"),
+        NetRole, V.X, V.Y, V.Z, Natural, Final, Surface, TerrainGenerator.GetMaxPossibleHeight());
+    if (!TerrainGenerator.UsesWorldMap())
+    {
+        UE_LOG(LogTemp, Display, TEXT("TERRAIN |   ANCIEN generateur en couches (pas de carte branchee)"));
+        return;
+    }
+
+    const FTerrainMapSampler& S = TerrainGenerator.GetMapSampler();
+    FTerrainMapHeightParts Parts;
+    S.HeightWithParts(X, Y, Parts);
+    const float VoxPerM = 100.0f / VoxelSize;
+    UE_LOG(LogTemp, Display, TEXT("TERRAIN |   carte %.1f vox + detail %.2f m | relief %.0f %%, fond de vallee %.0f %%, attenuation cotiere %.0f %%"),
+        Parts.MapVox, Parts.DetailVox / VoxPerM, Parts.Roughness * 100.0f, Parts.Valley * 100.0f, Parts.CoastFade * 100.0f);
+
+    const FTerrainColumnGeology G = TerrainGenerator.ComputeColumnGeology(X, Y);
+    const int32 Ground = FMath::FloorToInt(Natural) - 1;   // premier voxel solide sous la surface
+    UE_LOG(LogTemp, Display, TEXT("TERRAIN |   roche %s, climat %s, sol %.1f m, strates decalees de %d vox | materiaux : surface %d, -1 m %d, -5 m %d, -20 m %d"),
+        FWorldMapGeology::RockName(G.Rock), FWorldMapClimate::ZoneName(G.Zone), G.SoilVox / VoxPerM, G.StrataShiftVox,
+        TerrainGenerator.MaterialIdAt(G, Natural, V.X, V.Y, Ground, 0),
+        TerrainGenerator.MaterialIdAt(G, Natural, V.X, V.Y, Ground - FMath::RoundToInt(VoxPerM), 0),
+        TerrainGenerator.MaterialIdAt(G, Natural, V.X, V.Y, Ground - FMath::RoundToInt(5.0f * VoxPerM), 0),
+        TerrainGenerator.MaterialIdAt(G, Natural, V.X, V.Y, Ground - FMath::RoundToInt(20.0f * VoxPerM), 0));
+}
+
+void AChunckManager::TerrainBench(int32 Columns)
+{
+    if (!TerrainConfig.IsValid() || !TerrainGenerator.IsReady())
+    {
+        return;
+    }
+    Columns = FMath::Clamp(Columns, 1000, 4000000);
+    const int32 Side = FMath::Max(1, (int32)FMath::Sqrt((float)Columns));
+    const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+    const FIntVector O = (PC && PC->GetPawn()) ? WorldToVoxelGlobal(PC->GetPawn()->GetActorLocation()) : FIntVector::ZeroValue;
+
+    // L'ancien generateur, sur une COPIE de la config sans carte : meme machine, memes colonnes, meme instant.
+    TSharedPtr<FTerrainConfig, ESPMode::ThreadSafe> LegacyCfg = MakeShared<FTerrainConfig, ESPMode::ThreadSafe>(*TerrainConfig);
+    LegacyCfg->WorldMap.Reset();
+    FTerrainGenerator Legacy;
+    Legacy.SetConfig(LegacyCfg);
+
+    // Une colonne = ce que fait le worker : hauteur, geologie, puis le materiau de chaque voxel d'un chunk (32 en z).
+    auto Run = [&](const FTerrainGenerator& Gen) -> double
+        {
+            volatile uint32 Sink = 0;
+            const double T0 = FPlatformTime::Seconds();
+            for (int32 j = 0; j < Side; ++j)
+            {
+                for (int32 i = 0; i < Side; ++i)
+                {
+                    const int32 gx = O.X + i * 3;   // pas de 30 cm : des colonnes voisines mais pas identiques
+                    const int32 gy = O.Y + j * 3;
+                    uint8 Surf = 0;
+                    const float H = Gen.ComputeHeightAndSurface((float)gx, (float)gy, Surf);
+                    const FTerrainColumnGeology G = Gen.ComputeColumnGeology((float)gx, (float)gy);
+                    const int32 Top = FMath::FloorToInt(H);
+                    for (int32 z = 0; z < ChunkSize; ++z)
+                    {
+                        Sink = Sink + Gen.MaterialIdAt(G, H, gx, gy, Top - z, 0, Surf);
+                    }
+                }
+            }
+            return (FPlatformTime::Seconds() - T0) * 1.0e9 / ((double)Side * Side);
+        };
+    const double MapNs = Run(TerrainGenerator);
+    const double LegacyNs = Run(Legacy);
+    UE_LOG(LogTemp, Display, TEXT("TERRAIN | banc sur %d colonnes (un thread) : %s %.0f ns par colonne, ancien generateur %.0f ns, rapport x%.2f"),
+        Side * Side, TerrainGenerator.UsesWorldMap() ? TEXT("carte") : TEXT("generateur actuel (sans carte)"),
+        MapNs, LegacyNs, LegacyNs > 0.0 ? MapNs / LegacyNs : 0.0);
+}
+
+static FAutoConsoleCommandWithWorldAndArgs GTerrainInfoCommand(
+    TEXT("Terrain.Info"),
+    TEXT("Terrain au point du joueur : altitude de la carte, detail local, roche, sol, climat, materiaux en profondeur."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                Manager->TerrainInfo();
+            }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GTerrainBenchCommand(
+    TEXT("Terrain.Bench"),
+    TEXT("Terrain.Bench [colonnes=250000] : temps par colonne (hauteur, geologie, 32 materiaux), carte contre ancien generateur."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (AChunckManager* Manager = WorldMapDebug::FindManager(World))
+            {
+                Manager->TerrainBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 250000);
             }
         }));

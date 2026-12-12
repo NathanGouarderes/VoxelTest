@@ -95,6 +95,26 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Horloge|Soleil", meta = (ClampMin = "0.01"))
 	double SunUpdateMinDeltaDeg = 0.1;
 
+	// La nuit : sans autre lumiere, un soleil sous l'horizon n'eclaire plus rien et l'ecran devient noir.
+	// La MEME lumiere devient alors la lune : direction opposee au soleil (pleine lune chaque nuit, simplification
+	// en attendant les phases de la lune), faible intensite, teinte froide. Elle prend le relais au milieu du
+	// crepuscule, quand le soleil est a TwilightDeg / 2 sous l'horizon : a cet instant les deux eclairent zero.
+	UPROPERTY(EditAnywhere, Category = "Horloge|Nuit")
+	bool bMoonLight = true;
+
+	// Eclairement de la lune (lux). La vraie pleine lune donne 0.1 a 0.3 lux ; un peu plus, pour que l'adaptation
+	// de l'oeil (exposition automatique) rende la nuit jouable.
+	UPROPERTY(EditAnywhere, Category = "Horloge|Nuit", meta = (ClampMin = "0"))
+	float MoonIntensityLux = 0.6f;
+
+	UPROPERTY(EditAnywhere, Category = "Horloge|Nuit")
+	FLinearColor MoonColor = FLinearColor(0.55f, 0.65f, 1.0f);
+
+	// Profondeur du crepuscule (degres sous l'horizon) : de 0 a TwilightDeg / 2 le soleil s'eteint,
+	// puis la lune monte jusqu'a son plein eclat a TwilightDeg.
+	UPROPERTY(EditAnywhere, Category = "Horloge|Nuit", meta = (ClampMin = "0.5", ClampMax = "18"))
+	double TwilightDeg = 6.0;
+
 	// ---------- Lecture : toutes les machines ----------
 
 	double GetGameSeconds() const;              // avec fraction : pour le rendu
@@ -144,5 +164,10 @@ private:
 	bool bHasSunRotation = false;
 	bool bWarnedSunMobility = false;
 	bool bWarnedNoSun = false;
+	// Reglages de jour de la lumiere, lus une fois : la lune les remplace la nuit, le soleil les reprend le matin.
+	bool bHasDayLight = false;
+	float DayIntensity = 0.0f;
+	FLinearColor DayColor = FLinearColor::White;
+	float LastIntensity = -1.0f;
 	bool bLoggedFirstState = false;
 };

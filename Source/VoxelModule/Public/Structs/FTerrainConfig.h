@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "FTerrainZones.h"
+#include "FTerrainMapDetail.h"
 #include "FTerrainConfig.generated.h"
+
+class FWorldMap;   // World/FWorldMap.h : seul le pointeur partage est stocke ici
 
 UENUM()
 enum class ETerrainLayerType : uint8
@@ -255,4 +258,16 @@ struct FTerrainConfig
      *  Tout porteur de l'ANCIENNE config (job en vol) garde donc un terrain coherent jusqu'au bout.
      *  Pas de UPROPERTY : construit a l'execution (generation du monde, journal replique). */
     TSharedPtr<const FTerrainZoneSet, ESPMode::ThreadSafe> Zones;
+
+    /** Amplification locale de la carte du monde (phase 6 de la mission terrain). Sans carte : ignore. */
+    UPROPERTY(EditAnywhere)
+    FTerrainMapDetail MapDetail;
+
+    /**
+     * Carte du monde (phase 6). Valide : le relief, les roches et les sols viennent de la carte, les couches de
+     * bruit ci-dessus (Layers, ControlFields, HeightSpline) ne servent plus. Vide : l'ancien generateur, inchange.
+     * IMMUABLE et partagee comme Zones : chaque copie de la config (zones, villes, rivieres, jobs) la porte.
+     * Pas de UPROPERTY : elle est branchee a l'execution par AChunckManager::AttachWorldMapToTerrain.
+     */
+    TSharedPtr<const FWorldMap, ESPMode::ThreadSafe> WorldMap;
 };

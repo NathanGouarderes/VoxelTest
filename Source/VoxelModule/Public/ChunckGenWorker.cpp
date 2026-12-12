@@ -325,7 +325,7 @@ uint32 ChunckGenWorker::Run()
 	int32                 ColCacheLOD = INDEX_NONE;
 	const FTerrainConfig* ColCacheConfig = nullptr;
 	TArray<float>         ColHeights;
-	TArray<float>         ColProvinces;
+	TArray<FTerrainColumnGeology> ColGeology;   // geologie de chaque colonne (roche et sol de la carte, ou province)
 	TArray<uint8>         ColSurfaces;    // materiau de surface impose par une zone (0 = terrain)
 
 	while (!bStopRequest)
@@ -410,7 +410,7 @@ uint32 ChunckGenWorker::Run()
 					ColCacheLOD = Job.RenderLOD;
 					ColCacheConfig = ConfigRaw;
 					ColHeights.SetNumUninitialized(SubSize * SubSize);
-					ColProvinces.SetNumUninitialized(SubSize * SubSize);
+					ColGeology.SetNum(SubSize * SubSize);
 					ColSurfaces.SetNumUninitialized(SubSize * SubSize);
 
 					for (int32 x = 0; x < SubSize; ++x)
@@ -422,7 +422,7 @@ uint32 ChunckGenWorker::Run()
 							const int32 i = x + y * SubSize;
 							// Hauteur zones comprises (plateaux, chemins, lits) + materiau de surface impose.
 							ColHeights[i] = Generator.ComputeHeightAndSurface((float)gx, (float)gy, ColSurfaces[i]);
-							ColProvinces[i] = Generator.ComputeProvince((float)gx, (float)gy);
+							ColGeology[i] = Generator.ComputeColumnGeology((float)gx, (float)gy);
 						}
 					}
 				}
@@ -452,14 +452,14 @@ uint32 ChunckGenWorker::Run()
 
 							const int32 gx = OX + x * Step;
 							const int32 gy = OY + y * Step;
-							const float Province = ColProvinces[ci];
+							const FTerrainColumnGeology& Geology = ColGeology[ci];
 
 							for (int32 z = 0; z < SubSize; ++z)
 							{
 								const int32 gz = OZ + z * Step;
 								const int32 Index = x + y * SubSize + z * SubSize * SubSize;
 								LocalVoxel[Index].Material.Id =
-									Generator.MaterialIdAt(Province, Height, gx, gy, gz, Job.RenderLOD, ColSurfaces[ci]);
+									Generator.MaterialIdAt(Geology, Height, gx, gy, gz, Job.RenderLOD, ColSurfaces[ci]);
 							}
 						}
 					}

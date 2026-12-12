@@ -146,12 +146,68 @@ int64 FWorldMap::GetAllocatedBytes() const
     return Total;
 }
 
-int32 FWorldMap::NearestIndex(EWorldMapGrid G, int64 V) const
+int32 FWorldMap::NearestCell(EWorldMapGrid G, int64 V, bool bAxisY) const
 {
     const int64 Cell = GetCellVox(G);
+    // Position dans le domaine (ancrage compris), relative au coin sud-ouest ;
     // + Cell / 2 puis division vers -infini = arrondi au plus proche echantillon.
-    const int64 I = WorldMapMath::FloorDiv64(V - OriginVox + Cell / 2, Cell);
+    const int64 Local = V + (bAxisY ? AnchorYVox : AnchorXVox) - OriginVox;
+    const int64 I = WorldMapMath::FloorDiv64(Local + Cell / 2, Cell);
     return (int32)FMath::Clamp<int64>(I, 0, GetSize(G) - 1);
+}
+
+int32 FWorldMap::SampleNearest(EWorldMapField F, int64 X, int64 Y) const
+{
+    if (!IsAllocated())
+    {
+        return 0;
+    }
+    const EWorldMapGrid G = GWorldMapFieldInfos[(int32)F].Grid;
+    return GetValue(F, NearestCell(G, X, false), NearestCell(G, Y, true));
+}
+
+int32 FWorldMap::SampleBilinear256(EWorldMapField F, int64 X, int64 Y) const
+{
+    if (!IsAllocated())
+    {
+        return 0;
+    }
+    const EWorldMapGrid G = GWorldMapFieldInfos[(int32)F].Grid;
+    const int64 C = GetCellVox(G);
+    const int32 N = GetSize(G);
+    const int64 RX = FMath::Clamp<int64>(X + AnchorXVox - OriginVox, 0, (int64)(N - 1) * C);
+    const int64 RY = FMath::Clamp<int64>(Y + AnchorYVox - OriginVox, 0, (int64)(N - 1) * C);
+    const int32 IX = (int32)(RX / C);
+    const int32 IY = (int32)(RY / C);
+    const int32 IX1 = FMath::Min(IX + 1, N - 1);
+    const int32 IY1 = FMath::Min(IY + 1, N - 1);
+    const int64 FX = RX - (int64)IX * C;
+    const int64 FY = RY - (int64)IY * C;
+    const int64 Bottom = (int64)GetValue(F, IX, IY) * (C - FX) + (int64)GetValue(F, IX1, IY) * FX;
+    const int64 Top = (int64)GetValue(F, IX, IY1) * (C - FX) + (int64)GetValue(F, IX1, IY1) * FX;
+    return (int32)WorldMapMath::FloorDiv64((Bottom * (C - FY) + Top * FY) * 256, C * C);
+}
+
+void FWorldMap::ComputeHeightRange()
+{
+    if (!IsAllocated())
+    {
+        return;
+    }
+    const uint8* Data = Fields[(int32)EWorldMapField::Height].GetData();
+    const int64 Num = (int64)ReliefSize * ReliefSize;
+    int32 Lo = MAX_int32;
+    int32 Hi = MIN_int32;
+    for (int64 Idx = 0; Idx < Num; ++Idx)
+    {
+        int16 H = 0;
+        FMemory::Memcpy(&H, Data + Idx * 2, 2);
+        Lo = FMath::Min<int32>(Lo, H);
+        Hi = FMath::Max<int32>(Hi, H);
+    }
+    // Unites de 25 cm -> voxels, arrondis vers l'exterieur (bas vers -infini, haut vers +infini).
+    MinHeightVox = (int32)WorldMapMath::FloorDiv64((int64)Lo * WorldMapHeightUnitCm, VoxelSizeCm);
+    MaxHeightVox = (int32)-WorldMapMath::FloorDiv64(-(int64)Hi * WorldMapHeightUnitCm, VoxelSizeCm);
 }
 
 int32 FWorldMap::SampleHeightVox256(int64 X, int64 Y) const
@@ -163,9 +219,9 @@ int32 FWorldMap::SampleHeightVox256(int64 X, int64 Y) const
     const int64 C = ReliefCellVox;
     const int32 N = ReliefSize;
 
-    // Position relative au coin du domaine, bornee : hors du domaine, on prolonge le bord.
-    const int64 RX = FMath::Clamp<int64>(X - OriginVox, 0, (int64)(N - 1) * C);
-    const int64 RY = FMath::Clamp<int64>(Y - OriginVox, 0, (int64)(N - 1) * C);
+    // Position relative au coin du domaine (ancrage compris), bornee : hors du domaine, on prolonge le bord.
+    const int64 RX = FMath::Clamp<int64>(X + AnchorXVox - OriginVox, 0, (int64)(N - 1) * C);
+    const int64 RY = FMath::Clamp<int64>(Y + AnchorYVox - OriginVox, 0, (int64)(N - 1) * C);
 
     // RX, RY >= 0 : la division ordinaire est deja une division vers -infini.
     const int32 IX0 = (int32)(RX / C);
@@ -201,20 +257,125 @@ FWorldMapColumn FWorldMap::SampleColumn(int64 X, int64 Y) const
     }
     Out.HeightVox256 = SampleHeightVox256(X, Y);
 
-    const int32 MX = NearestIndex(EWorldMapGrid::Macro, X);
-    const int32 MY = NearestIndex(EWorldMapGrid::Macro, Y);
+    const int32 MX = NearestCell(EWorldMapGrid::Macro, X, false);
+    const int32 MY = NearestCell(EWorldMapGrid::Macro, Y, true);
     Out.Temperature = (int16)GetValue(EWorldMapField::Temperature, MX, MY);
     Out.Precipitation = (uint16)GetValue(EWorldMapField::Precipitation, MX, MY);
     Out.ClimateZone = (uint8)GetValue(EWorldMapField::ClimateZone, MX, MY);
     Out.Country = (uint8)GetValue(EWorldMapField::Country, MX, MY);
 
-    const int32 RX = NearestIndex(EWorldMapGrid::Relief, X);
-    const int32 RY = NearestIndex(EWorldMapGrid::Relief, Y);
+    const int32 RX = NearestCell(EWorldMapGrid::Relief, X, false);
+    const int32 RY = NearestCell(EWorldMapGrid::Relief, Y, true);
     Out.Rock = (uint8)GetValue(EWorldMapField::Rock, RX, RY);
     Out.SoilDepth = (uint8)GetValue(EWorldMapField::SoilDepth, RX, RY);
     Out.SpecialRelief = (uint8)GetValue(EWorldMapField::SpecialRelief, RX, RY);
     Out.LakeId = (uint16)GetValue(EWorldMapField::LakeId, RX, RY);
     return Out;
+}
+
+namespace WorldMapMath
+{
+    /**
+     * Poids de Catmull-Rom MULTIPLIES PAR 2, en Q16, pour une fraction T en Q16 (0..65536).
+     * Catmull-Rom : w0 = (-t^3 + 2t^2 - t) / 2, w1 = (3t^3 - 5t^2 + 2) / 2, w2 = (-3t^3 + 4t^2 + t) / 2, w3 = (t^3 - t^2) / 2.
+     * Sans la division par 2, la somme vaut EXACTEMENT 2 * 65536 quel que soit l'arrondi de t^2 et t^3
+     * (les termes en t^3, t^2 et t s'annulent deux a deux) : pas de derive de l'altitude d'une colonne a l'autre.
+     */
+    FORCEINLINE void CatmullRomWeights2(int64 T, int64 W[4])
+    {
+        const int64 T2 = (T * T) >> 16;
+        const int64 T3 = (T2 * T) >> 16;
+        W[0] = -T3 + 2 * T2 - T;
+        W[1] = 3 * T3 - 5 * T2 + 2 * 65536;
+        W[2] = -3 * T3 + 4 * T2 + T;
+        W[3] = T3 - T2;
+    }
+
+    /** Bilineaire entiere : V00 en (0, 0), V10 en (C, 0), V01 en (0, C), V11 en (C, C) ; FX, FY dans 0..C. */
+    FORCEINLINE int64 Bilinear(int64 V00, int64 V10, int64 V01, int64 V11, int64 FX, int64 FY, int64 C)
+    {
+        const int64 Bottom = V00 * (C - FX) + V10 * FX;
+        const int64 Top = V01 * (C - FX) + V11 * FX;
+        return FloorDiv64(Bottom * (C - FY) + Top * FY, C * C);
+    }
+}
+
+void FWorldMap::SampleRelief(int64 X, int64 Y, FWorldMapReliefSample& Out) const
+{
+    Out = FWorldMapReliefSample();
+    if (!IsAllocated())
+    {
+        return;
+    }
+    const int64 C = ReliefCellVox;
+    const int32 N = ReliefSize;
+
+    // Cellule et fraction, comme SampleHeightVox256 (hors domaine : le bord est prolonge).
+    const int64 RX = FMath::Clamp<int64>(X + AnchorXVox - OriginVox, 0, (int64)(N - 1) * C);
+    const int64 RY = FMath::Clamp<int64>(Y + AnchorYVox - OriginVox, 0, (int64)(N - 1) * C);
+    const int32 IX = (int32)(RX / C);
+    const int32 IY = (int32)(RY / C);
+    const int64 FX = RX - (int64)IX * C;
+    const int64 FY = RY - (int64)IY * C;
+
+    // Les 4 x 4 echantillons autour de la cellule : colonnes IX-1 .. IX+2, lignes IY-1 .. IY+2 (bornees).
+    const uint8* HeightData = Fields[(int32)EWorldMapField::Height].GetData();
+    int64 H[4][4];
+    int64 Lo = MAX_int64;
+    int64 Hi = MIN_int64;
+    for (int32 J = 0; J < 4; ++J)
+    {
+        const int64 Row = (int64)FMath::Clamp(IY - 1 + J, 0, N - 1) * N;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            int16 V = 0;
+            FMemory::Memcpy(&V, HeightData + (Row + FMath::Clamp(IX - 1 + I, 0, N - 1)) * 2, 2);
+            H[J][I] = V;
+            Lo = FMath::Min<int64>(Lo, V);
+            Hi = FMath::Max<int64>(Hi, V);
+        }
+    }
+
+    // 1) Altitude : Catmull-Rom en X sur chaque ligne, puis en Y. Les poids sont doubles (somme 2^17) :
+    //    le resultat vaut l'altitude (unites de 25 cm) multipliee par 2^34. Pire cas : 2^15 * 1,25 * 2^17 * 1,25 * 2^17 < 2^50.
+    int64 WX[4];
+    int64 WY[4];
+    WorldMapMath::CatmullRomWeights2(FX * 65536 / C, WX);
+    WorldMapMath::CatmullRomWeights2(FY * 65536 / C, WY);
+    int64 Acc = 0;
+    for (int32 J = 0; J < 4; ++J)
+    {
+        const int64 Row = WX[0] * H[J][0] + WX[1] * H[J][1] + WX[2] * H[J][2] + WX[3] * H[J][3];
+        Acc += WY[J] * Row;
+    }
+    // Catmull-Rom peut depasser legerement ses echantillons pres d'un sommet ou d'un creux : on borne aux 16 valeurs lues.
+    // Le haut de la carte reste ainsi le vrai maximum (GetMaxHeightVox), sans marge a deviner.
+    Acc = FMath::Clamp<int64>(Acc, Lo * ((int64)1 << 34), Hi * ((int64)1 << 34));   // produit, pas decalage : Lo peut etre negatif
+    // Altitude en Q16 (unites de 25 cm * 65536), puis en 1/256 de voxel : * 25 * 256 / (65536 * VoxelSizeCm).
+    const int64 HeightQ16 = WorldMapMath::FloorDiv64(Acc, (int64)1 << 18);
+    Out.HeightVox256 = (int32)WorldMapMath::FloorDiv64(HeightQ16 * WorldMapHeightUnitCm * 256, (int64)65536 * VoxelSizeCm);
+
+    // 2) Pente aux 4 echantillons de la cellule : plus forte des deux differences centrees, puis bilineaire.
+    //    Difference centree sur deux pas -> denivele par pas = moitie ; unites de 25 cm -> cm.
+    auto SlopeAt = [&H](int32 J, int32 I) -> int64
+        {
+            const int64 DX = FMath::Abs(H[J][I + 1] - H[J][I - 1]);
+            const int64 DY = FMath::Abs(H[J + 1][I] - H[J - 1][I]);
+            return FMath::Max(DX, DY) * WorldMapHeightUnitCm / 2;
+        };
+    Out.SlopeCm = (int32)WorldMapMath::Bilinear(SlopeAt(1, 1), SlopeAt(1, 2), SlopeAt(2, 1), SlopeAt(2, 2), FX, FY, C);
+
+    // 3) Surface drainee et sol : bilineaires sur les 4 echantillons de la cellule.
+    const int32 IX1 = FMath::Min(IX + 1, N - 1);
+    const int32 IY1 = FMath::Min(IY + 1, N - 1);
+    const int64 I00 = (int64)IY * N + IX;
+    const int64 I10 = (int64)IY * N + IX1;
+    const int64 I01 = (int64)IY1 * N + IX;
+    const int64 I11 = (int64)IY1 * N + IX1;
+    const uint8* Area = Fields[(int32)EWorldMapField::DrainageArea].GetData();
+    const uint8* Soil = Fields[(int32)EWorldMapField::SoilDepth].GetData();
+    Out.Drainage256 = (int32)WorldMapMath::Bilinear((int64)Area[I00] * 256, (int64)Area[I10] * 256, (int64)Area[I01] * 256, (int64)Area[I11] * 256, FX, FY, C);
+    Out.SoilDm256 = (int32)WorldMapMath::Bilinear((int64)Soil[I00] * 256, (int64)Soil[I10] * 256, (int64)Soil[I01] * 256, (int64)Soil[I11] * 256, FX, FY, C);
 }
 
 uint32 FWorldMap::ComputeChecksum() const

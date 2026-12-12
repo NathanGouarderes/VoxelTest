@@ -83,12 +83,12 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
                 {
                     continue;
                 }
-                const float Province = Generator.ComputeProvince((float)gx, (float)gy);
+                const FTerrainColumnGeology Geology = Generator.ComputeColumnGeology((float)gx, (float)gy);
                 for (int32 z = -1; z <= CS; ++z)
                 {
                     const int64 gz = O[2] + z * Step;
                     const int32 Index = (x + 1) + (y + 1) * PS + (z + 1) * PS * PS;
-                    Pad[Index].Material.Id = Generator.MaterialIdAt(Province, Height,
+                    Pad[Index].Material.Id = Generator.MaterialIdAt(Geology, Height,
                         (int32)gx, (int32)gy, (int32)gz, MatLOD, Surface);
                 }
             }

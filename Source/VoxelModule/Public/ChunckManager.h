@@ -149,7 +149,7 @@ struct FVoxelColumnCache
     int32 X = 0;
     int32 Y = 0;
     float Height = 0.0f;
-    float Province = 0.0f;
+    FTerrainColumnGeology Geology;     // roche et sol de la colonne (carte du monde), ou province (ancien generateur)
     const void* ConfigKey = nullptr;   // une autre config = un autre terrain : cache invalide
 };
 
@@ -356,8 +356,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Voxel | World")
 	int32 MasterWorldSeed = 1338;
 
-	// --- Carte du monde (mission terrain). Phase 1 : conteneur, cache, somme ; le terrain ne la lit pas encore.
-	//     Pas encore copiee dans FChunkGenJob : aucun worker ne la lit. Elle le sera en phase 6.
+	// --- Carte du monde (mission terrain). Depuis la phase 6, le terrain la lit : elle est branchee dans
+	//     TerrainConfig (FTerrainConfig::WorldMap), que chaque FChunkGenJob porte deja. Rien a recopier dans le job.
 	UPROPERTY(EditAnywhere, Category = "Voxel | Carte du monde")
 	FWorldMapParams WorldMapParams;
 
@@ -381,6 +381,18 @@ public:
 	void RequestWorldMapFromServer();
 	void WorldMapInfo();                                 // commande WorldMap.Info
 	void WorldMapExportPng(const FString& FieldName);    // commande WorldMap.Export
+	/**
+	 * Phase 6 : lit la carte (ou la calcule, une seule fois par graine et par version) SUR LE GAME THREAD, au debut
+	 * de BeginPlay, puis la branche dans TerrainConfig. Bloquant (environ 1 s depuis le cache, 11 s la premiere fois),
+	 * mais tout ce qui suit (rivieres, villes, chunks, point d'apparition) voit d'emblee le terrain definitif.
+	 */
+	void LoadWorldMapBlocking();
+	void TerrainInfo();                    // commande Terrain.Info
+	void TerrainBench(int32 Columns);      // commande Terrain.Bench
+
+	/** Amplification locale de la carte (relief sous 250 m, materiaux) : copiee dans TerrainConfig->MapDetail. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Carte du monde")
+	FTerrainMapDetail TerrainMapDetail;
 	double FillStartTime = 0.0;
 	bool   bFillLogged = false;
 	UPROPERTY(EditAnywhere, Category = "Voxel | Debug")
@@ -814,6 +826,12 @@ public:
 	FTimerHandle SafeSpawnTimer;
 	void TrySafeSpawn();
 	TSet<TWeakObjectPtr<APawn>> SafeSpawnedPawns;   // deja places : chaque pawn ne l'est qu'une fois
+	/** Vrai quand le calcul des rivieres est revenu (et les villes generees dans le meme rappel) : TrySafeSpawn l'attend. */
+	bool bRiversGenerated = false;
+	/** Au-dela de ce delai (s) apres BeginPlay, le pawn est pose meme si les rivieres ne sont pas revenues (filet). */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Spawn", meta = (ClampMin = "1"))
+	float SafeSpawnMaxWaitSeconds = 60.0f;
+	double SafeSpawnStartTime = -1.0;
 
 	/** Recherche du sol a l'apparition : au-dessus (structures) et en dessous (crateres) de la surface. */
 	UPROPERTY(EditAnywhere, Category = "Voxel | Spawn", meta = (ClampMin = "1"))

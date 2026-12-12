@@ -475,6 +475,42 @@ struct VOXELMODULE_API FWorldMapGeologyParams
 };
 
 /** Reglages de la carte, editables dans le panneau Details de l'AChunckManager. */
+/**
+ * Choix du point d'apparition (phase 6) : quel endroit de la carte tombe sur l'origine du monde (voir FWorldMapSpawn).
+ * Ces reglages ne changent pas les champs de la carte (ni sa somme, ni son cache) mais ils deplacent le monde :
+ * ils entrent dans l'identite du terrain enregistree dans les sauvegardes.
+ */
+USTRUCT()
+struct VOXELMODULE_API FWorldMapSpawnParams
+{
+    GENERATED_BODY()
+
+    /** Faux : l'origine du monde reste au centre du domaine (comportement des phases 1 a 5). */
+    UPROPERTY(EditAnywhere, Category = "Apparition")
+    bool bEnabled = true;
+
+    /** Altitude du point, en m au-dessus de la mer : une plaine, ni la cote ni la montagne. */
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "0"))
+    int32 MinAltitudeM = 15;
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
+    int32 MaxAltitudeM = 250;
+
+    /** Pente maximale autour du point (%), mesuree sur la grille de relief. */
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
+    int32 MaxSlopePct = 3;
+
+    /** Distance minimale a la mer, en km (la mer n'a pas encore d'eau : on apparait loin de ses fonds a sec). */
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "0"))
+    int32 MinSeaDistanceKm = 20;
+
+    /** Une riviere drainant au moins cette surface (km2) doit couler a moins de RiverDistanceM : les villes et les
+     *  rivieres du jeu (calculees autour de l'origine) naissent pres de l'eau. */
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
+    int32 RiverAreaKm2 = 2000;
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "250"))
+    int32 RiverDistanceM = 1500;
+};
+
 USTRUCT()
 struct VOXELMODULE_API FWorldMapParams
 {
@@ -515,6 +551,10 @@ struct VOXELMODULE_API FWorldMapParams
     /** Roches et sols (phase 5). */
     UPROPERTY(EditAnywhere, Category = "Carte du monde")
     FWorldMapGeologyParams Geology;
+
+    /** Point d'apparition, c'est-a-dire ancrage du monde sur la carte (phase 6). Hors de l'empreinte du cache. */
+    UPROPERTY(EditAnywhere, Category = "Carte du monde")
+    FWorldMapSpawnParams Spawn;
 };
 
 /**
@@ -639,6 +679,19 @@ struct FWorldMapColumn
     uint16 LakeId = 0;
 };
 
+/**
+ * Echantillon LISSE du relief (phase 6), pour l'amplification locale de FTerrainGenerator.
+ * L'altitude est interpolee par Catmull-Rom : continue ET a pente continue, donc pas d'aretes tous les 250 m
+ * (l'interpolation bilineaire en fait : la pente saute a chaque ligne de la grille). Le reste est bilineaire.
+ */
+struct FWorldMapReliefSample
+{
+    int32 HeightVox256 = 0;   // altitude, en 1/256 de voxel ; bornee par les 16 echantillons lus (aucun depassement)
+    int32 SlopeCm = 0;        // denivele entre deux echantillons voisins (cm par pas de relief) : mesure du relief local
+    int32 Drainage256 = 0;    // code logarithmique de surface drainee (WorldMapFlow), multiplie par 256
+    int32 SoilDm256 = 0;      // epaisseur de sol (SoilDepth, en dm), multipliee par 256
+};
+
 class VOXELMODULE_API FWorldMap
 {
 public:
@@ -663,8 +716,25 @@ public:
     int32 GetSize(EWorldMapGrid G) const { return G == EWorldMapGrid::Macro ? MacroSize : ReliefSize; }
     /** Pas de la grille G, en voxels. */
     int64 GetCellVox(EWorldMapGrid G) const { return G == EWorldMapGrid::Macro ? MacroCellVox : ReliefCellVox; }
-    /** Position (X et Y) de l'echantillon 0, en voxels : le coin sud-ouest du domaine. */
-    int64 GetOriginVox() const { return OriginVox; }
+    /**
+     * Ancrage (phase 6) : le point de la carte, en voxels depuis le CENTRE du domaine, qui tombe sur le voxel (0, 0)
+     * du monde. Le monde du jeu (joueur, rivieres, villes) vit pres de l'origine : l'ancrage y amene un bon endroit
+     * de la carte (voir FWorldMapSpawn). Calcule a partir des champs, donc identique sur toutes les machines.
+     * A regler AVANT la publication : une carte publiee est const.
+     */
+    void SetAnchorVox(int64 InAnchorXVox, int64 InAnchorYVox) { AnchorXVox = InAnchorXVox; AnchorYVox = InAnchorYVox; }
+    int64 GetAnchorXVox() const { return AnchorXVox; }
+    int64 GetAnchorYVox() const { return AnchorYVox; }
+    /** Coordonnee du monde (voxels) -> metres depuis le centre du domaine (latitude, longitude locales). */
+    int64 WorldVoxToDomainM(int64 V, bool bAxisY) const { return (V + (bAxisY ? AnchorYVox : AnchorXVox)) * VoxelSizeCm / 100; }
+    /** Indice de l'echantillon le plus proche de la coordonnee du monde V (voxels), sur l'axe X ou Y, borne au domaine. */
+    int32 NearestCell(EWorldMapGrid G, int64 V, bool bAxisY) const;
+
+    /** Altitudes extremes de la grille de relief, en voxels (arrondies vers l'exterieur). Calculees par ComputeHeightRange. */
+    int32 GetMinHeightVox() const { return MinHeightVox; }
+    int32 GetMaxHeightVox() const { return MaxHeightVox; }
+    /** Parcourt le champ Height une fois (10 M lectures, quelques ms). A appeler apres un calcul ou une lecture du cache. */
+    void ComputeHeightRange();
 
     // ---- Champs bruts ----
     const uint8* GetFieldData(EWorldMapField F) const { return Fields[(int32)F].GetData(); }
@@ -680,14 +750,18 @@ public:
     int32 SampleHeightVox256(int64 X, int64 Y) const;
     /** Tous les champs utiles a une colonne : altitude interpolee, le reste au plus proche echantillon. */
     FWorldMapColumn SampleColumn(int64 X, int64 Y) const;
+    /** Relief lisse au point (X, Y) du monde, en voxels (phase 6). Entiers seulement : meme resultat partout. */
+    void SampleRelief(int64 X, int64 Y, FWorldMapReliefSample& Out) const;
+    /** Valeur du champ F a l'echantillon le plus proche du point (X, Y) du monde. */
+    int32 SampleNearest(EWorldMapField F, int64 X, int64 Y) const;
+    /** Valeur du champ F interpolee (bilineaire, entiers) au point (X, Y) du monde, multipliee par 256. */
+    int32 SampleBilinear256(EWorldMapField F, int64 X, int64 Y) const;
 
     // ---- Somme ----
     /** CRC32 de l'identite puis de chaque champ, dans l'ordre d'EWorldMapField. Meme carte = meme somme, partout. */
     uint32 ComputeChecksum() const;
 
 private:
-    /** Indice de l'echantillon le plus proche de la coordonnee V (voxels) sur la grille G, borne au domaine. */
-    int32 NearestIndex(EWorldMapGrid G, int64 V) const;
 
     FWorldMapParams Params;
     int32 Seed = 0;
@@ -699,7 +773,11 @@ private:
     int32 ReliefSize = 0;
     int64 MacroCellVox = 0;
     int64 ReliefCellVox = 0;
-    int64 OriginVox = 0;
+    int64 OriginVox = 0;        // coin sud-ouest du domaine, en voxels depuis son centre
+    int64 AnchorXVox = 0;       // voir SetAnchorVox
+    int64 AnchorYVox = 0;
+    int32 MinHeightVox = 0;     // voir ComputeHeightRange
+    int32 MaxHeightVox = 0;
 
     TArray<uint8> Fields[(int32)EWorldMapField::Count];
 };
