@@ -12,6 +12,7 @@
 #include "World/FWorldMapTectonics.h"
 #include "World/WorldMapExport.h"
 #include "Structs/FTerrainMapSampler.h"
+#include "World/WorldMapRegistry.h"
 
 #include "Async/Async.h"
 #include "Engine/World.h"
@@ -367,6 +368,8 @@ void AChunckManager::LoadWorldMapBlocking()
 
     // Branchement : la config porte la carte ; chaque copie (zones, villes, rivieres) et chaque job la portera aussi.
     TerrainConfig->WorldMap = WorldMap;
+    // Et les autres modules (meteo...) la trouvent ici, sans dependre du ChunckManager.
+    FWorldMapRegistry::Publish(GetWorld(), WorldMap);
     const FWorldMapSpawnReport& S = Report.Spawn;
     UE_LOG(LogTemp, Display,
         TEXT("WORLDMAP | %s : terrain branche sur la carte | altitudes %d .. %d vox | origine du monde = case relief (%d, %d), %d m, mer a %d km, %s (niveau de repli %d), cherchee en %.0f ms"),
