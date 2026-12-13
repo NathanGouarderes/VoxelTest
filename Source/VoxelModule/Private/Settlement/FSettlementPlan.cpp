@@ -451,12 +451,79 @@ namespace
 		}
 	}
 
+	// G : voxel dans le repere PLAN du batiment (WorldToPlan), Z inchange.
 	FORCEINLINE bool InBuildingBox(const FBuildingDesc& B, const FIntVector& G)
 	{
 		return G.X >= B.MinXY.X && G.X < B.MinXY.X + B.SizeXY.X
 			&& G.Y >= B.MinXY.Y && G.Y < B.MinXY.Y + B.SizeXY.Y
 			&& G.Z >= B.FoundationZ && G.Z <= FSettlementPlan::GetTopZ(B);
 	}
+
+	// Deux emprises se chevauchent-elles (MarginVox de plus autour de A) ? Meme repere : test exact en entiers, le
+	// meme qu'avant la phase 5. Reperes differents : axes separateurs (deux rectangles tournes), en demi-voxels x Q14.
+	bool FootprintsOverlap(const FBuildingDesc& A, const FBuildingDesc& B, int32 MarginVox)
+	{
+		if (SameBuildingFrame(A, B))
+		{
+			const int32 AX0 = A.MinXY.X - MarginVox, AY0 = A.MinXY.Y - MarginVox;
+			const int32 AX1 = A.MinXY.X + A.SizeXY.X - 1 + MarginVox, AY1 = A.MinXY.Y + A.SizeXY.Y - 1 + MarginVox;
+			return !(B.MinXY.X + B.SizeXY.X - 1 < AX0 || B.MinXY.X > AX1 || B.MinXY.Y + B.SizeXY.Y - 1 < AY0 || B.MinXY.Y > AY1);
+		}
+		using SettlementRot::One;
+		const SettlementRot::FPlanFrame FA = BuildingFrame(A), FB = BuildingFrame(B);
+		// Centres monde en demi-voxels ; demi-cotes en demi-voxels = la taille.
+		int64 CAX, CAY, CBX, CBY;
+		FA.PlanToWorldHalf(2 * (int64)A.MinXY.X + A.SizeXY.X, 2 * (int64)A.MinXY.Y + A.SizeXY.Y, CAX, CAY);
+		FB.PlanToWorldHalf(2 * (int64)B.MinXY.X + B.SizeXY.X, 2 * (int64)B.MinXY.Y + B.SizeXY.Y, CBX, CBY);
+		const int64 DX = CBX - CAX, DY = CBY - CAY;
+		// Axes (Q14) : X et Y du plan de A, puis de B.
+		const int64 Ax[4][2] = { { FA.C, FA.S }, { -FA.S, FA.C }, { FB.C, FB.S }, { -FB.S, FB.C } };
+		for (int32 k = 0; k < 4; ++k)
+		{
+			const int64 NX = Ax[k][0], NY = Ax[k][1];
+			// Rayon d'une boite sur l'axe N : demi-cote X x |N.ux| + demi-cote Y x |N.uy| (Q28 x demi-voxels).
+			const int64 RA = (int64)A.SizeXY.X * FMath::Abs(NX * FA.C + NY * FA.S) + (int64)A.SizeXY.Y * FMath::Abs(-NX * FA.S + NY * FA.C);
+			const int64 RB = (int64)B.SizeXY.X * FMath::Abs(NX * FB.C + NY * FB.S) + (int64)B.SizeXY.Y * FMath::Abs(-NX * FB.S + NY * FB.C);
+			const int64 Dist = FMath::Abs(NX * DX + NY * DY) * One;
+			// Marge de A dans toutes les directions ; un demi-voxel de tolerance pour l'arrondi des centres.
+			if (Dist >= RA + RB + (2 * (int64)MarginVox - 1) * One * One) return false;   // axe separateur trouve
+		}
+		return true;
+	}
+}
+
+// =====================================================================
+//  Rotation (option D, phase 5)
+// =====================================================================
+
+void SettlementRot::CosSin(uint16 Yaw, int32& OutC, int32& OutS)
+{
+	// Statique locale : construite une seule fois, au premier appel, sans course entre threads (C++11).
+	// cos / sin double puis arrondi Q14 : l'arrondi gomme les ecarts de dernier bit entre bibliotheques mathematiques.
+	struct FTable
+	{
+		int32 C[Steps];
+		int32 S[Steps];
+		FTable()
+		{
+			for (int32 k = 0; k < Steps; ++k)
+			{
+				const double A = (double)k * (2.0 * UE_DOUBLE_PI / Steps);
+				C[k] = (int32)FMath::RoundToDouble(FMath::Cos(A) * (double)One);
+				S[k] = (int32)FMath::RoundToDouble(FMath::Sin(A) * (double)One);
+			}
+		}
+	};
+	static const FTable Table;
+	const int32 k = Yaw % Steps;
+	OutC = Table.C[k];
+	OutS = Table.S[k];
+}
+
+uint16 SettlementRot::FromRadians(double Radians)
+{
+	const int64 K = (int64)FMath::RoundToDouble(Radians * (Steps / (2.0 * UE_DOUBLE_PI)));
+	return (uint16)(((K % Steps) + Steps) % Steps);
 }
 
 int32 FSettlementPlan::GetTopZ(const FBuildingDesc& B)
@@ -543,7 +610,7 @@ void FSettlementPlan::BuildIdentityCaches()
 		const int32* Cur = BestRank.Find(B.SettlementId);
 		if (Cur && *Cur >= Rank) continue;
 		BestRank.Add(B.SettlementId, Rank);
-		CivicCenters.Add(B.SettlementId, FIntPoint(B.MinXY.X + B.SizeXY.X / 2, B.MinXY.Y + B.SizeXY.Y / 2));
+		CivicCenters.Add(B.SettlementId, BuildingCenterXY(B));
 	}
 
 	// Grandes routes rasterisees sur une grille grossiere : test "suis-je sur une grande rue" en O(1).
@@ -588,7 +655,8 @@ void FSettlementPlan::AssignIdentity(FBuildingDesc& B) const
 	const int32 SX = B.SizeXY.X, SY = B.SizeXY.Y;
 
 	// ---- Distance a la mairie ----
-	FIntPoint Civic(B.MinXY.X + SX / 2, B.MinXY.Y + SY / 2);
+	const SettlementRot::FPlanFrame Frame = BuildingFrame(B);   // phase 5 : emprise eventuellement tournee
+	FIntPoint Civic = BuildingCenterXY(B);
 	if (const FIntPoint* Found = CivicCenters.Find(B.SettlementId))
 	{
 		Civic = *Found;
@@ -597,9 +665,12 @@ void FSettlementPlan::AssignIdentity(FBuildingDesc& B) const
 	{
 		Civic = Site->CenterVox;
 	}
-	// En demi-voxels : le centre du batiment est exact en entiers, meme pour une taille impaire.
-	const int64 DX2 = (int64)B.MinXY.X * 2 + SX - (int64)Civic.X * 2;
-	const int64 DY2 = (int64)B.MinXY.Y * 2 + SY - (int64)Civic.Y * 2;
+	// En demi-voxels : le centre du batiment est exact en entiers, meme pour une taille impaire (tourne : arrondi au
+	// demi-voxel, identique partout puisque entier).
+	int64 CX2, CY2;
+	Frame.PlanToWorldHalf((int64)B.MinXY.X * 2 + SX, (int64)B.MinXY.Y * 2 + SY, CX2, CY2);
+	const int64 DX2 = CX2 - (int64)Civic.X * 2;
+	const int64 DY2 = CY2 - (int64)Civic.Y * 2;
 	// sqrt IEEE 754 : arrondi exact, donc identique sur toutes les machines x64.
 	const double Dist = FMath::Sqrt((double)(DX2 * DX2 + DY2 * DY2)) * 0.5;
 	B.CivicDistVox = (int32)FMath::Min(Dist, 2.0e9);
@@ -617,9 +688,11 @@ void FSettlementPlan::AssignIdentity(FBuildingDesc& B) const
 		case 2:  FY = B.MinXY.Y;          NY = -1; break;
 		default: FY = B.MinXY.Y + SY - 1; NY = 1;  break;
 		}
+		// Facade et normale dans le repere du batiment ; chaque point teste est ramene dans le monde.
 		for (int32 d = 0; d <= P.MainStreetReachVox && !bMain; d += RoadCellVox / 2)
 		{
-			bMain = MajorRoadCells.Contains(FIntPoint(FloorDivInt(FX + NX * d, RoadCellVox), FloorDivInt(FY + NY * d, RoadCellVox)));
+			const FIntPoint W = Frame.PlanToWorld(FX + NX * d, FY + NY * d);
+			bMain = MajorRoadCells.Contains(FIntPoint(FloorDivInt(W.X, RoadCellVox), FloorDivInt(W.Y, RoadCellVox)));
 		}
 	}
 
@@ -736,10 +809,12 @@ void FSettlementPlan::LogIdentityStats() const
 void FSettlementPlan::AddToIndex(int32 BuildingIndex)
 {
 	const FBuildingDesc& B = Buildings[BuildingIndex];
-	const int32 CX0 = FloorDivInt(B.MinXY.X, IndexCellVox);
-	const int32 CY0 = FloorDivInt(B.MinXY.Y, IndexCellVox);
-	const int32 CX1 = FloorDivInt(B.MinXY.X + B.SizeXY.X - 1, IndexCellVox);
-	const int32 CY1 = FloorDivInt(B.MinXY.Y + B.SizeXY.Y - 1, IndexCellVox);
+	FIntPoint WMin, WMax;
+	BuildingBoundsXY(B, WMin, WMax);   // phase 5 : boite monde (celle de l'emprise tournee)
+	const int32 CX0 = FloorDivInt(WMin.X, IndexCellVox);
+	const int32 CY0 = FloorDivInt(WMin.Y, IndexCellVox);
+	const int32 CX1 = FloorDivInt(WMax.X, IndexCellVox);
+	const int32 CY1 = FloorDivInt(WMax.Y, IndexCellVox);
 	for (int32 CY = CY0; CY <= CY1; ++CY)
 	{
 		for (int32 CX = CX0; CX <= CX1; ++CX)
@@ -822,7 +897,8 @@ bool FSettlementPlan::UpdateBuilding(const FBuildingDesc& Desc)
 		}
 		AssignIdentity(D);
 	}
-	const bool bFootprintChanged = Buildings[Index].MinXY != D.MinXY || Buildings[Index].SizeXY != D.SizeXY;
+	const bool bFootprintChanged = Buildings[Index].MinXY != D.MinXY || Buildings[Index].SizeXY != D.SizeXY
+		|| !SameBuildingFrame(Buildings[Index], D);
 	Buildings[Index] = D;   // meme index : la priorite entre batiments ne change pas
 	if (Details.IsValidIndex(Index))
 	{
@@ -893,16 +969,21 @@ void FSettlementPlan::GatherCandidates(int32 MinX, int32 MinY, int32 MaxX, int32
 
 bool FSettlementPlan::IsFootprintFree(const FIntPoint& MinXY, const FIntPoint& SizeXY, int32 MarginVox) const
 {
-	const int32 AX0 = MinXY.X - MarginVox, AY0 = MinXY.Y - MarginVox;
-	const int32 AX1 = MinXY.X + SizeXY.X - 1 + MarginVox, AY1 = MinXY.Y + SizeXY.Y - 1 + MarginVox;
+	FBuildingDesc A;   // emprise alignee sur les axes du monde (Yaw = 0)
+	A.MinXY = MinXY;
+	A.SizeXY = SizeXY;
+	return IsFootprintFree(A, MarginVox);
+}
+
+bool FSettlementPlan::IsFootprintFree(const FBuildingDesc& A, int32 MarginVox) const
+{
+	FIntPoint WMin, WMax;
+	BuildingBoundsXY(A, WMin, WMax);
 	TArray<int32> Cands;
-	GatherCandidates(AX0, AY0, AX1, AY1, Cands);
+	GatherCandidates(WMin.X - MarginVox, WMin.Y - MarginVox, WMax.X + MarginVox, WMax.Y + MarginVox, Cands);
 	for (const int32 i : Cands)
 	{
-		const FBuildingDesc& B = Buildings[i];
-		const bool bOverlap = !(B.MinXY.X + B.SizeXY.X - 1 < AX0 || B.MinXY.X > AX1
-			|| B.MinXY.Y + B.SizeXY.Y - 1 < AY0 || B.MinXY.Y > AY1);
-		if (bOverlap) return false;
+		if (FootprintsOverlap(A, Buildings[i], MarginVox)) return false;
 	}
 	return true;
 }
@@ -915,8 +996,10 @@ bool FSettlementPlan::IntersectsBox(const FIntVector& MinVox, const FIntVector& 
 	for (const int32 i : Cands)
 	{
 		const FBuildingDesc& B = Buildings[i];
-		if (B.MinXY.X + B.SizeXY.X - 1 < MinVox.X || B.MinXY.X > MaxVox.X) continue;
-		if (B.MinXY.Y + B.SizeXY.Y - 1 < MinVox.Y || B.MinXY.Y > MaxVox.Y) continue;
+		FIntPoint WMin, WMax;
+		BuildingBoundsXY(B, WMin, WMax);   // tourne : boite monde un peu plus large que l'emprise (prudent)
+		if (WMax.X < MinVox.X || WMin.X > MaxVox.X) continue;
+		if (WMax.Y < MinVox.Y || WMin.Y > MaxVox.Y) continue;
 		if (GetTopZ(B) < MinVox.Z || B.FoundationZ > MaxVox.Z) continue;
 		return true;
 	}
@@ -933,7 +1016,10 @@ bool FSettlementPlan::MaterialAt(const FIntVector& G, int32 LOD, uint8& OutMater
 	{
 		const int32 Index = (*List)[k];
 		const FBuildingDesc& B = Buildings[Index];
-		if (!InBuildingBox(B, G)) continue;
+		// Phase 5 : le voxel est ramene dans le repere du batiment ; tout le reste raisonne dans ce repere.
+		const FIntPoint PL = BuildingFrame(B).WorldToPlan(G.X, G.Y);
+		const FIntVector GP(PL.X, PL.Y, G.Z);
+		if (!InBuildingBox(B, GP)) continue;
 		const FBuildingDetail* D = Details.IsValidIndex(Index) ? Details[Index].Get() : nullptr;
 		if (!D) continue;   // sans detail, pas d'apparence : on n'invente rien
 
@@ -941,7 +1027,7 @@ bool FSettlementPlan::MaterialAt(const FIntVector& G, int32 LOD, uint8& OutMater
 		// Pas de mobilier dans une maison en chantier.
 		if (LOD == 0 && B.BuildStage == BuildStages::Done)
 		{
-			const int32 LX = G.X - B.MinXY.X, LY = G.Y - B.MinXY.Y, LZ = G.Z - B.BaseZ;
+			const int32 LX = GP.X - B.MinXY.X, LY = GP.Y - B.MinXY.Y, LZ = GP.Z - B.BaseZ;
 			for (int32 b = D->Boxes.Num() - 1; b >= 0; --b)
 			{
 				const FDetailBox& Bx = D->Boxes[b];
@@ -952,7 +1038,7 @@ bool FSettlementPlan::MaterialAt(const FIntVector& G, int32 LOD, uint8& OutMater
 				}
 			}
 		}
-		if (BuildingVoxel(B, *D, Materials, G.X, G.Y, G.Z, LOD, OutMaterial))
+		if (BuildingVoxel(B, *D, Materials, GP.X, GP.Y, GP.Z, LOD, OutMaterial))
 		{
 			return true;
 		}
@@ -991,6 +1077,60 @@ void FSettlementPlan::ApplyToVolume(TArray<FVoxelDataStructure>& Voxels, int32 S
 		if (BTop < O.Z || B.FoundationZ > OMax.Z) continue;
 		const FBuildingDetail* D = Details.IsValidIndex(Index) ? Details[Index].Get() : nullptr;
 		if (!D) continue;
+
+		const SettlementRot::FPlanFrame Frame = BuildingFrame(B);
+		if (Frame.bRot)
+		{
+			// Phase 5 : batiment tourne. On parcourt les echantillons de sa boite monde ; chaque colonne est ramenee
+			// une fois dans le repere du batiment (WorldToPlan), puis on remonte la colonne comme MaterialAt : une boite
+			// de mobilier (de pres) passe devant la coque de CE batiment, le batiment de plus grand index gagne en entier.
+			FIntPoint WMin, WMax;
+			BuildingBoundsXY(B, WMin, WMax);
+			const int32 RX0 = FMath::Max(0, CeilDivInt(WMin.X - O.X, Step));
+			const int32 RY0 = FMath::Max(0, CeilDivInt(WMin.Y - O.Y, Step));
+			const int32 RZ0 = FMath::Max(0, CeilDivInt(B.FoundationZ - O.Z, Step));
+			const int32 RX1 = FMath::Min(Size - 1, FloorDivInt(WMax.X - O.X, Step));
+			const int32 RY1 = FMath::Min(Size - 1, FloorDivInt(WMax.Y - O.Y, Step));
+			const int32 RZ1 = FMath::Min(Size - 1, FloorDivInt(BTop - O.Z, Step));
+			const bool bFurniture = (LOD == 0 && Step == 1 && B.BuildStage == BuildStages::Done);
+			for (int32 y = RY0; y <= RY1; ++y)
+			{
+				for (int32 x = RX0; x <= RX1; ++x)
+				{
+					const FIntPoint PL = Frame.WorldToPlan(O.X + x * Step, O.Y + y * Step);
+					const int32 LX = PL.X - B.MinXY.X, LY = PL.Y - B.MinXY.Y;
+					if (LX < 0 || LY < 0 || LX >= B.SizeXY.X || LY >= B.SizeXY.Y) continue;   // coin de la boite monde
+					for (int32 z = RZ0; z <= RZ1; ++z)
+					{
+						const int32 GZ = O.Z + z * Step;
+						uint8 Mat = 0;
+						bool bSet = false;
+						if (bFurniture)
+						{
+							const int32 LZ = GZ - B.BaseZ;
+							for (int32 b = D->Boxes.Num() - 1; b >= 0 && !bSet; --b)
+							{
+								const FDetailBox& Bx = D->Boxes[b];
+								if (LX >= Bx.X0 && LX <= Bx.X1 && LY >= Bx.Y0 && LY <= Bx.Y1 && LZ >= Bx.Z0 && LZ <= Bx.Z1)
+								{
+									Mat = Bx.Mat;
+									bSet = true;
+								}
+							}
+						}
+						if (!bSet)
+						{
+							bSet = BuildingVoxel(B, *D, Materials, PL.X, PL.Y, GZ, LOD, Mat);
+						}
+						if (bSet)
+						{
+							Voxels[x + y * Size + z * Size * Size].Material.Id = Mat;
+						}
+					}
+				}
+			}
+			continue;
+		}
 
 		// Echantillons i tels que O + i*Step tombe dans la boite du batiment.
 		const int32 X0 = FMath::Max(0, CeilDivInt(B.MinXY.X - O.X, Step));
@@ -1072,8 +1212,9 @@ const FSettlementStreetGrid* FSettlementPlan::FindStreetGrid(int32 GX, int32 GY)
 	{
 		if (!Ptr.IsValid()) continue;
 		const FSettlementStreetGrid& S = *Ptr;
-		const int32 LX = GX - S.OriginVox.X, LY = GY - S.OriginVox.Y;
-		if (LX >= 0 && LY >= 0 && LX < S.G * S.CellVox && LY < S.G * S.CellVox)
+		if (GX < S.WorldMin.X || GX > S.WorldMax.X || GY < S.WorldMin.Y || GY > S.WorldMax.Y) continue;   // tri rapide
+		const FIntPoint C = S.CellOf(GX, GY);   // phase 5 : repere tourne du site
+		if (S.In(C.X, C.Y))
 		{
 			return &S;
 		}
@@ -1085,7 +1226,8 @@ uint8 FSettlementPlan::StreetCellAt(int32 GX, int32 GY) const
 {
 	const FSettlementStreetGrid* S = FindStreetGrid(GX, GY);
 	if (!S) return StreetCell::None;
-	return S->Cells[S->Idx((GX - S->OriginVox.X) / S->CellVox, (GY - S->OriginVox.Y) / S->CellVox)];   // >= 0 : / suffit
+	const FIntPoint C = S->CellOf(GX, GY);   // dans la grille : FindStreetGrid l'a verifie
+	return S->Cells[S->Idx(C.X, C.Y)];
 }
 
 void FSettlementPlan::FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N, uint8* Surfaces) const
@@ -1097,6 +1239,35 @@ void FSettlementPlan::FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N
 	{
 		if (!Ptr.IsValid()) continue;
 		const FSettlementStreetGrid& S = *Ptr;
+		if (S.Frame.bRot)
+		{
+			// Phase 5 : grille tournee. Colonnes de la boite monde de la grille ; chacune ramenee dans le repere plan.
+			const int32 RX0 = FMath::Max(0, CeilDivInt(S.WorldMin.X - OX, Step));
+			const int32 RY0 = FMath::Max(0, CeilDivInt(S.WorldMin.Y - OY, Step));
+			const int32 RX1 = FMath::Min(N - 1, FloorDivInt(S.WorldMax.X - OX, Step));
+			const int32 RY1 = FMath::Min(N - 1, FloorDivInt(S.WorldMax.Y - OY, Step));
+			for (int32 y = RY0; y <= RY1; ++y)
+			{
+				const int32 GY = OY + y * Step;
+				for (int32 x = RX0; x <= RX1; ++x)
+				{
+					const int32 GX = OX + x * Step;
+					const FIntPoint PL = S.Frame.WorldToPlan(GX, GY);
+					const int32 LX = PL.X - S.OriginVox.X, LY = PL.Y - S.OriginVox.Y;
+					if (LX < 0 || LY < 0) continue;
+					const int32 CX = LX / S.CellVox, CY = LY / S.CellVox;
+					if (CX >= S.G || CY >= S.G) continue;
+					const uint8 Code = S.Cells[S.Idx(CX, CY)];
+					if ((Code & StreetCell::KindMask) == 0) continue;
+					const bool bPaved = (Code & StreetCell::Paved) != 0;
+					// Bord de terre battue : hache sur les coordonnees PLAN (memes a tous les LOD, de part et d'autre
+					// d'une limite de chunk, puisque WorldToPlan est un calcul entier).
+					if (!bPaved && EarthEdgeCut(S, CX, CY, Code, LX - CX * S.CellVox, LY - CY * S.CellVox, PL.X, PL.Y)) continue;
+					Surfaces[x + y * N] = bPaved ? Materials.Cobble : Materials.Earth;
+				}
+			}
+			continue;
+		}
 		const int32 Extent = S.G * S.CellVox;   // cote de la grille, en voxels
 		// Colonnes x telles que OX + x*Step tombe dans [Origin, Origin + Extent - 1] : le recouvrement seulement.
 		const int32 X0 = FMath::Max(0, CeilDivInt(S.OriginVox.X - OX, Step));
@@ -1133,10 +1304,18 @@ bool FSettlementPlan::IntersectsStreets(const FIntVector& MinVox, const FIntVect
 		if (!Ptr.IsValid()) continue;
 		const FSettlementStreetGrid& S = *Ptr;
 		if (MaxVox.Z < S.MinZ - ZMargin || MinVox.Z > S.MaxZ + ZMargin) continue;
-		const int32 CX0 = FMath::Max(0, FloorDivInt(MinVox.X - S.OriginVox.X, S.CellVox));
-		const int32 CY0 = FMath::Max(0, FloorDivInt(MinVox.Y - S.OriginVox.Y, S.CellVox));
-		const int32 CX1 = FMath::Min(S.G - 1, FloorDivInt(MaxVox.X - S.OriginVox.X, S.CellVox));
-		const int32 CY1 = FMath::Min(S.G - 1, FloorDivInt(MaxVox.Y - S.OriginVox.Y, S.CellVox));
+		if (MaxVox.X < S.WorldMin.X || MinVox.X > S.WorldMax.X || MaxVox.Y < S.WorldMin.Y || MinVox.Y > S.WorldMax.Y) continue;
+		// Cellules de la grille sous la boite : ses quatre coins ramenes dans le repere plan (grille tournee : une boite
+		// plan un peu plus large, donc prudente).
+		const FIntPoint K[4] = { S.CellOf(MinVox.X, MinVox.Y), S.CellOf(MaxVox.X, MinVox.Y), S.CellOf(MinVox.X, MaxVox.Y), S.CellOf(MaxVox.X, MaxVox.Y) };
+		int32 KX0 = K[0].X, KX1 = K[0].X, KY0 = K[0].Y, KY1 = K[0].Y;
+		for (int32 k = 1; k < 4; ++k)
+		{
+			KX0 = FMath::Min(KX0, K[k].X); KX1 = FMath::Max(KX1, K[k].X);
+			KY0 = FMath::Min(KY0, K[k].Y); KY1 = FMath::Max(KY1, K[k].Y);
+		}
+		const int32 CX0 = FMath::Max(0, KX0), CY0 = FMath::Max(0, KY0);
+		const int32 CX1 = FMath::Min(S.G - 1, KX1), CY1 = FMath::Min(S.G - 1, KY1);
 		for (int32 CY = CY0; CY <= CY1; ++CY)
 		{
 			for (int32 CX = CX0; CX <= CX1; ++CX)
@@ -1177,12 +1356,35 @@ bool FSettlementPlan::FindNearestStreet(const FIntPoint& FromVox, int32 MaxDistV
 {
 	const FSettlementStreetGrid* S = FindStreetGrid(FromVox.X, FromVox.Y);
 	if (!S) return false;
-	const int32 CX = (FromVox.X - S->OriginVox.X) / S->CellVox;
-	const int32 CY = (FromVox.Y - S->OriginVox.Y) / S->CellVox;
+	const FIntPoint From = S->CellOf(FromVox.X, FromVox.Y);
 	FIntPoint Cell;
-	if (!NearestStreetCell(*S, CX, CY, FMath::Max(1, MaxDistVox / S->CellVox), Cell)) return false;
+	if (!NearestStreetCell(*S, From.X, From.Y, FMath::Max(1, MaxDistVox / S->CellVox), Cell)) return false;
+	const FIntPoint C = S->CellCenter(Cell.X, Cell.Y);   // monde
+	OutVox = FIntVector(C.X, C.Y, S->GroundAt(Cell.X, Cell.Y));
+	return true;
+}
+
+bool FSettlementPlan::StreetViewAt(const FIntPoint& FromVox, int32 MaxDistVox, int32 MaxRunCells, FIntVector& OutVox, FVector2D& OutDir) const
+{
+	const FSettlementStreetGrid* S = FindStreetGrid(FromVox.X, FromVox.Y);
+	if (!S) return false;
+	const FIntPoint From = S->CellOf(FromVox.X, FromVox.Y);
+	FIntPoint Cell;
+	if (!NearestStreetCell(*S, From.X, From.Y, FMath::Max(1, MaxDistVox / S->CellVox), Cell)) return false;
+	// Axe de la grille ou la rue continue le plus loin (MaxRunCells au plus), puis cet axe ramene dans le monde.
+	int32 BestDir = 0, BestRun = -1;
+	for (int32 d = 0; d < 4; ++d)
+	{
+		int32 Run = 0;
+		while (Run < MaxRunCells && S->IsWalkable(Cell.X + StreetDX[d] * (Run + 1), Cell.Y + StreetDY[d] * (Run + 1)))
+		{
+			++Run;
+		}
+		if (Run > BestRun) { BestRun = Run; BestDir = d; }
+	}
 	const FIntPoint C = S->CellCenter(Cell.X, Cell.Y);
 	OutVox = FIntVector(C.X, C.Y, S->GroundAt(Cell.X, Cell.Y));
+	OutDir = S->Frame.DirToWorld((double)StreetDX[BestDir], (double)StreetDY[BestDir]);
 	return true;
 }
 
@@ -1197,8 +1399,9 @@ bool FSettlementPlan::FindStreetRoute(const FIntPoint& FromVox, const FIntPoint&
 
 	// Chaque bout ramene a la rue la plus proche : 8 cellules (32 m), de quoi sortir d'un jardin ou d'une maison.
 	FIntPoint A, B;
-	if (!NearestStreetCell(S, (FromVox.X - S.OriginVox.X) / S.CellVox, (FromVox.Y - S.OriginVox.Y) / S.CellVox, 8, A)) return false;
-	if (!NearestStreetCell(S, (ToVox.X - S.OriginVox.X) / S.CellVox, (ToVox.Y - S.OriginVox.Y) / S.CellVox, 8, B)) return false;
+	const FIntPoint FromCell = S.CellOf(FromVox.X, FromVox.Y), ToCell = S.CellOf(ToVox.X, ToVox.Y);
+	if (!NearestStreetCell(S, FromCell.X, FromCell.Y, 8, A)) return false;
+	if (!NearestStreetCell(S, ToCell.X, ToCell.Y, 8, B)) return false;
 
 	// A* en 4-voisinage : jamais de diagonale, qui couperait l'angle d'une maison.
 	// Cout d'un pas : 10, plus la pente (1 m de denivele sur une cellule de 4 m ajoute 7,5) : les PNJ preferent les
@@ -1282,6 +1485,11 @@ uint32 FSettlementPlan::ComputeChecksum() const
 		// Champs absents jusqu'a la phase 1 de la mission : un ecart sur eux passait inapercu.
 		H = SettlementHash::Hash3(H, (uint32)B.SizeXY.Y ^ ((uint32)B.Facing << 24), (uint32)B.FoundationZ);
 		H = SettlementHash::Hash3(H, B.Seed, (uint32)B.SettlementId ^ ((uint32)B.CivicDistVox << 8));
+		if (B.Yaw != 0)
+		{
+			// Phase 5 : la rotation entre dans la somme (seulement si elle existe : un plan sans rotation garde sa somme).
+			H = SettlementHash::Hash3(H, (uint32)B.Yaw, (uint32)B.PivotXY.X ^ ((uint32)B.PivotXY.Y << 1));
+		}
 		if (Details.IsValidIndex(i) && Details[i].IsValid())
 		{
 			// Les interieurs aussi : un ecart de meubles entre machines se verra.
@@ -1296,6 +1504,10 @@ uint32 FSettlementPlan::ComputeChecksum() const
 		if (!Ptr.IsValid()) continue;
 		const FSettlementStreetGrid& S = *Ptr;
 		H = SettlementHash::Hash3(H ^ (uint32)S.SiteId, (uint32)S.OriginVox.X ^ ((uint32)S.OriginVox.Y << 1), (uint32)S.G ^ ((uint32)S.CellVox << 16));
+		if (S.Frame.bRot)
+		{
+			H = SettlementHash::Hash3(H, (uint32)S.Frame.C ^ ((uint32)S.Frame.S << 16), (uint32)S.Frame.Pivot.X ^ ((uint32)S.Frame.Pivot.Y << 1));
+		}
 		H = SettlementHash::Hash3(H, FCrc::MemCrc32(S.Cells.GetData(), S.Cells.Num()),
 			FCrc::MemCrc32(S.GroundRel.GetData(), S.GroundRel.Num() * sizeof(int16)) ^ (uint32)S.BaseZ);
 	}
@@ -1344,7 +1556,8 @@ void FSettlementPlan::DrawDebug(const UWorld* World, const FVector& CenterCm, do
 	for (const FBuildingDesc& B : Buildings)
 	{
 		const double Top = (double)GetTopZ(B);
-		const FVector Center((B.MinXY.X + B.SizeXY.X * 0.5) * VS, (B.MinXY.Y + B.SizeXY.Y * 0.5) * VS, (B.BaseZ + (Top - B.BaseZ) * 0.5) * VS);
+		const FIntPoint CW = BuildingCenterXY(B);   // phase 5 : centre monde de l'emprise tournee
+		const FVector Center((CW.X + 0.5) * VS, (CW.Y + 0.5) * VS, (B.BaseZ + (Top - B.BaseZ) * 0.5) * VS);
 		if (FVector::DistSquared2D(Center, CenterCm) > R2) continue;
 		const FVector Ext(B.SizeXY.X * 0.5 * VS, B.SizeXY.Y * 0.5 * VS, (Top - B.BaseZ) * 0.5 * VS);
 		const bool bFort = B.Type == EBuildingType::WallSegment || B.Type == EBuildingType::Tower
@@ -1355,7 +1568,8 @@ void FSettlementPlan::DrawDebug(const UWorld* World, const FVector& CenterCm, do
 		if (bFort) C = FColor(120, 120, 120);
 		if (B.Type == EBuildingType::Church) C = FColor::Cyan;
 		if (B.BuildStage != BuildStages::Done) C = FColor::Orange;   // chantier en cours
-		DrawDebugBox(World, Center, Ext, C, false, Life, 0, 10.f);
+		const FQuat Rot(FVector::UpVector, SettlementRot::ToRadians(B.Yaw));
+		DrawDebugBox(World, Center, Ext, Rot, C, false, Life, 0, 10.f);
 		if (++Drawn >= 4000) break;
 	}
 #endif

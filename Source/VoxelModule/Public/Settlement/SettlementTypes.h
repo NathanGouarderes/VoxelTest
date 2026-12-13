@@ -71,6 +71,103 @@ namespace BuildStages
 	constexpr uint8 Done        = 255;  // acheve (valeur par defaut : tout ce que genere la phase 1-5)
 }
 
+// Rotation des plans (option D, phase 5). Un angle est un Yaw en 1/4096 de tour (0,088 degre), sens trigonometrique
+// (de +X vers +Y). Cosinus et sinus sont des entiers Q14 (16 384 = 1) lus dans une table : tout le passage monde <-> plan
+// se fait en entiers, donc donne le meme voxel sur toutes les machines.
+namespace SettlementRot
+{
+	constexpr int32 Steps = 4096;
+	constexpr int64 One = 1 << 14;
+
+	// Cosinus et sinus Q14 de Yaw. La table est remplie une fois, au premier appel (statique locale : sans course).
+	VOXELMODULE_API void CosSin(uint16 Yaw, int32& OutC, int32& OutS);
+	// Radians -> Yaw, arrondi au pas le plus proche et ramene dans [0, Steps).
+	VOXELMODULE_API uint16 FromRadians(double Radians);
+	// Yaw -> radians (affichage, debug).
+	FORCEINLINE double ToRadians(uint16 Yaw) { return (double)(Yaw % Steps) * (2.0 * UE_DOUBLE_PI / Steps); }
+
+	// Division entiere arrondie vers -infini (la division C++ tronque vers 0).
+	FORCEINLINE int64 FloorDiv64(int64 A, int64 B)
+	{
+		const int64 Q = A / B;
+		return (A % B != 0 && ((A < 0) != (B < 0))) ? Q - 1 : Q;
+	}
+
+	// Repere « plan » : le monde tourne de -Yaw autour de Pivot (voxels monde). Les emprises MinXY / SizeXY, la grille
+	// du generateur et les grilles de rues sont donnees dans ce repere, ou les rues sont alignees sur les axes.
+	// monde = Pivot + R(Yaw) (plan - Pivot). Yaw = 0 : plan = monde, sans aucun calcul.
+	struct FPlanFrame
+	{
+		FIntPoint Pivot = FIntPoint::ZeroValue;
+		int32 C = (int32)One;
+		int32 S = 0;
+		bool bRot = false;
+
+		FPlanFrame() = default;
+		FPlanFrame(uint16 Yaw, const FIntPoint& InPivot) : Pivot(InPivot)
+		{
+			bRot = (Yaw % Steps) != 0;
+			if (bRot) CosSin(Yaw, C, S);
+		}
+
+		// Voxel monde -> voxel plan qui contient son centre. Demi-voxels pour que le centre (X + 0,5) soit entier.
+		FORCEINLINE FIntPoint WorldToPlan(int32 GX, int32 GY) const
+		{
+			if (!bRot) return FIntPoint(GX, GY);
+			const int64 DX = 2 * ((int64)GX - Pivot.X) + 1, DY = 2 * ((int64)GY - Pivot.Y) + 1;
+			const int64 PX = (int64)C * DX + (int64)S * DY;    // R(-Yaw) : [c s ; -s c]
+			const int64 PY = -(int64)S * DX + (int64)C * DY;
+			return FIntPoint(Pivot.X + (int32)FloorDiv64(PX, 2 * One), Pivot.Y + (int32)FloorDiv64(PY, 2 * One));
+		}
+		// Point plan en demi-voxels (2 x la coordonnee) -> point monde en demi-voxels (arrondi au plus proche).
+		FORCEINLINE void PlanToWorldHalf(int64 PX2, int64 PY2, int64& OutWX2, int64& OutWY2) const
+		{
+			if (!bRot) { OutWX2 = PX2; OutWY2 = PY2; return; }
+			const int64 DX = PX2 - 2 * (int64)Pivot.X, DY = PY2 - 2 * (int64)Pivot.Y;
+			OutWX2 = 2 * (int64)Pivot.X + FloorDiv64((int64)C * DX - (int64)S * DY + One / 2, One);   // R(Yaw) : [c -s ; s c]
+			OutWY2 = 2 * (int64)Pivot.Y + FloorDiv64((int64)S * DX + (int64)C * DY + One / 2, One);
+		}
+		// Point plan en demi-voxels -> voxel monde qui le contient.
+		FORCEINLINE FIntPoint PlanToWorld2(int64 PX2, int64 PY2) const
+		{
+			int64 WX2, WY2;
+			PlanToWorldHalf(PX2, PY2, WX2, WY2);
+			return FIntPoint((int32)FloorDiv64(WX2, 2), (int32)FloorDiv64(WY2, 2));
+		}
+		// Centre du voxel plan (X, Y) -> voxel monde.
+		FORCEINLINE FIntPoint PlanToWorld(int32 X, int32 Y) const { return PlanToWorld2(2 * (int64)X + 1, 2 * (int64)Y + 1); }
+		// Direction du plan -> direction monde (debug, camera : en flottants).
+		FORCEINLINE FVector2D DirToWorld(double DX, double DY) const
+		{
+			const double Cf = (double)C / One, Sf = (double)S / One;
+			return FVector2D(Cf * DX - Sf * DY, Sf * DX + Cf * DY);
+		}
+		// Boite monde (bornes incluses) qui contient le rectangle plan [Min, Min + Size). Tourne : les quatre coins,
+		// plus un voxel de marge pour l'arrondi de WorldToPlan.
+		void BoundsOf(const FIntPoint& Min, const FIntPoint& Size, FIntPoint& OutMin, FIntPoint& OutMax) const
+		{
+			if (!bRot)
+			{
+				OutMin = Min;
+				OutMax = Min + Size - FIntPoint(1, 1);
+				return;
+			}
+			const int64 X0 = 2 * (int64)Min.X, Y0 = 2 * (int64)Min.Y;
+			const int64 X1 = 2 * ((int64)Min.X + Size.X), Y1 = 2 * ((int64)Min.Y + Size.Y);
+			const FIntPoint K[4] = { PlanToWorld2(X0, Y0), PlanToWorld2(X1, Y0), PlanToWorld2(X0, Y1), PlanToWorld2(X1, Y1) };
+			OutMin = K[0];
+			OutMax = K[0];
+			for (int32 k = 1; k < 4; ++k)
+			{
+				OutMin = FIntPoint(FMath::Min(OutMin.X, K[k].X), FMath::Min(OutMin.Y, K[k].Y));
+				OutMax = FIntPoint(FMath::Max(OutMax.X, K[k].X), FMath::Max(OutMax.Y, K[k].Y));
+			}
+			OutMin -= FIntPoint(1, 1);
+			OutMax += FIntPoint(1, 1);
+		}
+	};
+}
+
 // Un batiment = une boite + des regles. Toutes les coordonnees en VOXELS globaux.
 // USTRUCT : il voyage dans le journal replique (phase 7).
 USTRUCT()
@@ -89,6 +186,11 @@ struct VOXELMODULE_API FBuildingDesc
 	UPROPERTY() int32 FloorHeightVox = 30;
 	UPROPERTY() uint8 Facing = 0;         // 0 -X, 1 +X, 2 -Y, 3 +Y : cote de la porte / axe du passage
 	UPROPERTY() uint32 Seed = 0;
+	// Option D, phase 5 : MinXY, SizeXY et Facing sont donnes dans le repere tourne de Yaw (1/4096 de tour) autour de
+	// PivotXY (voxels monde). Pivot = centre du site pour tous ses batiments : deux voisins partagent exactement la meme
+	// rotation et se raccordent au voxel pres. Yaw = 0 : emprise alignee sur les axes du monde (PivotXY ignore).
+	UPROPERTY() uint16 Yaw = 0;
+	UPROPERTY() FIntPoint PivotXY = FIntPoint::ZeroValue;
 
 	// ---- Identite : remplie par FSettlementPlan::AssignIdentity, repliquee avec le reste ----
 	UPROPERTY() ESettlementType SettlementType = ESettlementType::Village;
@@ -101,6 +203,26 @@ struct VOXELMODULE_API FBuildingDesc
 	// ---- Chantier (phase 7) : replique, donc tout le monde voit la meme etape ----
 	UPROPERTY() uint8 BuildStage = BuildStages::Done;
 };
+
+// Repere d'un batiment, sa boite monde (bornes incluses) et le voxel monde de son centre.
+FORCEINLINE SettlementRot::FPlanFrame BuildingFrame(const FBuildingDesc& B)
+{
+	return SettlementRot::FPlanFrame(B.Yaw, B.PivotXY);
+}
+FORCEINLINE void BuildingBoundsXY(const FBuildingDesc& B, FIntPoint& OutMin, FIntPoint& OutMax)
+{
+	BuildingFrame(B).BoundsOf(B.MinXY, B.SizeXY, OutMin, OutMax);
+}
+FORCEINLINE FIntPoint BuildingCenterXY(const FBuildingDesc& B)
+{
+	return BuildingFrame(B).PlanToWorld2(2 * (int64)B.MinXY.X + B.SizeXY.X, 2 * (int64)B.MinXY.Y + B.SizeXY.Y);
+}
+// Meme repere (meme rotation, meme pivot) : les emprises se comparent directement, au voxel pres.
+FORCEINLINE bool SameBuildingFrame(const FBuildingDesc& A, const FBuildingDesc& B)
+{
+	const uint16 YA = A.Yaw % SettlementRot::Steps, YB = B.Yaw % SettlementRot::Steps;
+	return YA == YB && (YA == 0 || A.PivotXY == B.PivotXY);
+}
 
 FORCEINLINE bool IsUrbanSettlement(ESettlementType T)
 {
@@ -389,6 +511,7 @@ struct FSettlementSite
 	float Water = 0.f;
 	float Flat = 0.f;        // planeite au centre, 0..1 (phase 4 : les bastides veulent du plat)
 	float SeaFrac = 0.f;     // part du disque du site en mer (phase 4 : ports)
+	uint16 Yaw = 0;          // phase 5 : orientation de son plan (rues), 1/4096 de tour autour de CenterVox
 	uint32 Seed = 0;
 	ETownForm Form = ETownForm::Organic;   // option D, phase 4
 };
@@ -422,8 +545,11 @@ namespace StreetCell
 struct FSettlementStreetGrid
 {
 	int32 SiteId = INDEX_NONE;
-	FIntPoint OriginVox = FIntPoint::ZeroValue;   // coin min de la cellule (0, 0)
+	FIntPoint OriginVox = FIntPoint::ZeroValue;   // coin min de la cellule (0, 0), dans le repere plan du site
 	int32 CellVox = 40;
+	SettlementRot::FPlanFrame Frame;                  // phase 5 : repere du site (rotation autour de son centre)
+	FIntPoint WorldMin = FIntPoint::ZeroValue;    // boite monde de la grille (bornes incluses) : tri rapide
+	FIntPoint WorldMax = FIntPoint::ZeroValue;
 	int32 G = 0;                                  // G x G cellules
 	int32 BaseZ = 0;                              // reference des altitudes (sol du site)
 	int32 MinZ = 0, MaxZ = 0;                     // sol le plus bas / le plus haut des cellules de rue (voxels)
@@ -434,9 +560,16 @@ struct FSettlementStreetGrid
 	FORCEINLINE int32 Idx(int32 X, int32 Y) const { return Y * G + X; }
 	FORCEINLINE bool IsWalkable(int32 X, int32 Y) const { return In(X, Y) && (Cells[Idx(X, Y)] & StreetCell::KindMask) != 0; }
 	FORCEINLINE int32 GroundAt(int32 X, int32 Y) const { return BaseZ + GroundRel[Idx(X, Y)]; }
+	// Centre de la cellule, en voxels MONDE.
 	FORCEINLINE FIntPoint CellCenter(int32 X, int32 Y) const
 	{
-		return FIntPoint(OriginVox.X + X * CellVox + CellVox / 2, OriginVox.Y + Y * CellVox + CellVox / 2);
+		return Frame.PlanToWorld(OriginVox.X + X * CellVox + CellVox / 2, OriginVox.Y + Y * CellVox + CellVox / 2);
+	}
+	// Voxel monde -> cellule (peut etre hors de la grille : tester In).
+	FORCEINLINE FIntPoint CellOf(int32 GX, int32 GY) const
+	{
+		const FIntPoint P = Frame.WorldToPlan(GX, GY);
+		return FIntPoint((int32)SettlementRot::FloorDiv64((int64)P.X - OriginVox.X, CellVox), (int32)SettlementRot::FloorDiv64((int64)P.Y - OriginVox.Y, CellVox));
 	}
 };
 

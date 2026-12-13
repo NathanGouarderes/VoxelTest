@@ -145,6 +145,10 @@ namespace SettlementVerifyCmd
 		H = Hash3(H, (uint32)B.Id, (uint32)B.Type | ((uint32)B.Facing << 8) | ((uint32)B.Style << 16) | ((uint32)B.SettlementType << 24));
 		H = Hash3(H, (uint32)B.MinXY.X, (uint32)B.MinXY.Y);
 		H = Hash3(H, (uint32)B.SizeXY.X, (uint32)B.SizeXY.Y);
+		if (B.Yaw != 0)
+		{
+			H = Hash3(H, (uint32)B.Yaw, (uint32)B.PivotXY.X ^ ((uint32)B.PivotXY.Y << 1));   // phase 5 : rotation
+		}
 		H = Hash3(H, (uint32)B.BaseZ, (uint32)B.FoundationZ);
 		H = Hash3(H, (uint32)B.Floors | ((uint32)B.FloorHeightVox << 8), (uint32)B.Wealth | ((uint32)B.Centrality << 8) | ((uint32)B.IdentityFlags << 16) | ((uint32)B.BuildStage << 24));
 		H = Hash3(H, (uint32)B.Seed, (uint32)FSettlementPlan::GetTopZ(B));
@@ -207,14 +211,15 @@ namespace SettlementVerifyCmd
 		TSet<FIntVector> ChunkSet;
 		for (const FBuildingDesc& B : Plan.Buildings)
 		{
-			const int32 BX1 = B.MinXY.X + B.SizeXY.X - 1, BY1 = B.MinXY.Y + B.SizeXY.Y - 1;
-			if (BX1 < QX0 || B.MinXY.X > QX1 || BY1 < QY0 || B.MinXY.Y > QY1)
+			FIntPoint WMin, WMax;
+			BuildingBoundsXY(B, WMin, WMax);   // phase 5 : boite monde (emprise eventuellement tournee)
+			if (WMax.X < QX0 || WMin.X > QX1 || WMax.Y < QY0 || WMin.Y > QY1)
 			{
 				continue;
 			}
 			InZone.Add(&B);
-			const FIntVector C0(FloorDivInt(B.MinXY.X, CS), FloorDivInt(B.MinXY.Y, CS), FloorDivInt(B.FoundationZ, CS));
-			const FIntVector C1(FloorDivInt(BX1, CS), FloorDivInt(BY1, CS), FloorDivInt(FSettlementPlan::GetTopZ(B), CS));
+			const FIntVector C0(FloorDivInt(WMin.X, CS), FloorDivInt(WMin.Y, CS), FloorDivInt(B.FoundationZ, CS));
+			const FIntVector C1(FloorDivInt(WMax.X, CS), FloorDivInt(WMax.Y, CS), FloorDivInt(FSettlementPlan::GetTopZ(B), CS));
 			for (int32 Z = C0.Z; Z <= C1.Z; ++Z)
 				for (int32 Y = C0.Y; Y <= C1.Y; ++Y)
 					for (int32 X = C0.X; X <= C1.X; ++X)

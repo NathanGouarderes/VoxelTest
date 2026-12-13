@@ -98,8 +98,8 @@ namespace SettlementSitesDebug
 			const double CX = S.CenterVox.X * VoxCm;
 			const double CY = S.CenterVox.Y * VoxCm;
 			const double DistM = FVector2D::Distance(FVector2D(CX, CY), FVector2D(Player.X, Player.Y)) / 100.0;
-			UE_LOG(LogTemp, Display, TEXT("SETTLEMENT SITES | #%-3d %-8s %-12s centre (%.0f, %.0f) m, rayon %.0f m, sol du plan %.1f m, sol du terrain %.1f m (ecart %+.1f m), a %.1f km, %d batiments"),
-				S.Id, TypeName(S.Type), FormLabel(S.Form), CX / 100.0, CY / 100.0, S.RadiusVox * VoxCm / 100.0, S.GroundZ * VoxCm / 100.0,
+			UE_LOG(LogTemp, Display, TEXT("SETTLEMENT SITES | #%-3d %-8s %-12s %+5.1f deg, centre (%.0f, %.0f) m, rayon %.0f m, sol du plan %.1f m, sol du terrain %.1f m (ecart %+.1f m), a %.1f km, %d batiments"),
+				S.Id, TypeName(S.Type), FormLabel(S.Form), FMath::RadiansToDegrees(SettlementRot::ToRadians(S.Yaw) > UE_DOUBLE_PI ? SettlementRot::ToRadians(S.Yaw) - 2.0 * UE_DOUBLE_PI : SettlementRot::ToRadians(S.Yaw)), CX / 100.0, CY / 100.0, S.RadiusVox * VoxCm / 100.0, S.GroundZ * VoxCm / 100.0,
 				TerrainVox * VoxCm / 100.0, (S.GroundZ - TerrainVox) * VoxCm / 100.0, DistM / 1000.0, CountBySite.FindRef(S.Id));
 		}
 	}
@@ -147,30 +147,15 @@ namespace SettlementSitesDebug
 		{
 			// Vue de rue (phase D3) : le plan connait ses rues. On se pose au centre de la cellule de rue la plus proche
 			// (80 m au plus) et on regarde dans l'axe ou la rue continue le plus loin (15 cellules, 60 m).
+			// Phase 5 : les rues d'un site tourne ne suivent pas les axes du monde ; le plan donne l'axe de sa grille.
 			FIntVector StreetVox;
-			if (Plan.FindNearestStreet(FIntPoint(FMath::RoundToInt(Eye.X / VoxCm), FMath::RoundToInt(Eye.Y / VoxCm)),
-				FMath::RoundToInt(8000.0 / VoxCm), StreetVox))
+			FVector2D Dir;
+			if (Plan.StreetViewAt(FIntPoint(FMath::RoundToInt(Eye.X / VoxCm), FMath::RoundToInt(Eye.Y / VoxCm)),
+				FMath::RoundToInt(8000.0 / VoxCm), 15, StreetVox, Dir))
 			{
-				// Pas d'une cellule de rue : celui de la grille du plan (LotCellM, 4 m par defaut).
-				int32 CellVox = FMath::Max(FMath::RoundToInt(400.0 / VoxCm), 1);
-				for (const auto& G : Plan.StreetGrids)
-				{
-					if (G.IsValid()) { CellVox = G->CellVox; break; }
-				}
-				const int32 DXs[4] = { 1, -1, 0, 0 }, DYs[4] = { 0, 0, 1, -1 };
-				int32 BestDir = 0, BestRun = -1;
-				for (int32 d = 0; d < 4; ++d)
-				{
-					int32 Run = 0;
-					while (Run < 15 && Plan.StreetCellAt(StreetVox.X + DXs[d] * (Run + 1) * CellVox, StreetVox.Y + DYs[d] * (Run + 1) * CellVox) != 0)
-					{
-						++Run;
-					}
-					if (Run > BestRun) { BestRun = Run; BestDir = d; }
-				}
 				const double GroundCm = M->TerrainGenerator.ComputeHeight((float)StreetVox.X, (float)StreetVox.Y) * VoxCm;
 				Eye = FVector(StreetVox.X * VoxCm, StreetVox.Y * VoxCm, GroundCm + CloseHeightM * 100.0);
-				LookAt = Eye + FVector(DXs[BestDir] * 5000.0, DYs[BestDir] * 5000.0, -CloseHeightM * 50.0);
+				LookAt = Eye + FVector(Dir.X * 5000.0, Dir.Y * 5000.0, -CloseHeightM * 50.0);
 				bOnStreet = true;
 			}
 		}

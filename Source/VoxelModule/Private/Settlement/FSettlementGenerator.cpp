@@ -43,7 +43,8 @@ namespace
 		int32 G = 0;
 		int32 CellVox = 40;
 		int32 RC = 0;
-		FIntPoint OriginVox = FIntPoint::ZeroValue;
+		FIntPoint OriginVox = FIntPoint::ZeroValue;   // dans le repere PLAN du site (phase 5)
+		SettlementRot::FPlanFrame Frame;                  // plan <-> monde : rotation de Site.Yaw autour de son centre
 		TArray<uint8> Kind;
 		TArray<int16> Ward;
 		TArray<int32> Ground;
@@ -55,6 +56,17 @@ namespace
 		FORCEINLINE FIntPoint VoxToCell(int32 VX, int32 VY) const
 		{
 			return FIntPoint(FloorDivInt(VX - OriginVox.X, CellVox), FloorDivInt(VY - OriginVox.Y, CellVox));
+		}
+		// Phase 5 : un point du MONDE (route, riviere) -> cellule de la grille tournee.
+		FORCEINLINE FIntPoint WorldToCell(int32 VX, int32 VY) const
+		{
+			const FIntPoint P = Frame.WorldToPlan(VX, VY);
+			return VoxToCell(P.X, P.Y);
+		}
+		// Centre de la cellule, en voxels MONDE (sol, journal).
+		FORCEINLINE FIntPoint CellCenterWorld(int32 X, int32 Y) const
+		{
+			return Frame.PlanToWorld(OriginVox.X + X * CellVox + CellVox / 2, OriginVox.Y + Y * CellVox + CellVox / 2);
 		}
 	};
 
@@ -82,6 +94,14 @@ namespace
 		TEXT("Debug (option D, phase 4) : impose une forme a tous les villages, bourgs et cites. -1 : choix normal ; 0 organique,\n")
 		TEXT("1 bastide, 2 circulade, 3 village-rue, 5 port (sans mer : organique). 4 castelnau / 6 chateau seul : chateaux seulement.\n")
 		TEXT("Lu a l'etape A, au demarrage : -dpcvars=Settlement.ForceForm=1. Meme valeur sur toutes les machines, sinon desynchro."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarSettlementRotate(
+		TEXT("Settlement.Rotate"),
+		1,
+		TEXT("Option D, phase 5 : 1 (defaut) chaque site oriente son plan sur sa route principale, et les maisons de bord de\n")
+		TEXT("route suivent la route ; 0 tout reste aligne sur les axes du monde (plan de la phase 4, meme somme). Lu a la\n")
+		TEXT("generation : -dpcvars=Settlement.Rotate=0. Meme valeur sur toutes les machines, sinon desynchro."),
 		ECVF_Default);
 
 	const TCHAR* FormName(ETownForm F)
@@ -547,8 +567,18 @@ namespace
 		}
 	}
 
+	// Emprise donnee dans le repere plan du site (grille de BuildSite) : on lui attache la rotation du site.
+	FBuildingDesc InSiteFrame(FBuildingDesc D, const FSettlementSite& Site)
+	{
+		D.Yaw = Site.Yaw;
+		D.PivotXY = Site.Yaw != 0 ? Site.CenterVox : FIntPoint::ZeroValue;   // sans rotation : comme avant (somme inchangee)
+		return D;
+	}
+
+	// N'est appele que par BuildSite : D est toujours dans le repere plan du site.
 	int32 AddBuildingDesc(FSettlementPlan& Plan, const FSettlementSite& Site, FBuildingDesc D)
 	{
+		D = InSiteFrame(D, Site);
 		D.Id = 0;   // le plan attribue l'Id
 		D.SettlementId = Site.Id;
 		D.Seed = Hash3(Site.Seed, (uint32)Plan.NextBuildingId, 0xB1Du);
@@ -796,6 +826,8 @@ void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlemen
 	const FSettlementParams& P = In.Params;
 	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
 	const int32 Forced = CVarSettlementForceForm.GetValueOnAnyThread();
+	const bool bRotate = CVarSettlementRotate.GetValueOnAnyThread() != 0;
+	int32 Rotated = 0;
 	int32 Count[(int32)ETownForm::CastleOnly + 1] = {};
 	float MaxSea = 0.f;      // journal : le site le plus maritime, pour regler PortMinSeaFrac
 	int32 MaxSeaSite = -1;
@@ -882,9 +914,45 @@ void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlemen
 		}
 		S.Form = F;
 		++Count[(int32)F];
+
+		// Phase 5 : orientation du plan = axe de la route principale du site. Moyenne d'angles DOUBLES (une route n'a
+		// pas de sens : 10 et 190 degres sont le meme axe), ponderee par la longueur des troncons a moins de 1,5 rayon
+		// du centre, grandes routes comptees double. Puis ramenee dans [-45, 45[ degres : une grille de rues est la
+		// meme a chaque quart de tour. Sans route : un angle tire de la graine. Calcul en double, puis arrondi au pas
+		// de 1/4096 de tour : meme valeur sur toutes les machines (meme binaire, memes entrees).
+		S.Yaw = 0;
+		if (bRotate)
+		{
+			double SumC = 0.0, SumS = 0.0;
+			const double Reach = 1.5 * (double)S.RadiusVox;
+			for (const FRoadPath& Rd : Plan.Roads)
+			{
+				if (Rd.SiteA != S.Id && Rd.SiteB != S.Id) continue;
+				const double Wt = Rd.bMajor ? 2.0 : 1.0;
+				for (int32 k = 0; k + 1 < Rd.PointsXY.Num(); ++k)
+				{
+					const FIntPoint A = Rd.PointsXY[k], B = Rd.PointsXY[k + 1];
+					const double MX = 0.5 * (A.X + B.X) - S.CenterVox.X, MY = 0.5 * (A.Y + B.Y) - S.CenterVox.Y;
+					if (MX * MX + MY * MY > Reach * Reach) continue;
+					const double DX = (double)(B.X - A.X), DY = (double)(B.Y - A.Y);
+					const double Len = FMath::Sqrt(DX * DX + DY * DY);
+					if (Len < 1.0) continue;
+					const double Phi2 = 2.0 * FMath::Atan2(DY, DX);
+					SumC += Wt * Len * FMath::Cos(Phi2);
+					SumS += Wt * Len * FMath::Sin(Phi2);
+				}
+			}
+			const double Theta = (SumC * SumC + SumS * SumS > 1.0)
+				? 0.5 * FMath::Atan2(SumS, SumC)
+				: (ToFloat01(Hash3(S.Seed, 0x7A3u, 0u)) - 0.5) * 0.5 * UE_DOUBLE_PI;
+			int32 Q = SettlementRot::FromRadians(Theta) % (SettlementRot::Steps / 4);   // modulo un quart de tour
+			if (Q >= SettlementRot::Steps / 8) Q -= SettlementRot::Steps / 4;            // -> [-45, 45[ degres
+			S.Yaw = (uint16)((Q + SettlementRot::Steps) % SettlementRot::Steps);
+			Rotated += (S.Yaw != 0) ? 1 : 0;
+		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | formes : %d organiques, %d bastides, %d circulades, %d villages-rues, %d castelnaux, %d ports, %d chateaux seuls | mer : %.0f %% au plus (site #%d)%s"),
-		Count[0], Count[1], Count[2], Count[3], Count[4], Count[5], Count[6], MaxSea * 100.f, MaxSeaSite,
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | formes : %d organiques, %d bastides, %d circulades, %d villages-rues, %d castelnaux, %d ports, %d chateaux seuls | mer : %.0f %% au plus (site #%d) | %d plans tournes%s"),
+		Count[0], Count[1], Count[2], Count[3], Count[4], Count[5], Count[6], MaxSea * 100.f, MaxSeaSite, Rotated,
 		Forced >= 0 ? *FString::Printf(TEXT(" (Settlement.ForceForm = %d)"), Forced) : TEXT(""));
 }
 
@@ -1220,6 +1288,26 @@ void FSettlementGenerator::BuildGrowthBlockers(const FSettlementGenInput& In, co
 
 bool FSettlementGenerator::IsLotBlocked(const FBuildingDesc& D) const
 {
+	const SettlementRot::FPlanFrame F = BuildingFrame(D);
+	if (F.bRot)
+	{
+		// Phase 5 : emprise tournee. Sa boite monde deborderait sur la route a cote ; on teste plutot des points de
+		// l'emprise elle-meme, tous les demi-pas de la grille des blocages, bords compris : aucune cellule sautee.
+		const int32 Pas = FMath::Max(GrowthBlockCellVox / 2, 1);
+		for (int32 y = 0;; y += Pas)
+		{
+			const int32 LY = FMath::Min(y, D.SizeXY.Y - 1);
+			for (int32 x = 0;; x += Pas)
+			{
+				const int32 LX = FMath::Min(x, D.SizeXY.X - 1);
+				const FIntPoint W = F.PlanToWorld(D.MinXY.X + LX, D.MinXY.Y + LY);
+				if (GrowthBlocked.Contains(FIntPoint(FloorDivInt(W.X, GrowthBlockCellVox), FloorDivInt(W.Y, GrowthBlockCellVox)))) return true;
+				if (LX == D.SizeXY.X - 1) break;
+			}
+			if (LY == D.SizeXY.Y - 1) break;
+		}
+		return false;
+	}
 	const int32 CX0 = FloorDivInt(D.MinXY.X, GrowthBlockCellVox);
 	const int32 CY0 = FloorDivInt(D.MinXY.Y, GrowthBlockCellVox);
 	const int32 CX1 = FloorDivInt(D.MinXY.X + D.SizeXY.X - 1, GrowthBlockCellVox);
@@ -1262,6 +1350,7 @@ void FSettlementGenerator::AddRoadLots(const FSettlementGenInput& In, const FSet
 	const int32 MaxStepVox = 20;   // 2 m de denivele max sous une maison de faubourg
 	const float Sea = (float)In.SeaLevelVox;
 	uint32 LotCounter = 0;
+	const bool bFollowRoad = CVarSettlementRotate.GetValueOnAnyThread() != 0;   // phase 5 : le lot suit la route
 
 	for (const FRoadPath& Rd : Plan.Roads)
 	{
@@ -1303,18 +1392,42 @@ void FSettlementGenerator::AddRoadLots(const FSettlementGenInput& In, const FSet
 						const double Off = Rd.HalfWidthVox + 30 + Depth * 0.5;
 						const double CX = PX + NX * Off, CY = PY + NY * Off;
 
-						// Les emprises sont alignees sur les axes : on prend l'axe dominant de la normale.
 						int32 SX, SY;
 						uint8 Facing;
-						if (FMath::Abs(NX) >= FMath::Abs(NY)) { SX = Depth; SY = Front; Facing = (NX > 0.0) ? 0 : 1; }   // lot a +X de la route : porte a -X
-						else                                  { SX = Front; SY = Depth; Facing = (NY > 0.0) ? 2 : 3; }
-						const FIntPoint Min(FMath::RoundToInt(CX - SX * 0.5), FMath::RoundToInt(CY - SY * 0.5));
+						FIntPoint Min;
+						uint16 Yaw = 0;
+						FIntPoint Pivot = FIntPoint::ZeroValue;
+						if (bFollowRoad)
+						{
+							// Phase 5 : repere du lot = la route. +X du plan le long de la route, centre du lot = pivot.
+							// Le +Y du plan est la normale (-UY, UX) : lot a gauche (Side = 1), la route est a -Y, porte a
+							// -Y (Facing 2) ; lot a droite, porte a +Y (Facing 3). Facade (Front) le long de la route.
+							Yaw = SettlementRot::FromRadians(FMath::Atan2(UY, UX));
+							Pivot = FIntPoint(FMath::RoundToInt(CX), FMath::RoundToInt(CY));
+							SX = Front;
+							SY = Depth;
+							Facing = (Side > 0) ? 2 : 3;
+							Min = Pivot - FIntPoint(SX / 2, SY / 2);
+						}
+						else
+						{
+							// Emprises alignees sur les axes (avant la phase 5) : axe dominant de la normale.
+							if (FMath::Abs(NX) >= FMath::Abs(NY)) { SX = Depth; SY = Front; Facing = (NX > 0.0) ? 0 : 1; }   // lot a +X de la route : porte a -X
+							else                                  { SX = Front; SY = Depth; Facing = (NY > 0.0) ? 2 : 3; }
+							Min = FIntPoint(FMath::RoundToInt(CX - SX * 0.5), FMath::RoundToInt(CY - SY * 0.5));
+						}
+						const SettlementRot::FPlanFrame LotFrame(Yaw, Pivot);
+						auto Corner = [&](int32 LX, int32 LY)
+						{
+							const FIntPoint W = LotFrame.PlanToWorld(Min.X + LX, Min.Y + LY);
+							return HeightAt(W.X, W.Y);
+						};
 
-						// Sol : 4 coins + centre. Trop de pente ou sous la mer : pas de maison.
+						// Sol : 4 coins + centre (dans le monde). Trop de pente ou sous la mer : pas de maison.
 						const float H[5] = {
-							HeightAt(Min.X, Min.Y), HeightAt(Min.X + SX - 1, Min.Y),
-							HeightAt(Min.X, Min.Y + SY - 1), HeightAt(Min.X + SX - 1, Min.Y + SY - 1),
-							HeightAt(Min.X + SX / 2, Min.Y + SY / 2) };
+							Corner(0, 0), Corner(SX - 1, 0),
+							Corner(0, SY - 1), Corner(SX - 1, SY - 1),
+							Corner(SX / 2, SY / 2) };
 						float HMin = H[0], HMax = H[0], HSum = 0.f;
 						for (const float Hk : H) { HMin = FMath::Min(HMin, Hk); HMax = FMath::Max(HMax, Hk); HSum += Hk; }
 						if (HMax - HMin > (float)MaxStepVox || HMin <= Sea + 2.f) continue;
@@ -1330,6 +1443,8 @@ void FSettlementGenerator::AddRoadLots(const FSettlementGenInput& In, const FSet
 						D.Floors = 1;            // l'identite fixera le nombre d'etages a la construction
 						D.FloorHeightVox = 30;
 						D.Facing = Facing;
+						D.Yaw = Yaw;
+						D.PivotXY = Pivot;
 						AddGrowthLot(Plan, Site, D, GrowthLotKind::RoadSide, (int64)FMath::RoundToInt(NextAt) * 2 + (Side > 0 ? 0 : 1));
 					}
 				}
@@ -1356,6 +1471,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	R.G = 2 * R.RC + 1;
 	const FIntPoint Snap(FloorDivInt(Site.CenterVox.X, R.CellVox) * R.CellVox, FloorDivInt(Site.CenterVox.Y, R.CellVox) * R.CellVox);
 	R.OriginVox = Snap - FIntPoint(R.RC * R.CellVox, R.RC * R.CellVox);
+	// Phase 5 : la grille est tournee de Site.Yaw autour du centre du site (Yaw = 0 : alignee, comme avant).
+	R.Frame = SettlementRot::FPlanFrame(Site.Yaw, Site.CenterVox);
 	const int32 Num = R.G * R.G;
 	R.Kind.SetNumZeroed(Num);
 	R.Ward.Init(0, Num);
@@ -1375,7 +1492,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		{
 			if (D2C(X, Y) > RC2) continue;
 			const int32 i = R.Idx(X, Y);
-			const FIntPoint C = R.CellMin(X, Y) + FIntPoint(Cell / 2, Cell / 2);
+			const FIntPoint C = R.CellCenterWorld(X, Y);   // sol pris au vrai centre de la cellule, dans le monde
 			R.Ground[i] = FMath::RoundToInt(HeightAt(C.X, C.Y));
 			R.Kind[i] = (R.Ground[i] <= SeaVox) ? CK_Blocked : CK_Free;
 		}
@@ -1806,7 +1923,9 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			if (Rd.SiteA != Site.Id && Rd.SiteB != Site.Id) continue;
 			for (int32 k = 0; k + 1 < Rd.PointsXY.Num(); ++k)
 			{
-				const FIntPoint A = Rd.PointsXY[k], B = Rd.PointsXY[k + 1];
+				// Dans le repere plan du site (phase 5) : la route y est presque alignee sur un axe.
+				const FIntPoint A = R.Frame.WorldToPlan(Rd.PointsXY[k].X, Rd.PointsXY[k].Y);
+				const FIntPoint B = R.Frame.WorldToPlan(Rd.PointsXY[k + 1].X, Rd.PointsXY[k + 1].Y);
 				const double MX = 0.5 * (A.X + B.X) - Site.CenterVox.X, MY = 0.5 * (A.Y + B.Y) - Site.CenterVox.Y;
 				if (MX * MX + MY * MY > ReachVox * ReachVox) continue;   // seulement le troncon dans le village
 				SumDX += FMath::Abs((double)(B.X - A.X));
@@ -1837,8 +1956,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		if (Rd.SiteA != Site.Id && Rd.SiteB != Site.Id) continue;
 		for (int32 k = 0; k + 1 < Rd.PointsXY.Num(); ++k)
 		{
-			FIntPoint A = R.VoxToCell(Rd.PointsXY[k].X, Rd.PointsXY[k].Y);
-			const FIntPoint B = R.VoxToCell(Rd.PointsXY[k + 1].X, Rd.PointsXY[k + 1].Y);
+			FIntPoint A = R.WorldToCell(Rd.PointsXY[k].X, Rd.PointsXY[k].Y);   // route : points du monde
+			const FIntPoint B = R.WorldToCell(Rd.PointsXY[k + 1].X, Rd.PointsXY[k + 1].Y);
 			const int32 Dx = FMath::Abs(B.X - A.X), Sx = A.X < B.X ? 1 : -1;
 			const int32 Dy = -FMath::Abs(B.Y - A.Y), Sy = A.Y < B.Y ? 1 : -1;
 			int32 Err = Dx + Dy;
@@ -2357,7 +2476,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			: ((Site.Type == ESettlementType::Castle && Form != ETownForm::Castelnau) ? 0.f : Chance);
 		if (ToFloat01(Hh) >= BuildChance)
 		{
-			AddGrowthLot(Plan, Site, D, bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
+			AddGrowthLot(Plan, Site, InSiteFrame(D, Site), bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
 			++PlotsEmpty;
 			continue;
 		}
@@ -2418,6 +2537,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		SG.SiteId = Site.Id;
 		SG.OriginVox = R.OriginVox;
 		SG.CellVox = Cell;
+		SG.Frame = R.Frame;
+		R.Frame.BoundsOf(R.OriginVox, FIntPoint(R.G * Cell, R.G * Cell), SG.WorldMin, SG.WorldMax);
 		SG.G = R.G;
 		SG.BaseZ = Site.GroundZ;
 		SG.MinZ = MAX_int32;
@@ -2468,7 +2589,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		Net.Pieces, Net.Linked, Net.LinkCells, Net.Isolated);
 	for (int32 k = 0; k < Net.IsolatedAt.Num(); ++k)
 	{
-		const FIntPoint C = R.CellMin(Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
+		const FIntPoint C = R.CellCenterWorld(Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
 		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d rues : morceau a part de %d cellules (reseau principal : %d), vers (%.0f, %.0f) m, cellule (%d, %d)"),
 			Site.Id, Net.IsolatedCells[k], Net.MainCells, C.X / VoxPerM, C.Y / VoxPerM, Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
 	}

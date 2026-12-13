@@ -186,7 +186,7 @@ bool FSettlementGrowthSim::PickLot(const FSettlementPlan& Plan, FSiteGrowth& S, 
 		if (!Plan.GrowthLots.IsValidIndex(LotIndex)) continue;
 		const FGrowthLot& L = Plan.GrowthLots[LotIndex];
 		// Les lots se chevauchent (plusieurs facons de decouper un meme jardin) : le premier batit, les autres tombent ici.
-		if (!Plan.IsFootprintFree(L.Desc.MinXY, L.Desc.SizeXY, 0)) continue;
+		if (!Plan.IsFootprintFree(L.Desc, 0)) continue;   // emprise tournee ou non (phase 5)
 		OutDesc = L.Desc;
 		OutDesc.Id = 0;
 		return true;
@@ -437,7 +437,8 @@ void FSettlementGrowthSim::GetConstructionSites(const FSettlementPlan& Plan, TAr
 			const int32 Index = Plan.FindBuildingIndex(Pr.BuildingId);
 			if (Index == INDEX_NONE) continue;
 			const FBuildingDesc& B = Plan.Buildings[Index];
-			OutCentersVox.Add(FIntVector(B.MinXY.X + B.SizeXY.X / 2, B.MinXY.Y + B.SizeXY.Y / 2, B.BaseZ));
+			const FIntPoint C = BuildingCenterXY(B);   // centre monde, meme pour une emprise tournee
+			OutCentersVox.Add(FIntVector(C.X, C.Y, B.BaseZ));
 		}
 	}
 }

@@ -45,7 +45,10 @@ struct VOXELMODULE_API FSettlementPlan
 	// Remplit les champs d'identite de B. Sans effet si deja attribuee. Deterministe.
 	void AssignIdentity(FBuildingDesc& B) const;
 
+	// Emprise alignee sur les axes du monde.
 	bool IsFootprintFree(const FIntPoint& MinXY, const FIntPoint& SizeXY, int32 MarginVox) const;
+	// Emprise d'un batiment, tournee ou non (Yaw, PivotXY : option D, phase 5).
+	bool IsFootprintFree(const FBuildingDesc& Footprint, int32 MarginVox) const;
 	bool IntersectsBox(const FIntVector& MinVox, const FIntVector& MaxVox) const;   // bornes incluses
 
 	// Verite d'un voxel : true si un batiment impose ce voxel (OutMaterial peut valoir 0 = air).
@@ -68,6 +71,9 @@ struct VOXELMODULE_API FSettlementPlan
 	bool IntersectsStreets(const FIntVector& MinVox, const FIntVector& MaxVox) const;
 	// Centre de la cellule de rue la plus proche (sol compris), a MaxDistVox au plus. Faux hors des sites.
 	bool FindNearestStreet(const FIntPoint& FromVox, int32 MaxDistVox, FIntVector& OutVox) const;
+	// Vue de rue (debug, camera) : comme FindNearestStreet, plus la direction MONDE de l'axe de la grille ou la rue
+	// continue le plus loin (MaxRunCells cellules au plus). Les rues d'un site tourne ne suivent pas les axes du monde.
+	bool StreetViewAt(const FIntPoint& FromVox, int32 MaxDistVox, int32 MaxRunCells, FIntVector& OutVox, FVector2D& OutDir) const;
 	// Itineraire par les rues entre deux points du MEME site (PNJ, debug) : centres de cellules aux changements de
 	// direction, sol compris, du depart a l'arrivee. Chaque bout est d'abord ramene a la rue la plus proche (32 m au
 	// plus). Faux si un bout est hors des rues ou si aucun chemin n'existe. OutExpanded : cellules visitees (cout).
