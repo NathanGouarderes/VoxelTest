@@ -117,9 +117,61 @@ namespace SettlementSitesDebug
 			return true;
 		}
 		// Altitude donnee : vue rapprochee, a un quart de rayon du centre. Sinon : au bord du site.
-		const FVector Eye = CloseHeightM > 0.0
+		FVector Eye = CloseHeightM > 0.0
 			? Center + FVector(-0.25 * R, -0.25 * R, CloseHeightM * 100.0)
 			: Center + FVector(-0.8 * R, -0.8 * R, FMath::Max(0.15 * R, 3000.0));
+		FVector LookAt = Center;
+		if (CloseHeightM > 0.0 && CloseHeightM < 40.0)
+		{
+			// Vue de rue : le point fixe tombe souvent dans une maison. On cherche en spirale (pas de 2 m, 80 m au plus)
+			// le premier point sans batiment a 2,5 m, mais avec un batiment a 10 m (une rue, pas un champ), puis on
+			// regarde dans l'axe (X ou Y) le plus degage : le long de la rue. Altitude = sol du generateur + hauteur.
+			const int32 Step = FMath::Max(FMath::RoundToInt(200.0 / VoxCm), 1);
+			const int32 Clear = FMath::Max(FMath::RoundToInt(250.0 / VoxCm), 1);
+			const int32 Near = FMath::Max(FMath::RoundToInt(1000.0 / VoxCm), 1);
+			const int32 ZUp = FMath::RoundToInt(3000.0 / VoxCm);
+			auto GroundVox = [M](int32 X, int32 Y) { return FMath::RoundToInt(M->TerrainGenerator.ComputeHeight((float)X, (float)Y)); };
+			auto Busy = [&Plan](int32 X, int32 Y, int32 Z, int32 Half, int32 Up)
+			{
+				return Plan.IntersectsBox(FIntVector(X - Half, Y - Half, Z - 20), FIntVector(X + Half, Y + Half, Z + Up));
+			};
+			const int32 X0 = FMath::RoundToInt(Eye.X / VoxCm), Y0 = FMath::RoundToInt(Eye.Y / VoxCm);
+			bool bFound = false;
+			int32 FX = X0, FY = Y0;
+			for (int32 Ring = 0; Ring <= 40 && !bFound; ++Ring)
+			{
+				for (int32 Dy = -Ring; Dy <= Ring && !bFound; ++Dy)
+				{
+					for (int32 Dx = -Ring; Dx <= Ring && !bFound; ++Dx)
+					{
+						if (FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy)) != Ring) continue;   // le pourtour seulement
+						const int32 X = X0 + Dx * Step, Y = Y0 + Dy * Step;
+						const int32 Z = GroundVox(X, Y);
+						if (!Busy(X, Y, Z, Clear, ZUp) && Busy(X, Y, Z, Near, ZUp)) { bFound = true; FX = X; FY = Y; }
+					}
+				}
+			}
+			if (bFound)
+			{
+				// Axe le plus degage : nombre de pas libres de chaque cote, sur 60 m.
+				int32 BestDir = 0, BestRun = -1;
+				const int32 DXs[4] = { 1, -1, 0, 0 }, DYs[4] = { 0, 0, 1, -1 };
+				for (int32 d = 0; d < 4; ++d)
+				{
+					int32 Run = 0;
+					for (int32 k = 1; k <= 30; ++k)
+					{
+						const int32 X = FX + DXs[d] * k * Step, Y = FY + DYs[d] * k * Step;
+						if (Busy(X, Y, GroundVox(X, Y), Clear / 2, ZUp)) break;
+						++Run;
+					}
+					if (Run > BestRun) { BestRun = Run; BestDir = d; }
+				}
+				const double GroundCm = GroundVox(FX, FY) * VoxCm;
+				Eye = FVector(FX * VoxCm, FY * VoxCm, GroundCm + CloseHeightM * 100.0);
+				LookAt = Eye + FVector(DXs[BestDir] * 5000.0, DYs[BestDir] * 5000.0, -CloseHeightM * 50.0);
+			}
+		}
 		// En vol : le personnage reste en l'air sans tomber (debug seulement).
 		if (UCharacterMovementComponent* Move = Char->GetCharacterMovement())
 		{
@@ -127,9 +179,9 @@ namespace SettlementSitesDebug
 			Move->Velocity = FVector::ZeroVector;
 		}
 		Char->SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
-		PC->SetControlRotation((Center - Eye).Rotation());
-		UE_LOG(LogTemp, Display, TEXT("SETTLEMENT GOTO | site #%d (%s) : joueur place en (%.0f, %.0f, %.0f) m, regard vers le centre (%.0f, %.0f, %.0f) m"),
-			S.Id, TypeName(S.Type), Eye.X / 100.0, Eye.Y / 100.0, Eye.Z / 100.0, Center.X / 100.0, Center.Y / 100.0, Center.Z / 100.0);
+		PC->SetControlRotation((LookAt - Eye).Rotation());
+		UE_LOG(LogTemp, Display, TEXT("SETTLEMENT GOTO | site #%d (%s) : joueur place en (%.0f, %.0f, %.0f) m, regard vers (%.0f, %.0f, %.0f) m"),
+			S.Id, TypeName(S.Type), Eye.X / 100.0, Eye.Y / 100.0, Eye.Z / 100.0, LookAt.X / 100.0, LookAt.Y / 100.0, LookAt.Z / 100.0);
 		return true;
 	}
 
@@ -215,5 +267,5 @@ static FAutoConsoleCommandWithWorldAndArgs GSettlementSitesCmd(
 
 static FAutoConsoleCommandWithWorldAndArgs GSettlementGotoCmd(
 	TEXT("Settlement.Goto"),
-	TEXT("Settlement.Goto <site|-1> [capture] [delai_s=25] [regard|hauteur_m] : place le joueur en vol au bord du site (-1 : reste sur place ; regard : tourne seulement la tete vers le site ; hauteur_m : vue rapprochee a cette hauteur) ; avec \"capture\", prend une image apres le delai."),
+	TEXT("Settlement.Goto <site|-1> [capture] [delai_s=25] [regard|hauteur_m] : place le joueur en vol au bord du site (-1 : reste sur place ; regard : tourne seulement la tete vers le site ; hauteur_m : vue rapprochee a cette hauteur, vue de rue si moins de 40 m) ; avec \"capture\", prend une image apres le delai."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SettlementSitesDebug::Goto));

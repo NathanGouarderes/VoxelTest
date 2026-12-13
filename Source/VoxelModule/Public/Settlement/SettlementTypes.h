@@ -278,6 +278,21 @@ struct VOXELMODULE_API FSettlementParams
 	UPROPERTY(EditAnywhere) float CityCastleHalfSizeM = 40.f;
 	UPROPERTY(EditAnywhere) float KeepSizeM = 14.f;
 
+	// Ilots (option D, phase 1) : des rues sont taillees dans chaque quartier jusqu'a ce qu'aucune cellule libre ne
+	// soit a plus de BlockMaxDepthM d'une rue, et qu'aucun ilot ne depasse BlockMaxLengthM de long. Avant, seules les
+	// frontieres entre quartiers etaient des rues : l'interieur des quartiers (300 m en ville) restait vide.
+	// Bourgs et cites : ces tailles valent dans le coeur (dans l'enceinte, ou a 35 % du rayon si le site n'est pas
+	// fortifie). Dans un anneau de FaubourgRingFrac (fraction du rayon du site) autour du coeur, elles grandissent
+	// lineairement jusqu'a x OuterBlockScale. Au-dela : aucune rue taillee, ce sont les champs (seuls les chemins
+	// entre quartiers et les routes y passent, avec les faubourgs le long des routes). Sans cette limite, toute la
+	// cite (1,2 km de rayon) etait quadrillee et atteignait MaxBuildingsPerSite.
+	// Villages : les deux longueurs x VillageBlockScale partout (ilots plus larges, plus de jardins). Hameaux : rien.
+	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxDepthM = 20.f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxLengthM = 72.f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float FaubourgRingFrac = 0.2f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float OuterBlockScale = 3.f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float VillageBlockScale = 1.5f;
+
 	// Identite des batiments (richesse, style, hauteur, echoppes...)
 	UPROPERTY(EditAnywhere, Category = "Settlement|Identite") FSettlementIdentityParams Identity;
 

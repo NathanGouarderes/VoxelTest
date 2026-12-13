@@ -3,6 +3,13 @@
 #include "VoxelMath.h"
 #include "Algo/Reverse.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 using namespace SettlementHash;
@@ -49,6 +56,301 @@ namespace
 			return FIntPoint(FloorDivInt(VX - OriginVox.X, CellVox), FloorDivInt(VY - OriginVox.Y, CellVox));
 		}
 	};
+
+	// =====================================================================
+	//  Ilots (option D, phase 1) : rues interieures des quartiers
+	// =====================================================================
+
+	TAutoConsoleVariable<int32> CVarSettlementDumpSite(
+		TEXT("Settlement.DumpSite"),
+		-1,
+		TEXT("Id du site dont le plan en cellules est ecrit en PNG (Saved/Settlement/) a sa generation. -1 : aucun, -2 : tous.\n")
+		TEXT("Les villes sont generees au demarrage : passe-le en ligne de commande (-ExecCmds=\"Settlement.DumpSite 0\")."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarSettlementInnerStreets(
+		TEXT("Settlement.InnerStreets"),
+		1,
+		TEXT("1 : rues taillees dans les quartiers (ilots de BlockMaxDepthM / BlockMaxLengthM). 0 : ancien plan, rues = frontieres\n")
+		TEXT("des quartiers seulement (comparaison avant/apres). Lu a la generation : en ligne de commande, -ExecCmds=\"Settlement.InnerStreets 0\"."),
+		ECVF_Default);
+
+	struct FBlockStats
+	{
+		int32 Cuts = 0;           // rues taillees
+		int32 StreetCells = 0;    // cellules devenues rue
+		int32 Fallbacks = 0;      // coupes sans rue a aucun bout : remplacees par un raccord vers la rue la plus proche
+		int32 Blocks = 0;         // ilots finaux desservis, dans la zone taillee (coeur + faubourgs)
+		int32 Fields = 0;         // ilots hors zone taillee (champs) : exclus des deux mesures suivantes
+		int32 Enclosed = 0;       // ilots sans aucune rue autour (restent en jardins)
+		int32 LargestBlock = 0;   // cellules du plus grand ilot final
+		int32 MaxDepth = 0;       // cellules : plus grande distance a une rue, sur les ilots finaux
+	};
+
+	FORCEINLINE bool IsAccessCell(uint8 K) { return K == CK_Street || K == CK_Plaza; }
+
+	/** Composante 4-connexe de cellules libres contenant Start, triee par indice. Mark[c] = Stamp pour chacune. */
+	void FloodFreeCells(const FSiteRaster& R, int32 Start, TArray<int32>& Mark, int32 Stamp, TArray<int32>& Out)
+	{
+		Out.Reset();
+		TArray<int32> Stack;
+		Stack.Add(Start);
+		Mark[Start] = Stamp;
+		while (Stack.Num() > 0)
+		{
+			const int32 c = Stack.Pop(EAllowShrinking::No);
+			Out.Add(c);
+			const int32 X = c % R.G, Y = c / R.G;
+			for (int32 d = 0; d < 4; ++d)
+			{
+				const int32 NX = X + DX4[d], NY = Y + DY4[d];
+				if (!R.In(NX, NY)) continue;
+				const int32 n = R.Idx(NX, NY);
+				if (R.Kind[n] == CK_Free && Mark[n] != Stamp)
+				{
+					Mark[n] = Stamp;
+					Stack.Add(n);
+				}
+			}
+		}
+		Out.Sort();   // ordre fixe : le resultat ne depend pas de l'ordre de la pile
+	}
+
+	/**
+	 * Taille des rues dans les ilots trop profonds ou trop longs (cellules CK_Free -> CK_Street, InnerStreet = 1).
+	 * Les limites (en cellules) sont MaxDepth et MaxLen multipliees par ScaleAt(X, Y), evalue au centre de la boite
+	 * englobante de l'ilot : ilots serres au coeur, larges en peripherie.
+	 * Un ilot = composante 4-connexe de cellules libres, bordee de rues, place, murs, pentes ou bord du site.
+	 *   - trop profond (une cellule a plus de MaxDepth cellules d'une rue) : rue PARALLELE au grand cote, passant par
+	 *     la cellule la plus eloignee -> l'ilot s'amincit ;
+	 *   - trop long (grand cote > MaxLen) : rue EN TRAVERS, au milieu du grand cote.
+	 * La coupe est la ligne droite de cellules libres qui passe par le point choisi. Si aucun de ses deux bouts ne
+	 * touche une rue ou la place (ilot borde de murs ou de pentes), on trace a la place le plus court chemin vers la
+	 * rue la plus proche : jamais de rue isolee. Puis les morceaux repartent dans la liste. Tout est en ordre d'indice :
+	 * le meme plan sur toutes les machines.
+	 */
+	void CarveInnerStreets(FSiteRaster& R, float MaxDepth, float MaxLen, TFunctionRef<float(int32, int32)> ScaleAt,
+		TArray<uint8>& InnerStreet, FBlockStats& Stats)
+	{
+		const int32 Num = R.G * R.G;
+		TArray<int32> Mark;
+		Mark.Init(0, Num);
+		TArray<int32> Dist;
+		Dist.Init(MAX_int32, Num);
+		TArray<int32> Parent;
+		Parent.Init(INDEX_NONE, Num);
+		int32 Stamp = 0;
+		constexpr int32 MaxCuts = 20000;   // garde-fou (une cite en demande quelques centaines)
+
+		// Ilots de depart, dans l'ordre des indices. Liste de travail en file : on ajoute a la fin.
+		TArray<TArray<int32>> Work;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (R.Kind[i] == CK_Free && Mark[i] == 0)
+			{
+				TArray<int32> Comp;
+				FloodFreeCells(R, i, Mark, ++Stamp, Comp);
+				Work.Add(MoveTemp(Comp));
+			}
+		}
+
+		TArray<int32> Queue;
+		TArray<int32> Cut;
+		for (int32 k = 0; k < Work.Num(); ++k)
+		{
+			const TArray<int32> Cells = MoveTemp(Work[k]);   // copie locale : Work peut grandir plus bas
+
+			// Distance a la rue (BFS 4-voisins) depuis les cellules qui touchent une rue ou la place ; boite englobante.
+			Queue.Reset();
+			int32 MinX = MAX_int32, MinY = MAX_int32, MaxX = MIN_int32, MaxY = MIN_int32;
+			for (const int32 c : Cells)
+			{
+				Dist[c] = MAX_int32;
+				Parent[c] = INDEX_NONE;
+			}
+			for (const int32 c : Cells)
+			{
+				const int32 X = c % R.G, Y = c / R.G;
+				MinX = FMath::Min(MinX, X); MaxX = FMath::Max(MaxX, X);
+				MinY = FMath::Min(MinY, Y); MaxY = FMath::Max(MaxY, Y);
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (R.In(NX, NY) && IsAccessCell(R.Kind[R.Idx(NX, NY)]))
+					{
+						Dist[c] = 1;
+						Queue.Add(c);
+						break;
+					}
+				}
+			}
+			if (Queue.Num() == 0)
+			{
+				++Stats.Enclosed;   // rien autour : jardins, vergers (aucune maison ne pourrait y avoir de porte)
+				continue;
+			}
+			for (int32 Head = 0; Head < Queue.Num(); ++Head)
+			{
+				const int32 c = Queue[Head];
+				const int32 X = c % R.G, Y = c / R.G;
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (!R.In(NX, NY)) continue;
+					const int32 n = R.Idx(NX, NY);
+					if (R.Kind[n] == CK_Free && Dist[n] == MAX_int32)
+					{
+						Dist[n] = Dist[c] + 1;
+						Parent[n] = c;
+						Queue.Add(n);
+					}
+				}
+			}
+			int32 Far = Cells[0];
+			for (const int32 c : Cells)
+			{
+				if (Dist[c] != MAX_int32 && (Dist[Far] == MAX_int32 || Dist[c] > Dist[Far])) Far = c;   // egalite : plus petit indice
+			}
+			const int32 W = MaxX - MinX + 1, H = MaxY - MinY + 1;
+			const bool bLongAlongX = W >= H;
+			const float Scale = ScaleAt((MinX + MaxX) / 2, (MinY + MaxY) / 2);
+			if (Scale > 1.0e5f)
+			{
+				++Stats.Fields;   // hors du coeur et des faubourgs : champ, jamais coupe
+				continue;
+			}
+			const bool bDeep = Dist[Far] > FMath::Max(FMath::RoundToInt(MaxDepth * Scale), 2);
+			const bool bLong = FMath::Max(W, H) > FMath::Max(FMath::RoundToInt(MaxLen * Scale), 4);
+			if ((!bDeep && !bLong) || Stats.Cuts >= MaxCuts)
+			{
+				++Stats.Blocks;
+				Stats.LargestBlock = FMath::Max(Stats.LargestBlock, Cells.Num());
+				Stats.MaxDepth = FMath::Max(Stats.MaxDepth, Dist[Far]);
+				continue;
+			}
+
+			// Point et direction de la coupe.
+			int32 Center = Far;
+			bool bAlongX = bLongAlongX;   // profondeur : rue le long du grand cote
+			if (!bDeep)
+			{
+				// Longueur : en travers, sur la cellule de la colonne (ou ligne) du milieu la plus proche du centre.
+				bAlongX = !bLongAlongX;
+				const int32 Mid = bLongAlongX ? MinX + W / 2 : MinY + H / 2;
+				const int32 OtherMid = bLongAlongX ? MinY + H / 2 : MinX + W / 2;
+				int32 BestOff = MAX_int32;
+				for (const int32 c : Cells)
+				{
+					const int32 X = c % R.G, Y = c / R.G;
+					if ((bLongAlongX ? X : Y) != Mid) continue;
+					const int32 Off = FMath::Abs((bLongAlongX ? Y : X) - OtherMid);
+					if (Off < BestOff) { BestOff = Off; Center = c; }
+				}
+				// Ilot en croissant dont le milieu tombe hors de lui : on garde la cellule la plus eloignee.
+			}
+
+			// La ligne droite de cellules libres qui passe par Center, et ce qu'il y a a ses deux bouts.
+			Cut.Reset();
+			Cut.Add(Center);
+			bool bEndsOnStreet = false;
+			const int32 SX = bAlongX ? 1 : 0, SY = bAlongX ? 0 : 1;
+			for (int32 Sign = -1; Sign <= 1; Sign += 2)
+			{
+				int32 X = Center % R.G, Y = Center / R.G;
+				for (;;)
+				{
+					X += Sign * SX;
+					Y += Sign * SY;
+					if (!R.In(X, Y)) break;
+					const int32 n = R.Idx(X, Y);
+					if (R.Kind[n] != CK_Free)
+					{
+						bEndsOnStreet |= IsAccessCell(R.Kind[n]);
+						break;
+					}
+					Cut.Add(n);
+				}
+			}
+			if (!bEndsOnStreet)
+			{
+				// Raccord : remonte le BFS de Center jusqu'a une cellule qui touche une rue.
+				Cut.Reset();
+				for (int32 c = Center; c != INDEX_NONE; c = Parent[c]) Cut.Add(c);
+				++Stats.Fallbacks;
+			}
+			for (const int32 c : Cut)
+			{
+				R.Kind[c] = CK_Street;
+				InnerStreet[c] = 1;
+			}
+			++Stats.Cuts;
+			Stats.StreetCells += Cut.Num();
+
+			// Les morceaux restants repartent dans la liste.
+			const int32 FirstStamp = Stamp + 1;
+			for (const int32 c : Cells)
+			{
+				if (R.Kind[c] == CK_Free && Mark[c] < FirstStamp)
+				{
+					TArray<int32> Sub;
+					FloodFreeCells(R, c, Mark, ++Stamp, Sub);
+					Work.Add(MoveTemp(Sub));
+				}
+			}
+		}
+	}
+
+	/** Plan en cellules d'un site, 2 pixels par cellule (Saved/Settlement/Site_<id>.png). Outil de debug. */
+	void DumpSiteRasterPng(const FSiteRaster& R, const TArray<uint8>& InnerStreet, int32 SiteId)
+	{
+		IImageWrapperModule* Module = IsInGameThread()
+			? FModuleManager::LoadModulePtr<IImageWrapperModule>(FName(TEXT("ImageWrapper")))
+			: FModuleManager::GetModulePtr<IImageWrapperModule>(FName(TEXT("ImageWrapper")));
+		if (!Module)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | plan du site #%d non ecrit : module ImageWrapper absent"), SiteId);
+			return;
+		}
+		constexpr int32 Scale = 2;
+		const int32 S = R.G * Scale;
+		TArray<FColor> Pixels;
+		Pixels.SetNumUninitialized(S * S);
+		for (int32 Y = 0; Y < R.G; ++Y)
+		{
+			for (int32 X = 0; X < R.G; ++X)
+			{
+				const int32 i = R.Idx(X, Y);
+				FColor C;
+				switch (R.Kind[i])
+				{
+				case CK_Free:     C = FColor(120, 175, 95); break;    // jardin, champ, lot vide
+				case CK_Street:   C = InnerStreet[i] ? FColor(235, 150, 40) : (R.Road[i] ? FColor(90, 90, 90) : FColor(160, 160, 160)); break;
+				case CK_Wall:     C = FColor(130, 20, 20); break;
+				case CK_Plaza:    C = FColor(240, 220, 90); break;
+				case CK_Occupied: C = FColor(120, 70, 45); break;     // parcelle batie
+				case CK_Blocked:  C = FColor(70, 100, 180); break;    // mer ou pente trop forte
+				case CK_Yard:     C = FColor(150, 90, 170); break;    // cour du chateau
+				default:          C = FColor(25, 25, 25); break;      // hors du site
+				}
+				// Pixel (X, Y) = cellule (X, Y) : X du monde vers la droite, Y du monde vers le bas de l'image.
+				for (int32 Dy = 0; Dy < Scale; ++Dy)
+					for (int32 Dx = 0; Dx < Scale; ++Dx)
+						Pixels[(Y * Scale + Dy) * S + X * Scale + Dx] = C;
+			}
+		}
+		TSharedPtr<IImageWrapper> Wrapper = Module->CreateImageWrapper(EImageFormat::PNG);
+		if (!Wrapper.IsValid() || !Wrapper->SetRaw(Pixels.GetData(), (int64)Pixels.Num() * (int64)sizeof(FColor), S, S, ERGBFormat::BGRA, 8))
+		{
+			return;
+		}
+		const FString Path = FPaths::ProjectSavedDir() / TEXT("Settlement") / FString::Printf(TEXT("Site_%d.png"), SiteId);
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), /*Tree*/ true);
+		const TArray64<uint8> Png = Wrapper->GetCompressed();
+		if (FFileHelper::SaveArrayToFile(Png, *Path))
+		{
+			UE_LOG(LogTemp, Display, TEXT("SETTLEMENT | plan du site #%d ecrit : %s (%d x %d cellules de %d vox)"), SiteId, *Path, R.G, R.G, R.CellVox);
+		}
+	}
 
 	int32 AddBuildingDesc(FSettlementPlan& Plan, const FSettlementSite& Site, FBuildingDesc D)
 	{
@@ -1123,6 +1425,34 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		}
 	}
 
+	// --- Phase 3f : ilots (option D, phase 1) : rues interieures des quartiers ---
+	// Avant : seules les frontieres entre quartiers et les routes etaient des rues ; une maison ne pousse que sur une
+	// cellule qui touche une rue, donc l'interieur des quartiers restait vide et les maisons formaient un seul rang.
+	TArray<uint8> InnerStreet;
+	InnerStreet.SetNumZeroed(Num);
+	FBlockStats Blocks;
+	if ((Site.Type == ESettlementType::Village || bTownLike) && CVarSettlementInnerStreets.GetValueOnAnyThread() != 0)
+	{
+		const float CellM = FMath::Max(P.LotCellM, 0.5f);
+		const float MaxDepthCells = FMath::Max(P.BlockMaxDepthM / CellM, 2.f);
+		const float MaxLenCells = FMath::Max(P.BlockMaxLengthM / CellM, 2.f * MaxDepthCells);
+		// Rayon du coeur (fraction du rayon du site) : l'enceinte si le site en a une (meme fraction que phase 3e).
+		const float CoreFrac = (Site.bFortified && bTownLike) ? (Site.Type == ESettlementType::City ? 0.5f : 0.6f) : 0.35f;
+		const float Outer = FMath::Max(P.OuterBlockScale, 1.f);
+		const float Ring = FMath::Max(P.FaubourgRingFrac, 0.f);
+		const bool bVillage = (Site.Type == ESettlementType::Village);
+		const float VillageScale = FMath::Max(P.VillageBlockScale, 0.1f);
+		auto ScaleAt = [&](int32 X, int32 Y) -> float
+		{
+			if (bVillage) return VillageScale;
+			const float D01 = FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC;
+			const float T = (D01 - CoreFrac) / FMath::Max(Ring, 0.01f);
+			if (T > 1.f) return 1.0e6f;   // champs : ilot jamais trop grand, donc jamais coupe
+			return FMath::Lerp(1.f, Outer, FMath::Clamp(T, 0.f, 1.f));
+		};
+		CarveInnerStreets(R, MaxDepthCells, MaxLenCells, ScaleAt, InnerStreet, Blocks);
+	}
+
 	// --- Phase 4 : parcelles ---
 	// Face = direction de la rue (0 -X, 1 +X, 2 -Y, 3 +Y). La parcelle s'etend a l'oppose ; la porte donne sur la rue.
 	// Mesure une parcelle SANS l'occuper. false si elle ne tient pas (hors grille, deja prise, a cheval sur deux quartiers).
@@ -1361,6 +1691,13 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		AddRoadLots(In, Site, MinDist, Plan);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms"),
-		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0);
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos"),
+		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0,
+		Blocks.Cuts, Blocks.StreetCells, Blocks.Fallbacks, Blocks.Blocks, Blocks.LargestBlock * (double)P.LotCellM * P.LotCellM,
+		Blocks.MaxDepth * (double)P.LotCellM, Blocks.Fields, Blocks.Enclosed);
+	const int32 DumpId = CVarSettlementDumpSite.GetValueOnAnyThread();
+	if (DumpId == Site.Id || DumpId == -2)
+	{
+		DumpSiteRasterPng(R, InnerStreet, Site.Id);
+	}
 }
