@@ -187,6 +187,19 @@ namespace SettlementSitesDebug
 				{
 					const FString Name = SiteId < 0 ? FString(TEXT("Site_apparition")) : FString::Printf(TEXT("Site_%d"), SiteId);
 					FScreenshotRequest::RequestScreenshot(Name, false, false);
+					// Position du joueur contre le sol du generateur : un joueur passe a travers le terrain se voit ici.
+					if (AChunckManager* M = FindManager(W))
+					{
+						const APlayerController* PC = W->GetFirstPlayerController();
+						const APawn* P = PC ? PC->GetPawn() : nullptr;
+						if (P)
+						{
+							const FVector L = P->GetActorLocation();
+							const float GroundCm = M->TerrainGenerator.ComputeHeight((float)(L.X / M->VoxelSize), (float)(L.Y / M->VoxelSize)) * M->VoxelSize;
+							UE_LOG(LogTemp, Display, TEXT("SETTLEMENT GOTO | joueur en (%.0f, %.0f, %.1f) m, sol du generateur %.1f m, lacet %.0f deg"),
+								L.X / 100.0, L.Y / 100.0, L.Z / 100.0, GroundCm / 100.0, PC->GetControlRotation().Yaw);
+						}
+					}
 					UE_LOG(LogTemp, Display, TEXT("SETTLEMENT GOTO | capture %s demandee"), *Name);
 					return false;
 				}

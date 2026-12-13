@@ -1,4 +1,5 @@
 ﻿#include "ChunckManager.h"
+#include "Settlement/SettlementSpawn.h"
 #include "FChunckDataStructure.h"
 #include "GameFramework/GameModeBase.h"  
 #include "Kismet/GameplayStatics.h"
@@ -1389,6 +1390,11 @@ void AChunckManager::TrySafeSpawn()
     const bool bTerrainFinal = (!bGenerateRivers || bRiversGenerated) && !bZoneJournalDirty;
     const bool bGiveUpWaiting = Now - SafeSpawnStartTime > (double)SafeSpawnMaxWaitSeconds;
 
+    // Bord de la ville principale (Settlement/SettlementSpawn) : calcule au plus une fois par passage, et seulement
+    // quand un pawn est pret a etre pose. Sans plan de villes, ou avec Settlement.SpawnAtCity 0 : l'origine, comme avant.
+    SettlementSpawn::FResult CitySpawn;
+    bool bCitySpawnComputed = false;
+
     for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
     {
         APlayerController* PC = It->Get();
@@ -1421,6 +1427,29 @@ void AChunckManager::TrySafeSpawn()
         // Depart juste au-dessus de la surface du generateur, puis la VRAIE colonne :
         // pinceaux (cratere sous le point d'apparition), editions, grottes.
         FVector Safe = Pawn->GetActorLocation();
+        FVector2D CityDir = FVector2D::ZeroVector;   // non nul : le pawn est pose au bord de la ville, tourne vers elle
+        if (bTerrainFinal && SettlementPlan.IsValid() && TerrainConfig.IsValid() && SettlementSpawn::IsEnabled())
+        {
+            if (!bCitySpawnComputed)
+            {
+                bCitySpawnComputed = true;
+                CitySpawn = SettlementSpawn::FindEdgePoint(*SettlementPlan,
+                    [this](int32 X, int32 Y) { return TerrainGenerator.ComputeHeight((float)X, (float)Y); },
+                    (int32)VoxelSize, (int32)TerrainConfig->Global.SeaLevel);
+                UE_LOG(LogTemp, Display, TEXT("SPAWN VILLE | site #%d : %s (%d points essayes, %.0f m du centre)"),
+                    CitySpawn.SiteId, CitySpawn.bFound ? TEXT("point trouve au bord") : TEXT("aucun point sec et plat : origine du monde"),
+                    CitySpawn.Tries, CitySpawn.DistanceToCenterM);
+            }
+            if (CitySpawn.bFound)
+            {
+                CityDir = FVector2D(CitySpawn.LookAtVox - CitySpawn.PointVox).GetSafeNormal();
+                // Plusieurs joueurs : 2,5 m d'ecart de part et d'autre, perpendiculairement au regard (0, +1, -1, +2...).
+                const int32 Slot = SafeSpawnedPawns.Num() % 8;
+                const double SideCm = ((Slot + 1) / 2) * ((Slot % 2) ? 250.0 : -250.0);
+                Safe.X = (double)CitySpawn.PointVox.X * VoxelSize - CityDir.Y * SideCm;
+                Safe.Y = (double)CitySpawn.PointVox.Y * VoxelSize + CityDir.X * SideCm;
+            }
+        }
         Safe.Z = GetProceduralGroundZ(Safe) + 2.0f * VoxelSize;
         float GroundZ = 0.0f;
         if (!FindVoxelGroundZ(Safe, SafeSpawnMaxUpVoxels, SafeSpawnMaxDownVoxels, GroundZ))
@@ -1429,6 +1458,13 @@ void AChunckManager::TrySafeSpawn()
         }
         Safe.Z = GroundZ + HalfHeightCm + 5.0f * VoxelSize;
         Pawn->SetActorLocation(Safe, false, nullptr, ETeleportType::TeleportPhysics);
+        if (!CityDir.IsZero())
+        {
+            // Regard vers le centre de la ville. ClientSetRotation : la camera d'un client distant suit aussi.
+            const FRotator Facing(0.0, FMath::RadiansToDegrees(FMath::Atan2(CityDir.Y, CityDir.X)), 0.0);
+            Pawn->SetActorRotation(Facing);
+            PC->ClientSetRotation(Facing);
+        }
         if (WaitingCharacter && WaitingCharacter->GetCharacterMovement())
         {
             WaitingCharacter->GetCharacterMovement()->SetMovementMode(MOVE_Falling);   // rend la main a la physique
