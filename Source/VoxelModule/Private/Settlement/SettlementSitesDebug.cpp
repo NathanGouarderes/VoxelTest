@@ -8,6 +8,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
 #include "UnrealClient.h"   // FScreenshotRequest
+#include "DrawDebugHelpers.h"
 
 // =====================================================================
 //  Outils de debug des villes : OU sont-elles, et se posent-elles sur le terrain ?
@@ -22,6 +23,11 @@
 //                                     une image apres le delai (chargement des chunks).
 //                                     Attend tout seul que le joueur existe et que les villes soient publiees : on peut
 //                                     le lancer depuis -ExecCmds.
+//  Settlement.Route <site> [delai_s=0]
+//                                   : itineraire par les rues (FindStreetRoute, celui des PNJ) de la position du joueur
+//                                     jusqu'a la place du site, trace en jaune pour 5 minutes. Joueur hors du site : depart
+//                                     au sud-ouest, a 60 % du rayon. Journal : points, longueur, detour, cout. Attend
+//                                     lui aussi le plan, puis le delai (pour passer apres un Settlement.Goto).
 // =====================================================================
 
 namespace SettlementSitesDebug
@@ -121,8 +127,41 @@ namespace SettlementSitesDebug
 			? Center + FVector(-0.25 * R, -0.25 * R, CloseHeightM * 100.0)
 			: Center + FVector(-0.8 * R, -0.8 * R, FMath::Max(0.15 * R, 3000.0));
 		FVector LookAt = Center;
+		bool bOnStreet = false;
 		if (CloseHeightM > 0.0 && CloseHeightM < 40.0)
 		{
+			// Vue de rue (phase D3) : le plan connait ses rues. On se pose au centre de la cellule de rue la plus proche
+			// (80 m au plus) et on regarde dans l'axe ou la rue continue le plus loin (15 cellules, 60 m).
+			FIntVector StreetVox;
+			if (Plan.FindNearestStreet(FIntPoint(FMath::RoundToInt(Eye.X / VoxCm), FMath::RoundToInt(Eye.Y / VoxCm)),
+				FMath::RoundToInt(8000.0 / VoxCm), StreetVox))
+			{
+				// Pas d'une cellule de rue : celui de la grille du plan (LotCellM, 4 m par defaut).
+				int32 CellVox = FMath::Max(FMath::RoundToInt(400.0 / VoxCm), 1);
+				for (const auto& G : Plan.StreetGrids)
+				{
+					if (G.IsValid()) { CellVox = G->CellVox; break; }
+				}
+				const int32 DXs[4] = { 1, -1, 0, 0 }, DYs[4] = { 0, 0, 1, -1 };
+				int32 BestDir = 0, BestRun = -1;
+				for (int32 d = 0; d < 4; ++d)
+				{
+					int32 Run = 0;
+					while (Run < 15 && Plan.StreetCellAt(StreetVox.X + DXs[d] * (Run + 1) * CellVox, StreetVox.Y + DYs[d] * (Run + 1) * CellVox) != 0)
+					{
+						++Run;
+					}
+					if (Run > BestRun) { BestRun = Run; BestDir = d; }
+				}
+				const double GroundCm = M->TerrainGenerator.ComputeHeight((float)StreetVox.X, (float)StreetVox.Y) * VoxCm;
+				Eye = FVector(StreetVox.X * VoxCm, StreetVox.Y * VoxCm, GroundCm + CloseHeightM * 100.0);
+				LookAt = Eye + FVector(DXs[BestDir] * 5000.0, DYs[BestDir] * 5000.0, -CloseHeightM * 50.0);
+				bOnStreet = true;
+			}
+		}
+		if (CloseHeightM > 0.0 && CloseHeightM < 40.0 && !bOnStreet)
+		{
+			// Repli (site sans rues : chateau seul) : recherche geometrique d'un point degage entre des batiments.
 			// Vue de rue : le point fixe tombe souvent dans une maison. On cherche en spirale (pas de 2 m, 80 m au plus)
 			// le premier point sans batiment a 2,5 m, mais avec un batiment a 10 m (une rue, pas un champ), puis on
 			// regarde dans l'axe (X ou Y) le plus degage : le long de la rue. Altitude = sol du generateur + hauteur.
@@ -259,6 +298,108 @@ namespace SettlementSitesDebug
 			}), 1.0f);
 	}
 }
+
+namespace SettlementSitesDebug
+{
+	/** Trace l'itineraire par les rues. Faux tant que le plan ou le joueur manquent. */
+	bool DrawRoute(UWorld* World, int32 SiteId)
+	{
+		AChunckManager* M = FindManager(World);
+		APlayerController* PC = World->GetFirstPlayerController();
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		if (!M || !M->SettlementPlan.IsValid() || !Pawn)
+		{
+			return false;
+		}
+		const FSettlementPlan& Plan = *M->SettlementPlan;
+		const FSettlementSite* S = Plan.Sites.FindByPredicate([SiteId](const FSettlementSite& X) { return X.Id == SiteId; });
+		if (!S)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT ROUTE | site %d inconnu"), SiteId);
+			return true;
+		}
+		const double VoxCm = (double)M->VoxelSize;
+		const FVector L = Pawn->GetActorLocation();
+		FIntPoint From(FMath::RoundToInt(L.X / VoxCm), FMath::RoundToInt(L.Y / VoxCm));
+		FIntVector Probe;
+		if (!Plan.FindNearestStreet(From, FMath::RoundToInt(3200.0 / VoxCm), Probe) || FVector2D::Distance(FVector2D(From), FVector2D(S->CenterVox)) > S->RadiusVox)
+		{
+			// Joueur hors du site : depart fixe, au sud-ouest a 60 % du rayon (reproductible d'un lancement a l'autre).
+			const int32 Off = FMath::RoundToInt(S->RadiusVox * 0.6 / UE_SQRT_2);
+			From = S->CenterVox - FIntPoint(Off, Off);
+		}
+		// Ce point tombe souvent dans un champ ou un jardin, plus loin que les 32 m qu'accepte FindStreetRoute :
+		// on part de la rue la plus proche, 400 m au plus.
+		if (Plan.FindNearestStreet(From, FMath::RoundToInt(40000.0 / VoxCm), Probe))
+		{
+			From = FIntPoint(Probe.X, Probe.Y);
+		}
+
+		TArray<FIntVector> Points;
+		int32 Expanded = 0;
+		const double T0 = FPlatformTime::Seconds();
+		const bool bOk = Plan.FindStreetRoute(From, S->CenterVox, Points, &Expanded);
+		const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+		if (!bOk)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT ROUTE | site #%d : aucun itineraire depuis (%.0f, %.0f) m (%d cellules visitees, %.2f ms)"),
+				SiteId, From.X * VoxCm / 100.0, From.Y * VoxCm / 100.0, Expanded, Ms);
+			return true;
+		}
+		// Trace a 1 m au-dessus du sol du generateur (le sol de la cellule est celui de son centre seulement).
+		auto ToWorld = [&](const FIntVector& P)
+		{
+			const double G = M->TerrainGenerator.ComputeHeight((float)P.X, (float)P.Y);
+			return FVector(P.X * VoxCm, P.Y * VoxCm, G * VoxCm + 100.0);
+		};
+		double LengthM = 0.0;
+		for (int32 k = 0; k + 1 < Points.Num(); ++k)
+		{
+			const FVector A = ToWorld(Points[k]), B = ToWorld(Points[k + 1]);
+			LengthM += FVector::Dist(A, B) / 100.0;
+			DrawDebugLine(World, A, B, FColor::Yellow, /*bPersistent*/ false, /*LifeTime*/ 300.f, /*Depth*/ 0, /*Thickness*/ 40.f);
+		}
+		DrawDebugSphere(World, ToWorld(Points[0]), 150.f, 12, FColor::Green, false, 300.f, 0, 20.f);
+		DrawDebugSphere(World, ToWorld(Points.Last()), 150.f, 12, FColor::Red, false, 300.f, 0, 20.f);
+		const double DirectM = FVector2D::Distance(FVector2D(Points[0].X, Points[0].Y), FVector2D(Points.Last().X, Points.Last().Y)) * VoxCm / 100.0;
+		UE_LOG(LogTemp, Display, TEXT("SETTLEMENT ROUTE | site #%d : %d points, %.0f m par les rues pour %.0f m a vol d'oiseau (detour x%.2f), %d cellules visitees, %.2f ms"),
+			SiteId, Points.Num(), LengthM, DirectM, DirectM > 1.0 ? LengthM / DirectM : 1.0, Expanded, Ms);
+		return true;
+	}
+
+	void Route(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || Args.Num() < 1)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT ROUTE | usage : Settlement.Route <site> [delai_s=0]"));
+			return;
+		}
+		const int32 SiteId = FCString::Atoi(*Args[0]);
+		const double DelayS = Args.Num() > 1 ? FMath::Clamp(FCString::Atod(*Args[1]), 0.0, 600.0) : 0.0;
+		const double StartedAt = FPlatformTime::Seconds();
+		TWeakObjectPtr<UWorld> WeakWorld(World);
+		// Meme principe que Goto : on reessaie chaque seconde (3 minutes au plus) jusqu'a ce que tout soit pret.
+		TSharedRef<int32> Tries = MakeShared<int32>(0);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld, SiteId, DelayS, StartedAt, Tries](float) -> bool
+			{
+				UWorld* W = WeakWorld.Get();
+				if (!W || ++(*Tries) > 180 + (int32)DelayS)
+				{
+					return false;
+				}
+				if (FPlatformTime::Seconds() - StartedAt < DelayS)
+				{
+					return true;
+				}
+				return !DrawRoute(W, SiteId);   // vrai = fait : on arrete le ticker
+			}), 1.0f);
+	}
+}
+
+static FAutoConsoleCommandWithWorldAndArgs GSettlementRouteCmd(
+	TEXT("Settlement.Route"),
+	TEXT("Settlement.Route <site> [delai_s=0] : itineraire par les rues (celui des PNJ) du joueur jusqu'a la place du site, trace en jaune 5 minutes ; longueur, detour et cout dans le journal."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SettlementSitesDebug::Route));
 
 static FAutoConsoleCommandWithWorldAndArgs GSettlementSitesCmd(
 	TEXT("Settlement.Sites"),

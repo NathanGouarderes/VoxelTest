@@ -90,6 +90,170 @@ namespace
 
 	FORCEINLINE bool IsAccessCell(uint8 K) { return K == CK_Street || K == CK_Plaza; }
 
+	// =====================================================================
+	//  Reseau de rues d'un seul tenant (option D, phase 3)
+	// =====================================================================
+
+	struct FNetStats
+	{
+		int32 Pieces = 0;      // morceaux du reseau avant raccord
+		int32 Linked = 0;      // raccords tailles
+		int32 LinkCells = 0;   // cellules devenues rue pour ces raccords
+		int32 Isolated = 0;    // morceaux restes a part (pente, riviere, ou plus loin que MaxLinkCells)
+		int32 MainCells = 0;   // cellules du reseau principal
+		TArray<FIntPoint> IsolatedAt;   // une cellule de chaque groupe reste a part (les 5 plus grands), pour le journal
+		TArray<int32> IsolatedCells;    // et sa taille en cellules
+	};
+
+	// Cellule ou l'on marche : rue, place, ou porte de l'enceinte (cellule de rempart traversee par une route :
+	// le corps de garde y laisse un passage pave).
+	FORCEINLINE bool IsWalkCell(const FSiteRaster& R, int32 i)
+	{
+		return IsAccessCell(R.Kind[i]) || (R.Kind[i] == CK_Wall && R.Road[i] != 0);
+	}
+
+	/** Relie chaque morceau du reseau de rues au reste. Sans cela, une place entouree de maisons ou une ruelle de
+	 *  champ coupee par une pente formait un ilot de rues inaccessible : un PNJ ne pouvait ni en sortir ni y venir.
+	 *  1re passe : chaque morceau (ordre d'indice) cherche en largeur, a travers les cellules libres, la rue la plus
+	 *  proche d'un AUTRE groupe, MaxLinkCells au plus, et y taille un raccord ; les groupes fusionnent (union-find).
+	 *  2e passe : les groupes encore separes du plus grand cherchent ce dernier, meme limite. */
+	void LinkStreetNetwork(FSiteRaster& R, int32 MaxLinkCells, TArray<uint8>& InnerStreet, FNetStats& Stats)
+	{
+		const int32 Num = R.G * R.G;
+		TArray<int32> Comp;
+		Comp.Init(INDEX_NONE, Num);
+		TArray<TArray<int32>> Members;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (Comp[i] != INDEX_NONE || !IsWalkCell(R, i)) continue;
+			const int32 Id = Members.Num();
+			TArray<int32>& M = Members.AddDefaulted_GetRef();
+			Comp[i] = Id;
+			M.Add(i);
+			for (int32 k = 0; k < M.Num(); ++k)   // M sert de file : largeur d'abord
+			{
+				const int32 X = M[k] % R.G, Y = M[k] / R.G;
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (!R.In(NX, NY)) continue;
+					const int32 n = R.Idx(NX, NY);
+					if (Comp[n] == INDEX_NONE && IsWalkCell(R, n)) { Comp[n] = Id; M.Add(n); }
+				}
+			}
+		}
+		Stats.Pieces = Members.Num();
+		if (Members.Num() <= 1) return;
+
+		TArray<int32> Parent;   // union-find sur les morceaux
+		Parent.SetNumUninitialized(Members.Num());
+		for (int32 c = 0; c < Parent.Num(); ++c) Parent[c] = c;
+		auto Find = [&Parent](int32 c)
+		{
+			while (Parent[c] != c) { Parent[c] = Parent[Parent[c]]; c = Parent[c]; }
+			return c;
+		};
+		int32 Main = 0;
+		for (int32 c = 1; c < Members.Num(); ++c)
+		{
+			if (Members[c].Num() > Members[Main].Num()) Main = c;
+		}
+
+		// Recherche bornee depuis un morceau ; Mark/Stamp evitent de remettre les tableaux a zero a chaque fois.
+		TArray<int32> Mark, From, Dist;
+		Mark.Init(0, Num);
+		From.SetNumUninitialized(Num);
+		Dist.SetNumUninitialized(Num);
+		int32 Stamp = 0;
+		// Sources : les cellules de rue d'ou part la recherche (un morceau, ou tout un groupe en 2e passe).
+		auto TryLink = [&](int32 c, const TArray<int32>& Sources, bool bToMainOnly) -> bool
+		{
+			const int32 Own = Find(c);
+			++Stamp;
+			TArray<int32> Queue = Sources;
+			for (const int32 i : Queue) { Mark[i] = Stamp; From[i] = INDEX_NONE; Dist[i] = 0; }
+			for (int32 q = 0; q < Queue.Num(); ++q)
+			{
+				const int32 Cur = Queue[q];
+				const int32 X = Cur % R.G, Y = Cur / R.G;
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (!R.In(NX, NY)) continue;
+					const int32 n = R.Idx(NX, NY);
+					if (Mark[n] == Stamp) continue;
+					if (Comp[n] != INDEX_NONE)
+					{
+						const int32 Other = Find(Comp[n]);
+						if (Other == Own || (bToMainOnly && Other != Find(Main))) continue;
+						// Trouve : on taille le raccord en remontant de Cur jusqu'au morceau de depart.
+						for (int32 k = Cur; k != INDEX_NONE && R.Kind[k] == CK_Free; k = From[k])
+						{
+							R.Kind[k] = CK_Street;
+							InnerStreet[k] = 1;
+							Comp[k] = c;
+							++Stats.LinkCells;
+						}
+						Parent[Own] = Other;
+						++Stats.Linked;
+						return true;
+					}
+					if (R.Kind[n] != CK_Free || Dist[Cur] >= MaxLinkCells) continue;
+					Mark[n] = Stamp;
+					From[n] = Cur;
+					Dist[n] = Dist[Cur] + 1;
+					Queue.Add(n);
+				}
+			}
+			return false;
+		};
+		for (int32 c = 0; c < Members.Num(); ++c)
+		{
+			if (c != Main) TryLink(c, Members[c], false);
+		}
+		// 2e passe : la 1re a pu souder des morceaux entre eux sans atteindre le principal (deux moities de ville qui ne
+		// se touchaient que par des coins). Chaque groupe encore a part cherche le principal depuis TOUTES ses cellules,
+		// jusqu'a ce que plus rien ne change.
+		for (bool bProgress = true; bProgress; )
+		{
+			bProgress = false;
+			TMap<int32, TArray<int32>> GroupSources;   // racine -> cellules du groupe (ordre d'indice des morceaux)
+			TArray<int32> GroupOrder;
+			for (int32 c = 0; c < Members.Num(); ++c)
+			{
+				const int32 Root = Find(c);
+				if (Root == Find(Main)) continue;
+				if (!GroupSources.Contains(Root)) GroupOrder.Add(Root);
+				GroupSources.FindOrAdd(Root).Append(Members[c]);
+			}
+			for (const int32 Root : GroupOrder)
+			{
+				if (Find(Root) == Find(Main)) continue;   // relie entre-temps par un autre groupe
+				bProgress |= TryLink(Root, GroupSources[Root], true);
+			}
+		}
+		// Morceaux restes a part : un par groupe distinct du principal. Taille d'un groupe = somme de ses morceaux.
+		TMap<int32, int32> GroupCells;
+		for (int32 c = 0; c < Members.Num(); ++c)
+		{
+			GroupCells.FindOrAdd(Find(c)) += Members[c].Num();
+		}
+		Stats.MainCells = GroupCells.FindRef(Find(Main));
+		TArray<TPair<int32, int32>> Apart;   // (taille, racine)
+		for (const TPair<int32, int32>& G : GroupCells)
+		{
+			if (G.Key != Find(Main)) Apart.Add(TPair<int32, int32>(G.Value, G.Key));
+		}
+		Apart.Sort([](const TPair<int32, int32>& A, const TPair<int32, int32>& B) { return A.Key != B.Key ? A.Key > B.Key : A.Value < B.Value; });
+		Stats.Isolated = Apart.Num();
+		for (int32 k = 0; k < FMath::Min(Apart.Num(), 5); ++k)
+		{
+			const int32 Cell = Members[Apart[k].Value][0];
+			Stats.IsolatedAt.Add(FIntPoint(Cell % R.G, Cell / R.G));
+			Stats.IsolatedCells.Add(Apart[k].Key);
+		}
+	}
+
 	/** Composante 4-connexe de cellules libres contenant Start, triee par indice. Mark[c] = Stamp pour chacune. */
 	void FloodFreeCells(const FSiteRaster& R, int32 Start, TArray<int32>& Mark, int32 Stamp, TArray<int32>& Out)
 	{
@@ -301,8 +465,10 @@ namespace
 		}
 	}
 
-	/** Plan en cellules d'un site, 2 pixels par cellule (Saved/Settlement/Site_<id>.png). Outil de debug. */
-	void DumpSiteRasterPng(const FSiteRaster& R, const TArray<uint8>& InnerStreet, int32 SiteId)
+	/** Plan en cellules d'un site, 2 pixels par cellule (Saved/Settlement/Site_<id>.png). Outil de debug.
+	 *  Avec les rues du plan (phase D3) : rue pavee gris clair, terre battue brune, chemin des champs beige ; sinon, rues
+	 *  taillees (D1) en orange. Grandes routes en gris fonce dans les deux cas. */
+	void DumpSiteRasterPng(const FSiteRaster& R, const TArray<uint8>& InnerStreet, int32 SiteId, const FSettlementStreetGrid* Streets = nullptr)
 	{
 		IImageWrapperModule* Module = IsInGameThread()
 			? FModuleManager::LoadModulePtr<IImageWrapperModule>(FName(TEXT("ImageWrapper")))
@@ -325,9 +491,14 @@ namespace
 				switch (R.Kind[i])
 				{
 				case CK_Free:     C = FColor(120, 175, 95); break;    // jardin, champ, lot vide
-				case CK_Street:   C = InnerStreet[i] ? FColor(235, 150, 40) : (R.Road[i] ? FColor(90, 90, 90) : FColor(160, 160, 160)); break;
+				case CK_Street:
+					if (R.Road[i])        C = FColor(90, 90, 90);
+					else if (Streets)     C = (Streets->Cells[i] & StreetCell::Paved) ? FColor(170, 170, 170)
+					                        : ((Streets->Cells[i] & StreetCell::Lane) ? FColor(205, 175, 120) : FColor(165, 115, 65));
+					else                  C = InnerStreet[i] ? FColor(235, 150, 40) : FColor(160, 160, 160);
+					break;
 				case CK_Wall:     C = FColor(130, 20, 20); break;
-				case CK_Plaza:    C = FColor(240, 220, 90); break;
+				case CK_Plaza:    C = (Streets && !(Streets->Cells[i] & StreetCell::Paved)) ? FColor(200, 170, 80) : FColor(240, 220, 90); break;
 				case CK_Occupied: C = FColor(120, 70, 45); break;     // parcelle batie
 				case CK_Garden:   C = FColor(60, 120, 50); break;     // cour, jardin, verger d'une parcelle
 				case CK_Blocked:  C = FColor(70, 100, 180); break;    // mer ou pente trop forte
@@ -1465,6 +1636,11 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		CarveInnerStreets(R, MaxDepthCells, MaxLenCells, ScaleAt, InnerStreet, Blocks);
 	}
 
+	// --- Phase 3g (option D, phase 3) : un seul reseau de rues, pour que les PNJ aillent partout ---
+	// Avant les parcelles : un raccord taille ici devient une rue comme les autres (maisons, jardins de part et d'autre).
+	FNetStats Net;
+	LinkStreetNetwork(R, FMath::Max(FMath::RoundToInt(P.StreetLinkMaxM / FMath::Max(P.LotCellM, 0.5f)), 1), InnerStreet, Net);
+
 	// --- Phase 4 : parcelles ---
 	// Face = direction de la rue (0 -X, 1 +X, 2 -Y, 3 +Y). La parcelle s'etend a l'oppose ; la porte donne sur la rue.
 	// Mesure une parcelle SANS l'occuper. false si elle ne tient pas (hors grille, deja prise, a cheval sur deux quartiers).
@@ -1867,6 +2043,73 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		AddRoadLots(In, Site, MinDist, Plan);
 	}
 
+	// --- Phase 6 (option D, phase 3) : les rues entrent dans le plan ---
+	// La grille du generateur disparait a la fin du site. On en garde les rues et les places, avec leur sol et leur
+	// revetement : le rendu (FillStreetSurfaces) et les deplacements (FindStreetRoute) en ont besoin pendant tout le jeu.
+	// Pave : dans l'enceinte, ou au coeur d'un bourg ouvert (ZoneT <= 0), et les places des bourgs et des villes.
+	// Terre battue : le reste ; chemin etroit dans les champs (ZoneT > 1), sauf sur une grande route.
+	int32 PavedCells = 0, EarthCells = 0, LaneCells = 0;
+	TSharedRef<FSettlementStreetGrid, ESPMode::ThreadSafe> Streets = MakeShared<FSettlementStreetGrid, ESPMode::ThreadSafe>();
+	{
+		FSettlementStreetGrid& SG = Streets.Get();
+		SG.SiteId = Site.Id;
+		SG.OriginVox = R.OriginVox;
+		SG.CellVox = Cell;
+		SG.G = R.G;
+		SG.BaseZ = Site.GroundZ;
+		SG.MinZ = MAX_int32;
+		SG.MaxZ = MIN_int32;
+		SG.Cells.SetNumZeroed(Num);
+		SG.GroundRel.SetNumZeroed(Num);
+		for (int32 Y = 0; Y < R.G; ++Y)
+		{
+			for (int32 X = 0; X < R.G; ++X)
+			{
+				const int32 i = R.Idx(X, Y);
+				const uint8 K = R.Kind[i];
+				if (!IsWalkCell(R, i)) continue;
+				uint8 Code = 0;
+				if (K == CK_Wall)
+				{
+					Code = StreetCell::Street | StreetCell::Paved;   // porte : passage pave du corps de garde (Road ci-dessous)
+				}
+				else if (K == CK_Plaza)
+				{
+					Code = StreetCell::Plaza | (bTownLike ? StreetCell::Paved : 0);
+				}
+				else
+				{
+					const bool bPaved = Inside[i] != 0 || (bTownLike && ZoneT(X, Y) <= 0.f);
+					Code = StreetCell::Street | (bPaved ? StreetCell::Paved : 0);
+					if (!bPaved && !R.Road[i] && ZoneT(X, Y) > 1.f) Code |= StreetCell::Lane;
+				}
+				if (R.Road[i]) Code |= StreetCell::Road;
+				SG.Cells[i] = Code;
+				// int16 : +- 3,2 km autour du sol du site, bien plus que le relief d'une ville.
+				SG.GroundRel[i] = (int16)FMath::Clamp(R.Ground[i] - Site.GroundZ, -32768, 32767);
+				SG.MinZ = FMath::Min(SG.MinZ, R.Ground[i]);
+				SG.MaxZ = FMath::Max(SG.MaxZ, R.Ground[i]);
+				if (Code & StreetCell::Paved) ++PavedCells;
+				else if (Code & StreetCell::Lane) ++LaneCells;
+				else ++EarthCells;
+			}
+		}
+		if (PavedCells + EarthCells + LaneCells > 0)
+		{
+			Plan.StreetGrids.Add(Streets);   // partage : le plan copie ce pointeur, jamais les tableaux
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d rues : %d cellules pavees, %d en terre battue, %d chemins des champs (%.1f km de rue, %.0f Ko) | reseau : %d morceaux, %d raccords (%d cellules), %d restes a part"),
+		Site.Id, PavedCells, EarthCells, LaneCells, (PavedCells + EarthCells + LaneCells) * (double)P.LotCellM / 1000.0,
+		(PavedCells + EarthCells + LaneCells) > 0 ? Num * (sizeof(uint8) + sizeof(int16)) / 1024.0 : 0.0,
+		Net.Pieces, Net.Linked, Net.LinkCells, Net.Isolated);
+	for (int32 k = 0; k < Net.IsolatedAt.Num(); ++k)
+	{
+		const FIntPoint C = R.CellMin(Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
+		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d rues : morceau a part de %d cellules (reseau principal : %d), vers (%.0f, %.0f) m, cellule (%d, %d)"),
+			Site.Id, Net.IsolatedCells[k], Net.MainCells, C.X / VoxPerM, C.Y / VoxPerM, Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
+	}
+
 	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos | parcelles : %d baties, %d en jardin (lots), %d annexes, %d avec ecart lateral, %.0f m2 en moyenne"),
 		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0,
 		Blocks.Cuts, Blocks.StreetCells, Blocks.Fallbacks, Blocks.Blocks, Blocks.LargestBlock * (double)P.LotCellM * P.LotCellM,
@@ -1876,6 +2119,6 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	const int32 DumpId = CVarSettlementDumpSite.GetValueOnAnyThread();
 	if (DumpId == Site.Id || DumpId == -2)
 	{
-		DumpSiteRasterPng(R, InnerStreet, Site.Id);
+		DumpSiteRasterPng(R, InnerStreet, Site.Id, &Streets.Get());
 	}
 }

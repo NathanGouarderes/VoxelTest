@@ -21,6 +21,8 @@ struct VOXELMODULE_API FSettlementPlan
 	TArray<FBuildingDesc> Buildings;      // ordre = priorite (le plus grand index gagne)
 	TArray<FBuildingDetailPtr> Details;   // parallele a Buildings ; partage : copier le plan ne copie que des pointeurs
 	TArray<FGrowthLot> GrowthLots;        // ou les habitants pourront batir (phases 6 et 7), tries par site, type, priorite
+	// Rues de chaque site (option D, phase 3), par ordre de site. Partagees et immuables comme Details.
+	TArray<TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>> StreetGrids;
 	FSettlementMaterials Materials;
 	FSettlementIdentityParams IdentityParams;
 	int32 NextBuildingId = 1;
@@ -54,6 +56,23 @@ struct VOXELMODULE_API FSettlementPlan
 	// Sert au worker (via ApplyToChunk) et a la clipmap (volume padde, Step = 2^niveau). LOD > 0 : volumes pleins simplifies.
 	void ApplyToVolume(TArray<FVoxelDataStructure>& Voxels, int32 Size, const FIntVector& Origin, int32 Step, int32 LOD) const;
 
+	// ---- Rues (option D, phase 3) ----
+	// Code StreetCell de la colonne (GX, GY) ; 0 hors des rues.
+	uint8 StreetCellAt(int32 GX, int32 GY) const;
+	// Surface imposee aux colonnes de rue d'un carre de N x N colonnes : colonne (x, y) = (OX + x*Step, OY + y*Step),
+	// valeur dans Surfaces[x + y*N]. N'ECRIT que les colonnes de rue (paves ou terre battue) : les autres gardent la
+	// surface du terrain (chemin, rien). Meme mecanisme que les zones « chemin » : MaterialIdAt pose ce materiau sur
+	// les 4 premiers echantillons sous la surface, sans toucher a l'altitude.
+	void FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N, uint8* Surfaces) const;
+	// Une rue dont le sol (+- 6,4 m) coupe cette boite ? Sert a regenerer les chunks charges avant le plan.
+	bool IntersectsStreets(const FIntVector& MinVox, const FIntVector& MaxVox) const;
+	// Centre de la cellule de rue la plus proche (sol compris), a MaxDistVox au plus. Faux hors des sites.
+	bool FindNearestStreet(const FIntPoint& FromVox, int32 MaxDistVox, FIntVector& OutVox) const;
+	// Itineraire par les rues entre deux points du MEME site (PNJ, debug) : centres de cellules aux changements de
+	// direction, sol compris, du depart a l'arrivee. Chaque bout est d'abord ramene a la rue la plus proche (32 m au
+	// plus). Faux si un bout est hors des rues ou si aucun chemin n'existe. OutExpanded : cellules visitees (cout).
+	bool FindStreetRoute(const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntVector>& OutPoints, int32* OutExpanded = nullptr) const;
+
 	uint32 ComputeChecksum() const;
 	void DrawDebug(const UWorld* World, const FVector& CenterCm, double RadiusCm, int32 VoxelSizeCm) const;
 
@@ -70,4 +89,8 @@ private:
 	void LogIdentityStats() const;
 	void AddToIndex(int32 BuildingIndex);
 	void GatherCandidates(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, TArray<int32>& Out) const;
+	// Grille de rues qui contient ce point (nullptr sinon). Les sites ne se chevauchent pas : la premiere suffit.
+	const FSettlementStreetGrid* FindStreetGrid(int32 GX, int32 GY) const;
+	// Cellule de rue la plus proche de (CX, CY) dans la grille, en anneaux, a MaxRing cellules au plus.
+	static bool NearestStreetCell(const FSettlementStreetGrid& S, int32 CX, int32 CY, int32 MaxRing, FIntPoint& OutCell);
 };

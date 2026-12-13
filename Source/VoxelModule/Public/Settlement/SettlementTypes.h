@@ -153,6 +153,7 @@ struct VOXELMODULE_API FSettlementMaterials
 	UPROPERTY(EditAnywhere) uint8 Slate = 6;    // ardoise
 	UPROPERTY(EditAnywhere) uint8 Ashlar = 9;   // pierre de taille : calcaire
 	UPROPERTY(EditAnywhere) uint8 Daub = 3;     // torchis : terre (provisoire)
+	UPROPERTY(EditAnywhere) uint8 Earth = 3;    // terre battue des rues de village et des chemins (option D, phase 3)
 };
 
 USTRUCT(BlueprintType)
@@ -297,6 +298,9 @@ struct VOXELMODULE_API FSettlementParams
 	UPROPERTY(EditAnywhere, Category = "Ilots") float FaubourgRingFrac = 0.2f;
 	UPROPERTY(EditAnywhere, Category = "Ilots") float OuterBlockScale = 3.f;
 	UPROPERTY(EditAnywhere, Category = "Ilots") float VillageBlockScale = 1.5f;
+	// Phase D3 : longueur maximale d'un raccord taille pour relier un morceau isole du reseau de rues (place entouree de
+	// maisons, ruelle coupee). Au-dela, le morceau reste a part (le journal le compte).
+	UPROPERTY(EditAnywhere, Category = "Ilots") float StreetLinkMaxM = 120.f;
 
 	// Parcelles en lanieres (option D, phase 2). Une parcelle part de la rue et s'enfonce jusqu'au milieu de l'ilot,
 	// au plus PlotDepthCoreM au coeur, PlotDepthOuterM au bord des faubourgs, aux champs et pour les fermes.
@@ -352,6 +356,43 @@ struct FRoadPath
 	int32 SiteA = INDEX_NONE;
 	int32 SiteB = INDEX_NONE;
 	bool bMajor = false;
+};
+
+// Code d'une cellule de rue (option D, phase 3), un octet par cellule de FSettlementStreetGrid.
+// Bits 0-1 : nature ; les autres : sol et usage. 0 = pas une rue : le terrain garde sa propre surface.
+namespace StreetCell
+{
+	constexpr uint8 None     = 0;
+	constexpr uint8 Street   = 1;        // rue, ruelle, chemin entre les parcelles
+	constexpr uint8 Plaza    = 2;        // place (marche, parvis)
+	constexpr uint8 KindMask = 3;
+	constexpr uint8 Paved    = 1 << 2;   // pave (dans l'enceinte, coeur des bourgs, places des bourgs) ; sinon terre battue
+	constexpr uint8 Lane     = 1 << 3;   // chemin de terre etroit des champs (2 a 3 m au lieu des 4 m de la cellule)
+	constexpr uint8 Road     = 1 << 4;   // une grande route passe ici (porte, traversee) : info pour les PNJ
+}
+
+// Rues d'un site, figees a la generation (option D, phase 3). Grille carree de cellules de LotCellM (4 m), la meme que
+// celle du generateur : une rue y est une suite de cellules, jamais un segment. Immuable une fois publiee : le plan la
+// partage par pointeur (copier le plan pour la croissance ne copie pas ces tableaux).
+struct FSettlementStreetGrid
+{
+	int32 SiteId = INDEX_NONE;
+	FIntPoint OriginVox = FIntPoint::ZeroValue;   // coin min de la cellule (0, 0)
+	int32 CellVox = 40;
+	int32 G = 0;                                  // G x G cellules
+	int32 BaseZ = 0;                              // reference des altitudes (sol du site)
+	int32 MinZ = 0, MaxZ = 0;                     // sol le plus bas / le plus haut des cellules de rue (voxels)
+	TArray<uint8> Cells;                          // codes StreetCell, index Y * G + X
+	TArray<int16> GroundRel;                      // sol au centre de la cellule - BaseZ (0 hors des rues)
+
+	FORCEINLINE bool In(int32 X, int32 Y) const { return X >= 0 && X < G && Y >= 0 && Y < G; }
+	FORCEINLINE int32 Idx(int32 X, int32 Y) const { return Y * G + X; }
+	FORCEINLINE bool IsWalkable(int32 X, int32 Y) const { return In(X, Y) && (Cells[Idx(X, Y)] & StreetCell::KindMask) != 0; }
+	FORCEINLINE int32 GroundAt(int32 X, int32 Y) const { return BaseZ + GroundRel[Idx(X, Y)]; }
+	FORCEINLINE FIntPoint CellCenter(int32 X, int32 Y) const
+	{
+		return FIntPoint(OriginVox.X + X * CellVox + CellVox / 2, OriginVox.Y + Y * CellVox + CellVox / 2);
+	}
 };
 
 // Emplacement ou une maison POURRA etre batie plus tard. Calcule a la generation, identique partout.

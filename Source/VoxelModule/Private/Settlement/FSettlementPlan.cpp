@@ -6,6 +6,8 @@
 #include "Async/ParallelFor.h"
 #include "HAL/PlatformTime.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Misc/Crc.h"
+#include "Algo/Reverse.h"
 
 namespace
 {
@@ -482,6 +484,7 @@ void FSettlementPlan::Reset()
 	SiteIndexById.Reset();
 	CivicCenters.Reset();
 	MajorRoadCells.Reset();
+	StreetGrids.Reset();
 	NextBuildingId = 1;
 	MaxTopZ = MIN_int32;
 	bBatch = false;
@@ -1029,6 +1032,240 @@ void FSettlementPlan::ApplyToVolume(TArray<FVoxelDataStructure>& Voxels, int32 S
 	}
 }
 
+// =====================================================================
+//  Rues (option D, phase 3)
+// =====================================================================
+
+namespace
+{
+	const int32 StreetDX[4] = { -1, 1, 0, 0 };
+	const int32 StreetDY[4] = { 0, 0, -1, 1 };
+
+	// Terre battue : bord irregulier du cote des cellules qui ne sont pas des rues (herbe, jardin, facade).
+	// Retrait = Base + 0..Ragged voxels, tire par troncons de 4 voxels le long du bord. Le hachage prend les
+	// coordonnees MONDE du bord : meme trace a tous les LOD et de part et d'autre d'une limite de chunk.
+	// Les paves, eux, couvrent toute la cellule : une rue de ville va d'une facade a l'autre.
+	bool EarthEdgeCut(const FSettlementStreetGrid& S, int32 CX, int32 CY, uint8 Code, int32 IX, int32 IY, int32 GX, int32 GY)
+	{
+		const int32 Cell = S.CellVox;
+		const int32 Base = (Code & StreetCell::Lane) ? Cell * 3 / 20 : 0;   // chemin des champs : 0,6 m d'herbe de chaque cote
+		const int32 Ragged = Cell / 5;                                      // puis jusqu'a 0,8 m de plus, irregulier
+		const int32 Dist[4] = { IX, Cell - 1 - IX, IY, Cell - 1 - IY };     // distance au bord -X, +X, -Y, +Y
+		const int32 Along[4] = { GY, GY, GX, GX };                          // position le long de ce bord
+		const int32 EdgeAt[4] = { CX, CX + 1, CY, CY + 1 };                 // indice de la ligne de bord dans la grille
+		for (int32 d = 0; d < 4; ++d)
+		{
+			if (Dist[d] >= Base + Ragged) continue;                            // trop loin de ce bord pour etre rogne
+			if (S.IsWalkable(CX + StreetDX[d], CY + StreetDY[d])) continue;    // la rue continue de ce cote : pas de bord
+			const uint32 H = SettlementHash::Hash3((uint32)EdgeAt[d] ^ ((uint32)(d >> 1) << 30),
+				(uint32)FloorDivInt(Along[d], 4), (uint32)S.SiteId ^ 0xED6Eu);
+			const int32 Cut = Base + (int32)(SettlementHash::ToFloat01(H) * (float)(Ragged + 1));
+			if (Dist[d] < Cut) return true;
+		}
+		return false;
+	}
+}
+
+const FSettlementStreetGrid* FSettlementPlan::FindStreetGrid(int32 GX, int32 GY) const
+{
+	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
+	{
+		if (!Ptr.IsValid()) continue;
+		const FSettlementStreetGrid& S = *Ptr;
+		const int32 LX = GX - S.OriginVox.X, LY = GY - S.OriginVox.Y;
+		if (LX >= 0 && LY >= 0 && LX < S.G * S.CellVox && LY < S.G * S.CellVox)
+		{
+			return &S;
+		}
+	}
+	return nullptr;
+}
+
+uint8 FSettlementPlan::StreetCellAt(int32 GX, int32 GY) const
+{
+	const FSettlementStreetGrid* S = FindStreetGrid(GX, GY);
+	if (!S) return StreetCell::None;
+	return S->Cells[S->Idx((GX - S->OriginVox.X) / S->CellVox, (GY - S->OriginVox.Y) / S->CellVox)];   // >= 0 : / suffit
+}
+
+void FSettlementPlan::FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N, uint8* Surfaces) const
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_FillStreetSurfaces);
+	if (!Surfaces || N <= 0 || Step <= 0) return;
+
+	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
+	{
+		if (!Ptr.IsValid()) continue;
+		const FSettlementStreetGrid& S = *Ptr;
+		const int32 Extent = S.G * S.CellVox;   // cote de la grille, en voxels
+		// Colonnes x telles que OX + x*Step tombe dans [Origin, Origin + Extent - 1] : le recouvrement seulement.
+		const int32 X0 = FMath::Max(0, CeilDivInt(S.OriginVox.X - OX, Step));
+		const int32 Y0 = FMath::Max(0, CeilDivInt(S.OriginVox.Y - OY, Step));
+		const int32 X1 = FMath::Min(N - 1, FloorDivInt(S.OriginVox.X + Extent - 1 - OX, Step));
+		const int32 Y1 = FMath::Min(N - 1, FloorDivInt(S.OriginVox.Y + Extent - 1 - OY, Step));
+		for (int32 y = Y0; y <= Y1; ++y)
+		{
+			const int32 GY = OY + y * Step;
+			const int32 LY = GY - S.OriginVox.Y;
+			const int32 CY = LY / S.CellVox;
+			for (int32 x = X0; x <= X1; ++x)
+			{
+				const int32 GX = OX + x * Step;
+				const int32 LX = GX - S.OriginVox.X;
+				const int32 CX = LX / S.CellVox;
+				const uint8 Code = S.Cells[S.Idx(CX, CY)];
+				if ((Code & StreetCell::KindMask) == 0) continue;
+				const bool bPaved = (Code & StreetCell::Paved) != 0;
+				if (!bPaved && EarthEdgeCut(S, CX, CY, Code, LX - CX * S.CellVox, LY - CY * S.CellVox, GX, GY)) continue;
+				Surfaces[x + y * N] = bPaved ? Materials.Cobble : Materials.Earth;
+			}
+		}
+	}
+}
+
+bool FSettlementPlan::IntersectsStreets(const FIntVector& MinVox, const FIntVector& MaxVox) const
+{
+	// Marge verticale : la surface imposee descend de 4 echantillons (32 voxels au LOD 3) et le sol d'une colonne
+	// s'ecarte de celui du centre de sa cellule (2 m au plus entre deux cellules voisines).
+	constexpr int32 ZMargin = 64;
+	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
+	{
+		if (!Ptr.IsValid()) continue;
+		const FSettlementStreetGrid& S = *Ptr;
+		if (MaxVox.Z < S.MinZ - ZMargin || MinVox.Z > S.MaxZ + ZMargin) continue;
+		const int32 CX0 = FMath::Max(0, FloorDivInt(MinVox.X - S.OriginVox.X, S.CellVox));
+		const int32 CY0 = FMath::Max(0, FloorDivInt(MinVox.Y - S.OriginVox.Y, S.CellVox));
+		const int32 CX1 = FMath::Min(S.G - 1, FloorDivInt(MaxVox.X - S.OriginVox.X, S.CellVox));
+		const int32 CY1 = FMath::Min(S.G - 1, FloorDivInt(MaxVox.Y - S.OriginVox.Y, S.CellVox));
+		for (int32 CY = CY0; CY <= CY1; ++CY)
+		{
+			for (int32 CX = CX0; CX <= CX1; ++CX)
+			{
+				if (!S.IsWalkable(CX, CY)) continue;
+				const int32 Z = S.GroundAt(CX, CY);
+				if (MaxVox.Z >= Z - ZMargin && MinVox.Z <= Z + ZMargin) return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool FSettlementPlan::NearestStreetCell(const FSettlementStreetGrid& S, int32 CX, int32 CY, int32 MaxRing, FIntPoint& OutCell)
+{
+	// Anneaux carres de rayon croissant ; dans un anneau, la cellule la plus proche (distance euclidienne), puis
+	// le premier rencontre a egalite : resultat deterministe. Approche : un anneau plus loin peut cacher une cellule
+	// a peine plus proche en diagonale (ecart < 1 cellule), sans importance pour un point de depart.
+	for (int32 Ring = 0; Ring <= MaxRing; ++Ring)
+	{
+		int32 BestD2 = MAX_int32;
+		for (int32 Dy = -Ring; Dy <= Ring; ++Dy)
+		{
+			for (int32 Dx = -Ring; Dx <= Ring; ++Dx)
+			{
+				if (FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy)) != Ring) continue;   // le pourtour seulement
+				if (!S.IsWalkable(CX + Dx, CY + Dy)) continue;
+				const int32 D2 = Dx * Dx + Dy * Dy;
+				if (D2 < BestD2) { BestD2 = D2; OutCell = FIntPoint(CX + Dx, CY + Dy); }
+			}
+		}
+		if (BestD2 != MAX_int32) return true;
+	}
+	return false;
+}
+
+bool FSettlementPlan::FindNearestStreet(const FIntPoint& FromVox, int32 MaxDistVox, FIntVector& OutVox) const
+{
+	const FSettlementStreetGrid* S = FindStreetGrid(FromVox.X, FromVox.Y);
+	if (!S) return false;
+	const int32 CX = (FromVox.X - S->OriginVox.X) / S->CellVox;
+	const int32 CY = (FromVox.Y - S->OriginVox.Y) / S->CellVox;
+	FIntPoint Cell;
+	if (!NearestStreetCell(*S, CX, CY, FMath::Max(1, MaxDistVox / S->CellVox), Cell)) return false;
+	const FIntPoint C = S->CellCenter(Cell.X, Cell.Y);
+	OutVox = FIntVector(C.X, C.Y, S->GroundAt(Cell.X, Cell.Y));
+	return true;
+}
+
+bool FSettlementPlan::FindStreetRoute(const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntVector>& OutPoints, int32* OutExpanded) const
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_FindStreetRoute);
+	OutPoints.Reset();
+	if (OutExpanded) *OutExpanded = 0;
+	const FSettlementStreetGrid* SP = FindStreetGrid(FromVox.X, FromVox.Y);
+	if (!SP || SP != FindStreetGrid(ToVox.X, ToVox.Y)) return false;   // deux sites differents : les grandes routes, pas ici
+	const FSettlementStreetGrid& S = *SP;
+
+	// Chaque bout ramene a la rue la plus proche : 8 cellules (32 m), de quoi sortir d'un jardin ou d'une maison.
+	FIntPoint A, B;
+	if (!NearestStreetCell(S, (FromVox.X - S.OriginVox.X) / S.CellVox, (FromVox.Y - S.OriginVox.Y) / S.CellVox, 8, A)) return false;
+	if (!NearestStreetCell(S, (ToVox.X - S.OriginVox.X) / S.CellVox, (ToVox.Y - S.OriginVox.Y) / S.CellVox, 8, B)) return false;
+
+	// A* en 4-voisinage : jamais de diagonale, qui couperait l'angle d'une maison.
+	// Cout d'un pas : 10, plus la pente (1 m de denivele sur une cellule de 4 m ajoute 7,5) : les PNJ preferent les
+	// rues a plat quand le detour est court. Heuristique : 10 x distance de Manhattan, jamais superieure au vrai cout.
+	// Memoire en TMap : on ne visite que les rues autour du trajet, pas toute la grille (560 000 cellules pour une cite).
+	struct FNode { int32 Cost = MAX_int32; int32 Parent = INDEX_NONE; };
+	struct FOpen { int32 F; int32 Cost; int32 Cell; };
+	TMap<int32, FNode> Nodes;
+	Nodes.Reserve(4096);
+	TArray<FOpen> Open;
+	auto Less = [](const FOpen& L, const FOpen& R) { return L.F != R.F ? L.F < R.F : L.Cell < R.Cell; };   // egalites : indice
+	auto H = [&B](int32 X, int32 Y) { return 10 * (FMath::Abs(X - B.X) + FMath::Abs(Y - B.Y)); };
+
+	const int32 Start = S.Idx(A.X, A.Y), Goal = S.Idx(B.X, B.Y);
+	Nodes.Add(Start, FNode{ 0, INDEX_NONE });
+	Open.HeapPush(FOpen{ H(A.X, A.Y), 0, Start }, Less);
+	const int32 MaxExpanded = S.G * S.G;   // garde-fou : chaque cellule une fois au plus en pratique
+	int32 Expanded = 0;
+	bool bFound = false;
+	while (Open.Num() > 0 && Expanded < MaxExpanded)
+	{
+		FOpen Cur;
+		Open.HeapPop(Cur, Less, EAllowShrinking::No);
+		if (Cur.Cost != Nodes.FindChecked(Cur.Cell).Cost) continue;   // entree perimee : deja atteinte moins cher
+		++Expanded;
+		if (Cur.Cell == Goal) { bFound = true; break; }
+		const int32 X = Cur.Cell % S.G, Y = Cur.Cell / S.G;
+		const int32 Z = S.GroundRel[Cur.Cell];
+		for (int32 d = 0; d < 4; ++d)
+		{
+			const int32 NX = X + StreetDX[d], NY = Y + StreetDY[d];
+			if (!S.IsWalkable(NX, NY)) continue;
+			const int32 Ni = S.Idx(NX, NY);
+			const int32 Climb = FMath::Abs((int32)S.GroundRel[Ni] - Z);
+			const int32 NewCost = Cur.Cost + 10 + (30 * Climb) / FMath::Max(S.CellVox, 1);
+			FNode& N = Nodes.FindOrAdd(Ni);
+			if (NewCost >= N.Cost) continue;
+			N.Cost = NewCost;
+			N.Parent = Cur.Cell;
+			Open.HeapPush(FOpen{ NewCost + H(NX, NY), NewCost, Ni }, Less);
+		}
+	}
+	if (OutExpanded) *OutExpanded = Expanded;
+	if (!bFound) return false;
+
+	// Remontee arrivee -> depart, puis on ne garde que les changements de direction (et les deux bouts).
+	TArray<int32> Cells;
+	for (int32 c = Goal; c != INDEX_NONE; c = Nodes.FindChecked(c).Parent)
+	{
+		Cells.Add(c);
+	}
+	Algo::Reverse(Cells);
+	for (int32 k = 0; k < Cells.Num(); ++k)
+	{
+		const int32 X = Cells[k] % S.G, Y = Cells[k] / S.G;
+		if (k > 0 && k + 1 < Cells.Num())
+		{
+			const int32 PX = Cells[k - 1] % S.G, PY = Cells[k - 1] / S.G;
+			const int32 NX = Cells[k + 1] % S.G, NY = Cells[k + 1] / S.G;
+			if (X - PX == NX - X && Y - PY == NY - Y) continue;   // tout droit : point inutile
+		}
+		const FIntPoint C = S.CellCenter(X, Y);
+		OutPoints.Add(FIntVector(C.X, C.Y, S.GroundAt(X, Y)));
+	}
+	return true;
+}
+
 uint32 FSettlementPlan::ComputeChecksum() const
 {
 	uint32 H = 0x12345u;
@@ -1052,6 +1289,15 @@ uint32 FSettlementPlan::ComputeChecksum() const
 			// Et la composition (couche 1) : nombre de corps.
 			H = SettlementHash::Hash3(H, (uint32)Details[i]->Bodies.Num(), 0xB0D1u);
 		}
+	}
+	// Les rues aussi (option D, phase 3) : un pave d'un cote, de la terre de l'autre, et le sol ne serait plus le meme.
+	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
+	{
+		if (!Ptr.IsValid()) continue;
+		const FSettlementStreetGrid& S = *Ptr;
+		H = SettlementHash::Hash3(H ^ (uint32)S.SiteId, (uint32)S.OriginVox.X ^ ((uint32)S.OriginVox.Y << 1), (uint32)S.G ^ ((uint32)S.CellVox << 16));
+		H = SettlementHash::Hash3(H, FCrc::MemCrc32(S.Cells.GetData(), S.Cells.Num()),
+			FCrc::MemCrc32(S.GroundRel.GetData(), S.GroundRel.Num() * sizeof(int16)) ^ (uint32)S.BaseZ);
 	}
 	return H;
 }

@@ -1,6 +1,6 @@
 #include "Settlement/SettlementZones.h"
 
-void MakeRoadZones(const TArray<FRoadPath>& Roads, int32& InOutNextId, double VoxPerM, TArray<FTerrainZone>& OutZones)
+void MakeRoadZones(const TArray<FRoadPath>& Roads, int32& InOutNextId, double VoxPerM, TArray<FTerrainZone>& OutZones, uint8 SurfaceMaterial)
 {
 	constexpr int32 MaxPointsPerZone = 64;
 	for (const FRoadPath& Road : Roads)
@@ -24,6 +24,9 @@ void MakeRoadZones(const TArray<FRoadPath>& Roads, int32& InOutNextId, double Vo
 			}
 			Z.HalfWidth = (float)Road.HalfWidthVox;
 			Z.BankSlope = 1.0f;
+			// Phase D3 : la route se voit. Avant, la zone aplanissait le sol mais gardait l'herbe : on ne la
+			// distinguait pas d'un pre. En ville, les rues du plan (paves) passent par-dessus (FillStreetSurfaces).
+			Z.SurfaceMaterial = SurfaceMaterial;
 			Z.Falloff = (float)(FMath::Max(4.0, 2.0 * Road.HalfWidthVox / VoxPerM) * VoxPerM);
 			OutZones.Add(MoveTemp(Z));
 			Start = End;
