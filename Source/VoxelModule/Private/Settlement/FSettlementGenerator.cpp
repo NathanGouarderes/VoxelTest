@@ -76,6 +76,28 @@ namespace
 		TEXT("des quartiers seulement (comparaison avant/apres). Lu a la generation : en ligne de commande, -ExecCmds=\"Settlement.InnerStreets 0\"."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarSettlementForceForm(
+		TEXT("Settlement.ForceForm"),
+		-1,
+		TEXT("Debug (option D, phase 4) : impose une forme a tous les villages, bourgs et cites. -1 : choix normal ; 0 organique,\n")
+		TEXT("1 bastide, 2 circulade, 3 village-rue, 5 port (sans mer : organique). 4 castelnau / 6 chateau seul : chateaux seulement.\n")
+		TEXT("Lu a l'etape A, au demarrage : -dpcvars=Settlement.ForceForm=1. Meme valeur sur toutes les machines, sinon desynchro."),
+		ECVF_Default);
+
+	const TCHAR* FormName(ETownForm F)
+	{
+		switch (F)
+		{
+		case ETownForm::Bastide:       return TEXT("bastide");
+		case ETownForm::Circulade:     return TEXT("circulade");
+		case ETownForm::StreetVillage: return TEXT("village-rue");
+		case ETownForm::Castelnau:     return TEXT("castelnau");
+		case ETownForm::Port:          return TEXT("port");
+		case ETownForm::CastleOnly:    return TEXT("chateau seul");
+		default:                       return TEXT("organique");
+		}
+	}
+
 	struct FBlockStats
 	{
 		int32 Cuts = 0;           // rues taillees
@@ -556,6 +578,7 @@ bool FSettlementGenerator::GenerateSitesAndRoads(const FSettlementGenInput& In, 
 
 	FindSites(In, OutPlan);
 	BuildRoads(In, OutPlan);
+	AssignForms(In, OutPlan);
 
 	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | etape A : %d sites, %d routes, %.1f ms"),
 		OutPlan.Sites.Num(), OutPlan.Roads.Num(), (FPlatformTime::Seconds() - T0) * 1000.0);
@@ -740,6 +763,7 @@ void FSettlementGenerator::FindSites(const FSettlementGenInput& In, FSettlementP
 			S.Score = Cand.Key;
 			S.Defense = Def[Cand.Value];
 			S.Water = Wat[Cand.Value];
+			S.Flat = Flat[Cand.Value];
 			S.Seed = Hash3((uint32)P.Seed, (uint32)S.Id, 0x5173u);
 			const float Roll = ToFloat01(S.Seed);
 			S.bFortified = (Type == ESettlementType::City) || (Type == ESettlementType::Town && (S.Defense >= 0.25f || Roll < 0.5f));
@@ -762,6 +786,106 @@ void FSettlementGenerator::FindSites(const FSettlementGenInput& In, FSettlementP
 		[&](int32 i) { return 0.50f * Flat[i] + 0.35f * Wat[i] + 0.15f * Noise(i, 3u); }, 0.4f);
 	Select(ESettlementType::Hamlet, P.MaxHamlets, P.HamletSpacingM,
 		[&](int32 i) { return 0.60f * Flat[i] + 0.20f * Wat[i] + 0.20f * Noise(i, 4u); }, 0.35f);
+}
+
+// ---------- Option D, phase 4 : formes ----------
+
+void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlementPlan& Plan)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_AssignForms);
+	const FSettlementParams& P = In.Params;
+	const double VoxPerM = 100.0 / (double)In.VoxelSizeCm;
+	const int32 Forced = CVarSettlementForceForm.GetValueOnAnyThread();
+	int32 Count[(int32)ETownForm::CastleOnly + 1] = {};
+	float MaxSea = 0.f;      // journal : le site le plus maritime, pour regler PortMinSeaFrac
+	int32 MaxSeaSite = -1;
+
+	for (FSettlementSite& S : Plan.Sites)
+	{
+		// Part de mer : 1 + 4 anneaux x 16 directions dans le disque du site, comparees au niveau de la mer.
+		int32 Sea = 0, Samples = 0;
+		for (int32 Ring = 0; Ring <= 4; ++Ring)
+		{
+			const int32 Dirs = (Ring == 0) ? 1 : 16;
+			for (int32 k = 0; k < Dirs; ++k)
+			{
+				const float A = 2.f * PI * k / Dirs;
+				const float Rv = S.RadiusVox * Ring / 4.f;
+				const float H = HeightAt(S.CenterVox.X + FMath::RoundToInt(Rv * FMath::Cos(A)), S.CenterVox.Y + FMath::RoundToInt(Rv * FMath::Sin(A)));
+				Sea += (H <= (float)In.SeaLevelVox) ? 1 : 0;
+				++Samples;
+			}
+		}
+		S.SeaFrac = (float)Sea / Samples;
+		if (S.SeaFrac > MaxSea) { MaxSea = S.SeaFrac; MaxSeaSite = S.Id; }
+		const bool bSea = S.SeaFrac >= P.PortMinSeaFrac;
+
+		int32 NumRoads = 0;
+		for (const FRoadPath& Rd : Plan.Roads)
+		{
+			NumRoads += (Rd.SiteA == S.Id || Rd.SiteB == S.Id) ? 1 : 0;
+		}
+		// Deux tirages independants de la graine du site : le choix ne bouge pas si un reglage d'un AUTRE type change.
+		const float Roll = ToFloat01(Hash3(S.Seed, 0xF0Au, 1u));
+		const float Roll2 = ToFloat01(Hash3(S.Seed, 0xF0Au, 2u));
+
+		ETownForm F = ETownForm::Organic;
+		switch (S.Type)
+		{
+		case ESettlementType::Castle:
+			F = (Roll < P.CastelnauChance) ? ETownForm::Castelnau : ETownForm::CastleOnly;
+			break;
+		case ESettlementType::City:
+			F = bSea ? ETownForm::Port : ETownForm::Organic;   // une cite a grandi : jamais un plan d'un seul jet
+			break;
+		case ESettlementType::Town:
+			if (bSea)                                                          F = ETownForm::Port;
+			else if (S.Flat >= P.BastideMinFlat && Roll < P.BastideChance)    F = ETownForm::Bastide;
+			else if (Roll2 < 0.5f * P.CirculadeChance)                         F = ETownForm::Circulade;   // rare en bourg
+			break;
+		case ESettlementType::Village:
+			if (bSea)                                                                    F = ETownForm::Port;
+			else if (S.Defense >= P.CirculadeMinDefense || Roll < P.CirculadeChance)     F = ETownForm::Circulade;
+			else if (NumRoads >= 1 && Roll2 < P.StreetVillageChance)                     F = ETownForm::StreetVillage;
+			break;
+		default:
+			break;   // hameau : quelques fermes, pas de plan
+		}
+
+		// Forcage de debug : seulement ce qui a un sens pour ce type de site.
+		if (Forced >= 0 && Forced <= (int32)ETownForm::CastleOnly)
+		{
+			const ETownForm FF = (ETownForm)Forced;
+			const bool bCastleForm = (FF == ETownForm::Castelnau || FF == ETownForm::CastleOnly);
+			if (S.Type == ESettlementType::Castle && bCastleForm) F = FF;
+			else if (S.Type != ESettlementType::Castle && S.Type != ESettlementType::Hamlet && !bCastleForm)
+			{
+				F = (FF == ETownForm::Port && S.SeaFrac <= 0.f) ? ETownForm::Organic : FF;
+			}
+		}
+
+		// Castelnau : 60 m de rayon ne laissent place qu'au chateau. On lui donne celui d'un village si aucun autre
+		// site n'est trop pres (meme regle d'espacement qu'a la selection : rayons + 200 m).
+		if (F == ETownForm::Castelnau)
+		{
+			const int32 NewR = FMath::RoundToInt(SiteRadiusM(ESettlementType::Village) * VoxPerM);
+			const int64 Gap = (int64)FMath::RoundToInt(200.0 * VoxPerM);
+			bool bRoom = true;
+			for (const FSettlementSite& O : Plan.Sites)
+			{
+				if (O.Id == S.Id) continue;
+				const int64 Dx = (int64)S.CenterVox.X - O.CenterVox.X, Dy = (int64)S.CenterVox.Y - O.CenterVox.Y;
+				const int64 MinD = (int64)NewR + O.RadiusVox + Gap;
+				if (Dx * Dx + Dy * Dy < MinD * MinD) { bRoom = false; break; }
+			}
+			if (bRoom) S.RadiusVox = FMath::Max(S.RadiusVox, NewR);
+		}
+		S.Form = F;
+		++Count[(int32)F];
+	}
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | formes : %d organiques, %d bastides, %d circulades, %d villages-rues, %d castelnaux, %d ports, %d chateaux seuls | mer : %.0f %% au plus (site #%d)%s"),
+		Count[0], Count[1], Count[2], Count[3], Count[4], Count[5], Count[6], MaxSea * 100.f, MaxSeaSite,
+		Forced >= 0 ? *FString::Printf(TEXT(" (Settlement.ForceForm = %d)"), Forced) : TEXT(""));
 }
 
 // ---------- Phase 2 : routes ----------
@@ -1244,6 +1368,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	const int32 Cell = R.CellVox;
 
 	// --- 1) Sol, mer, pentes trop fortes ---
+	const int32 SeaVox = In.SeaLevelVox;   // niveau de la mer (voxels), lu par la phase 1, le port et l'enceinte
 	for (int32 Y = 0; Y < R.G; ++Y)
 	{
 		for (int32 X = 0; X < R.G; ++X)
@@ -1252,9 +1377,11 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			const int32 i = R.Idx(X, Y);
 			const FIntPoint C = R.CellMin(X, Y) + FIntPoint(Cell / 2, Cell / 2);
 			R.Ground[i] = FMath::RoundToInt(HeightAt(C.X, C.Y));
-			R.Kind[i] = (R.Ground[i] <= In.SeaLevelVox) ? CK_Blocked : CK_Free;
+			R.Kind[i] = (R.Ground[i] <= SeaVox) ? CK_Blocked : CK_Free;
 		}
 	}
+	// Mer : cellule bloquee des la phase 1 parce que sous le niveau de la mer (les pentes bloquees, elles, sont au-dessus).
+	auto IsSeaCell = [&](int32 i) { return R.Kind[i] == CK_Blocked && R.Ground[i] <= SeaVox; };
 	const int32 MaxStep = FMath::Max(Cell / 2, 2);   // 2 m de denivele max entre deux cellules
 	for (int32 Y = 0; Y < R.G; ++Y)
 	{
@@ -1283,10 +1410,17 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	};
 
 	// --- Phase 5 : chateau (avant tout le reste : il choisit le meilleur promontoire) ---
+	// Chateau pose (option D, phase 4) : centre, demi-cote et cote de la porte, pour le castelnau. X < 0 : pas de chateau.
+	FIntPoint CastleCell(-1, -1);
+	int32 CastleR = 0;
+	int32 CastleGate = 2;
 	auto PlaceCastle = [&]()
 	{
 		const bool bCastleSite = (Site.Type == ESettlementType::Castle);
-		const float SearchR = (bCastleSite ? 0.8f : 0.6f) * R.RC;
+		// Chateau seul ou castelnau : dans les 80 % du rayon d'un chateau (60 m), meme si le castelnau a recu le rayon
+		// d'un village. Le chateau reste ou il etait avant la phase 4 et le village l'entoure.
+		const float SearchR = bCastleSite ? 0.8f * FMath::Min((float)R.RC, SiteRadiusM(ESettlementType::Castle) / FMath::Max(P.LotCellM, 0.5f))
+			: 0.6f * R.RC;
 		const int32 MinFromCenter = bCastleSite ? 0 : 12;
 		int32 Best = INDEX_NONE;
 		int32 BestG = MIN_int32;
@@ -1378,6 +1512,16 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			}
 		}
 		for (const FBuildingDesc& Tw : Towers) AddBuildingDesc(Plan, Site, Tw);   // apres les murs : priorite
+		CastleCell = FIntPoint(BX, BY);
+		CastleR = CR;
+		CastleGate = GateSide;
+		// Porte praticable (phases D3-D4) : comme celle d'une ville, sa cellule compte comme une rue (IsWalkCell). Sans
+		// cela, la cour du chateau restait hors du reseau des PNJ.
+		{
+			const int32 GX = BX + (GateSide == 0 ? -CR : (GateSide == 1 ? CR : 0));
+			const int32 GY = BY + (GateSide == 2 ? -CR : (GateSide == 3 ? CR : 0));
+			R.Road[R.Idx(GX, GY)] = 1;
+		}
 
 		// Donjon au centre de la cour.
 		const int32 KeepVox = FMath::RoundToInt(P.KeepSizeM * VoxPerM);
@@ -1405,9 +1549,9 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	{
 		PlaceCastle();
 	}
-	if (Site.Type == ESettlementType::Castle)
+	if (Site.Type == ESettlementType::Castle && (Site.Form != ETownForm::Castelnau || CastleCell.X < 0))
 	{
-		// Castelnau : le village qui naitra au pied du chateau, le long de ses chemins.
+		// Chateau seul : le village qui naitra peut-etre a son pied, le long de ses chemins (croissance, phase 6).
 		AddRoadLots(In, Site, FMath::RoundToInt(Site.RadiusVox * 0.5f), Plan);
 		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (chateau) : %d batiments, %.1f ms"),
 			Site.Id, Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0);
@@ -1468,9 +1612,151 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	case ESettlementType::City:    PlazaR = 9; break;
 	default: break;
 	}
+
+	// --- Phase 3a' (option D, phase 4) : forme de la ville ---
+	// Les quartiers de Voronoi restent ceux des faubourgs et des champs ; la forme renumerote ceux de son coeur. Les rues
+	// naissent ensuite comme avant (3c), aux frontieres entre quartiers : un damier de numeros donne un damier de rues,
+	// des anneaux de numeros des rues en anneaux. Numeros >= 100 : jamais un indice de Seeds (l'enceinte organique lit
+	// VWard, la copie des quartiers d'avant la forme).
+	const ETownForm Form = Site.Form;
+	const float CellMF = FMath::Max(P.LotCellM, 0.5f);
+	const TArray<int16> VWard = R.Ward;
+	FIntPoint FormC(CX0, CY0);   // centre de la forme : celui du site, sauf castelnau (le chateau)
+	if (Form == ETownForm::Castelnau && CastleCell.X >= 0) FormC = CastleCell;
+
+	// Bastide : damier d'ilots BlockLong x BlockShort (+ 1 cellule de rue), sur un rectangle de demi-cotes HBX x HBY
+	// centre sur la place. Le grand cote des ilots suit X ou Y selon la graine.
+	const bool bLongX = (Hash3(Site.Seed, 0xBA5u, 0u) & 1u) != 0;
+	const int32 HalfLong = FMath::Max(FMath::RoundToInt(P.BastideHalfLongFrac * R.RC), 4);
+	const int32 HalfShort = FMath::Max(FMath::RoundToInt(P.BastideHalfShortFrac * R.RC), 3);
+	const int32 HBX = bLongX ? HalfLong : HalfShort, HBY = bLongX ? HalfShort : HalfLong;
+	const int32 BlockLong = FMath::Max(FMath::RoundToInt(P.BastideBlockLongM / CellMF), 3) + 1;
+	const int32 BlockShort = FMath::Max(FMath::RoundToInt(P.BastideBlockShortM / CellMF), 3) + 1;
+	const int32 PitchX = bLongX ? BlockLong : BlockShort, PitchY = bLongX ? BlockShort : BlockLong;
+	// Ilot (0, 0) centre sur la place : c'est lui qui reste vide.
+	auto BastideBlock = [&](int32 X, int32 Y) { return FIntPoint(FloorDivInt(X - CX0 + PitchX / 2, PitchX), FloorDivInt(Y - CY0 + PitchY / 2, PitchY)); };
+	auto InBastide = [&](int32 X, int32 Y) { return FMath::Abs(X - CX0) <= HBX && FMath::Abs(Y - CY0) <= HBY; };
+
+	// Circulade et castelnau : anneaux de RingPitch cellules (une rue + deux rangs de parcelles) entre RingR0 (place ou
+	// chateau) et RingR1, coupes en secteurs d'environ SectorCells d'arc : les ruelles rayonnantes.
+	const int32 RingPitch = FMath::Max(FMath::RoundToInt(P.CirculadeRingM / CellMF), 3);
+	const float SectorCells = FMath::Max(P.CirculadeSectorM / CellMF, 4.f);
+	float RingR0 = 0.f, RingR1 = 0.f;
+	if (Form == ETownForm::Circulade)
+	{
+		RingR0 = PlazaR + 0.5f;
+		RingR1 = FMath::Max(P.CirculadeRadiusFrac * R.RC, RingR0 + RingPitch);
+	}
+	else if (Form == ETownForm::Castelnau)
+	{
+		RingR0 = CastleR + 1.5f;   // juste au pied du mur du chateau
+		RingR1 = RingR0 + RingPitch * FMath::Max(P.CastelnauRings, 1);
+	}
+	const float AngleOffset = ToFloat01(Hash3(Site.Seed, 0xC1Cu, 0u));   // les ruelles ne tombent pas toujours au meme angle
+	auto RingDist = [&](int32 X, int32 Y) { return FMath::Sqrt((float)(FMath::Square(X - FormC.X) + FMath::Square(Y - FormC.Y))); };
+
+	// Port : distance a la mer en cellules (largeur d'abord depuis la mer, a travers la terre du site). Quai sur les
+	// QuayCells premieres, puis PortBands bandes de BandCells paralleles au rivage, dans les 80 % du rayon.
+	TArray<int32> SeaDist;
+	const int32 QuayCells = FMath::Max(FMath::RoundToInt(P.QuayWidthM / CellMF), 1);
+	const int32 BandCells = FMath::Max(FMath::RoundToInt(P.PortBandM / CellMF), 3);
+	const int32 PortBands = FMath::Clamp(P.PortBands, 0, 10);
+	const float PortR = 0.8f * R.RC;
+	if (Form == ETownForm::Port)
+	{
+		SeaDist.Init(MAX_int32, Num);
+		TArray<int32> Queue;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (IsSeaCell(i)) { SeaDist[i] = 0; Queue.Add(i); }
+		}
+		for (int32 Head = 0; Head < Queue.Num(); ++Head)
+		{
+			const int32 c = Queue[Head];
+			const int32 X = c % R.G, Y = c / R.G;
+			for (int32 d = 0; d < 4; ++d)
+			{
+				const int32 NX = X + DX4[d], NY = Y + DY4[d];
+				if (!R.In(NX, NY)) continue;
+				const int32 n = R.Idx(NX, NY);
+				if (R.Kind[n] == CK_Outside || SeaDist[n] != MAX_int32) continue;
+				SeaDist[n] = SeaDist[c] + 1;
+				Queue.Add(n);
+			}
+		}
+	}
+	auto InPort = [&](int32 i) { return SeaDist.Num() > 0 && SeaDist[i] >= 1 && (float)D2C(i % R.G, i / R.G) <= PortR * PortR; };
+
+	int32 FormCells = 0;   // cellules dont le quartier vient de la forme (journal)
+	for (int32 i = 0; i < Num; ++i)
+	{
+		if (R.Kind[i] == CK_Outside) continue;
+		const int32 X = i % R.G, Y = i / R.G;
+		int32 W = -1;
+		switch (Form)
+		{
+		case ETownForm::Bastide:
+			if (InBastide(X, Y))
+			{
+				const FIntPoint B = BastideBlock(X, Y);
+				W = 100 + ((B.X + 64) & 127) * 128 + ((B.Y + 64) & 127);   // 100 .. 16 483
+			}
+			break;
+		case ETownForm::Circulade:
+		case ETownForm::Castelnau:
+		{
+			const float Dd = RingDist(X, Y);
+			if (Dd < RingR0) { W = 19999; break; }   // place ou chateau : un seul quartier, une rue tout autour
+			if (Dd >= RingR1) break;
+			const int32 K = FMath::Min((int32)((Dd - RingR0) / RingPitch), 31);
+			const float Mid = RingR0 + (K + 0.5f) * RingPitch;
+			const int32 NSec = FMath::Clamp(FMath::RoundToInt(2.f * PI * Mid / SectorCells), 4, 255);
+			float A01 = FMath::Atan2((float)(Y - FormC.Y), (float)(X - FormC.X)) / (2.f * PI) + 1.f + AngleOffset;
+			A01 -= FMath::FloorToFloat(A01);
+			W = 20000 + K * 256 + FMath::Min((int32)(A01 * NSec), NSec - 1);   // 20 000 .. 27 999
+			break;
+		}
+		case ETownForm::StreetVillage:
+			W = 0;   // un seul quartier : aucune rue de frontiere, la route seule dessert le village
+			break;
+		case ETownForm::Port:
+			if (InPort(i) && SeaDist[i] > QuayCells)
+			{
+				const int32 Band = (SeaDist[i] - QuayCells - 1) / BandCells;
+				if (Band < PortBands) W = 30000 + Band * 64 + (VWard[i] % 64);   // bandes x quartiers : rues paralleles + ruelles
+			}
+			break;
+		default:
+			break;
+		}
+		if (W >= 0 && W != R.Ward[i])
+		{
+			R.Ward[i] = (int16)W;
+			++FormCells;
+		}
+	}
+
+	// Place : un disque au centre, sauf la bastide (l'ilot central laisse vide), le village-rue (un elargissement de la
+	// route) et le castelnau (devant la porte du chateau).
+	FIntPoint CastlePlaza(-1000, -1000);
+	if (Form == ETownForm::Castelnau && CastleCell.X >= 0)
+	{
+		const int32 DX = (CastleGate == 0 ? -1 : (CastleGate == 1 ? 1 : 0)), DY = (CastleGate == 2 ? -1 : (CastleGate == 3 ? 1 : 0));
+		CastlePlaza = CastleCell + FIntPoint(DX, DY) * (CastleR + 2);
+	}
+	auto IsPlazaCell = [&](int32 X, int32 Y) -> bool
+	{
+		switch (Form)
+		{
+		case ETownForm::Bastide:       return InBastide(X, Y) && BastideBlock(X, Y) == FIntPoint(0, 0);
+		case ETownForm::StreetVillage: return D2C(X, Y) <= 1;
+		case ETownForm::Castelnau:     return FMath::Square(X - CastlePlaza.X) + FMath::Square(Y - CastlePlaza.Y) <= 1;
+		default:                       return D2C(X, Y) <= PlazaR * PlazaR;
+		}
+	};
 	for (int32 Y = 0; Y < R.G; ++Y)
 		for (int32 X = 0; X < R.G; ++X)
-			if (D2C(X, Y) <= PlazaR * PlazaR && R.Kind[R.Idx(X, Y)] == CK_Free) R.Kind[R.Idx(X, Y)] = CK_Plaza;
+			if (IsPlazaCell(X, Y) && R.Kind[R.Idx(X, Y)] == CK_Free) R.Kind[R.Idx(X, Y)] = CK_Plaza;
 
 	// --- Phase 3c : ruelles = frontieres entre quartiers (organiques) ---
 	if (Site.Type != ESettlementType::Hamlet)
@@ -1490,6 +1776,51 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 					if (R.Kind[n] != CK_Outside && R.Ward[n] != R.Ward[i]) { R.Kind[i] = CK_Street; break; }
 				}
 			}
+		}
+	}
+
+	// Port : le quai, une place en long au bord de l'eau (les maisons y ont leur facade, les PNJ y passent).
+	int32 QuayCount = 0;
+	if (Form == ETownForm::Port)
+	{
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (InPort(i) && SeaDist[i] <= QuayCells && (R.Kind[i] == CK_Free || R.Kind[i] == CK_Street))
+			{
+				R.Kind[i] = CK_Plaza;
+				++QuayCount;
+			}
+		}
+	}
+
+	// Village-rue : la grand-rue, droite, a travers tout le village dans le sens de la route qui le traverse. On ne
+	// construit pas le long de la route elle-meme : en diagonale, elle ne laisse pas une facade de 8 m alignee sur la
+	// grille (D5 : rues en biais). La route la rejoint a la place du centre.
+	int32 MainStreetCells = 0;
+	if (Form == ETownForm::StreetVillage)
+	{
+		double SumDX = 0.0, SumDY = 0.0;
+		const double ReachVox = (double)R.RC * Cell;
+		for (const FRoadPath& Rd : Plan.Roads)
+		{
+			if (Rd.SiteA != Site.Id && Rd.SiteB != Site.Id) continue;
+			for (int32 k = 0; k + 1 < Rd.PointsXY.Num(); ++k)
+			{
+				const FIntPoint A = Rd.PointsXY[k], B = Rd.PointsXY[k + 1];
+				const double MX = 0.5 * (A.X + B.X) - Site.CenterVox.X, MY = 0.5 * (A.Y + B.Y) - Site.CenterVox.Y;
+				if (MX * MX + MY * MY > ReachVox * ReachVox) continue;   // seulement le troncon dans le village
+				SumDX += FMath::Abs((double)(B.X - A.X));
+				SumDY += FMath::Abs((double)(B.Y - A.Y));
+			}
+		}
+		const bool bAlongX = SumDX >= SumDY;   // sans route (forcage de debug) : le long de X
+		const int32 HalfLen = FMath::RoundToInt(0.8f * R.RC);
+		for (int32 t = -HalfLen; t <= HalfLen; ++t)
+		{
+			const int32 X = bAlongX ? CX0 + t : CX0, Y = bAlongX ? CY0 : CY0 + t;
+			if (!R.In(X, Y)) continue;
+			const int32 i = R.Idx(X, Y);
+			if (R.Kind[i] == CK_Free) { R.Kind[i] = CK_Street; ++MainStreetCells; }
 		}
 	}
 
@@ -1531,8 +1862,22 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		for (int32 i = 0; i < Num; ++i)
 		{
 			if (R.Kind[i] == CK_Outside) continue;
-			const FIntPoint& Sd = Seeds[R.Ward[i]];
-			if ((float)(FMath::Square(Sd.X - CX0) + FMath::Square(Sd.Y - CY0)) <= WallR * WallR) Inside[i] = 1;
+			const int32 X = i % R.G, Y = i / R.G;
+			switch (Form)
+			{
+			case ETownForm::Bastide:     // rectangle, une cellule autour du damier
+				Inside[i] = (FMath::Abs(X - CX0) <= HBX + 1 && FMath::Abs(Y - CY0) <= HBY + 1) ? 1 : 0;
+				break;
+			case ETownForm::Circulade:   // cercle, autour du dernier anneau
+				Inside[i] = RingDist(X, Y) <= RingR1 + 0.5f ? 1 : 0;
+				break;
+			default:                     // trace irregulier : les quartiers de Voronoi proches du centre
+			{
+				const FIntPoint& Sd = Seeds[VWard[i]];
+				if ((float)(FMath::Square(Sd.X - CX0) + FMath::Square(Sd.Y - CY0)) <= WallR * WallR) Inside[i] = 1;
+				break;
+			}
+			}
 		}
 		const int32 WallH = FMath::RoundToInt(P.WallHeightM * (Site.Type == ESettlementType::City ? 1.25 : 1.0) * VoxPerM);
 		const int32 TowerH = WallH + FMath::RoundToInt(P.TowerExtraM * VoxPerM);
@@ -1547,11 +1892,13 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			{
 				const int32 i = R.Idx(X, Y);
 				if (!Inside[i] || R.Kind[i] == CK_Yard || R.Kind[i] == CK_Wall) continue;
+				if (IsSeaCell(i)) continue;   // pas de mur dans l'eau
+				// Bord = voisin hors de l'enceinte, mais pas la mer : la ville reste ouverte sur son rivage (quai).
 				bool bEdge = false;
 				for (int32 d = 0; d < 4 && !bEdge; ++d)
 				{
 					const int32 NX = X + DX4[d], NY = Y + DY4[d];
-					bEdge = !R.In(NX, NY) || !Inside[R.Idx(NX, NY)];
+					bEdge = !R.In(NX, NY) || (!Inside[R.Idx(NX, NY)] && !IsSeaCell(R.Idx(NX, NY)));
 				}
 				if (bEdge) { IsWall[i] = 1; WallCells.Add(i); }
 			}
@@ -1603,12 +1950,26 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	// Villages : 0,5 partout (ni coeur serre ni champs) ; hameaux et chateaux : 1,5 (des fermes).
 	const float CoreFrac = (Site.bFortified && bTownLike) ? (Site.Type == ESettlementType::City ? 0.5f : 0.6f) : 0.35f;
 	const float Ring = FMath::Max(P.FaubourgRingFrac, 0.f);
+	// Phase D4 : le coeur suit la forme (rectangle de la bastide, disque de la circulade). Ecart au bord du coeur, en
+	// fraction du rayon du site, negatif dedans.
+	auto CoreExcess = [&](int32 X, int32 Y) -> float
+	{
+		switch (Form)
+		{
+		case ETownForm::Bastide:
+			return (float)FMath::Max(FMath::Abs(X - CX0) - (HBX + 1), FMath::Abs(Y - CY0) - (HBY + 1)) / (float)R.RC;
+		case ETownForm::Circulade:
+			return (RingDist(X, Y) - (RingR1 + 0.5f)) / (float)R.RC;
+		default:
+			return FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC - CoreFrac;
+		}
+	};
 	auto ZoneT = [&](int32 X, int32 Y) -> float
 	{
+		if (Form == ETownForm::Castelnau) return RingDist(X, Y) < RingR1 + 2.f ? 0.5f : 1.5f;   // village, puis champs
 		if (Site.Type == ESettlementType::Village) return 0.5f;
 		if (!bTownLike) return 1.5f;
-		const float D01 = FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC;
-		return (D01 - CoreFrac) / FMath::Max(Ring, 0.01f);
+		return CoreExcess(X, Y) / FMath::Max(Ring, 0.01f);
 	};
 
 	// --- Phase 3f : ilots (option D, phase 1) : rues interieures des quartiers ---
@@ -1617,7 +1978,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	TArray<uint8> InnerStreet;
 	InnerStreet.SetNumZeroed(Num);
 	FBlockStats Blocks;
-	if ((Site.Type == ESettlementType::Village || bTownLike) && CVarSettlementInnerStreets.GetValueOnAnyThread() != 0)
+	if ((Site.Type == ESettlementType::Village || bTownLike) && Form != ETownForm::StreetVillage
+		&& CVarSettlementInnerStreets.GetValueOnAnyThread() != 0)
 	{
 		const float CellM = FMath::Max(P.LotCellM, 0.5f);
 		const float MaxDepthCells = FMath::Max(P.BlockMaxDepthM / CellM, 2.f);
@@ -1913,7 +2275,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		const float Rt = ToFloat01(Hash3(Site.Seed, (uint32)i, 0x7E7u));
 		EBuildingType Type = EBuildingType::House;
 		int32 Floors = 1;
-		switch (Site.Type)
+		// Castelnau : un village (fermes, ateliers), pas une ville.
+		switch (Form == ETownForm::Castelnau ? ESettlementType::Village : Site.Type)
 		{
 		case ESettlementType::Hamlet:
 			Type = EBuildingType::Farm;
@@ -1991,7 +2354,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		const float Chance = bFields ? P.PlotBuildChanceOuter * 0.75f : FMath::Lerp(P.PlotBuildChanceCore, P.PlotBuildChanceOuter, Tc);
 		// Hameau : 0,35 comme avant. Site de chateau : 0, comme avant (le castelnau nait de la croissance, phase 6).
 		const float BuildChance = (Site.Type == ESettlementType::Hamlet) ? 0.35f
-			: (Site.Type == ESettlementType::Castle ? 0.f : Chance);
+			: ((Site.Type == ESettlementType::Castle && Form != ETownForm::Castelnau) ? 0.f : Chance);
 		if (ToFloat01(Hh) >= BuildChance)
 		{
 			AddGrowthLot(Plan, Site, D, bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
@@ -2110,8 +2473,9 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			Site.Id, Net.IsolatedCells[k], Net.MainCells, C.X / VoxPerM, C.Y / VoxPerM, Net.IsolatedAt[k].X, Net.IsolatedAt[k].Y);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos | parcelles : %d baties, %d en jardin (lots), %d annexes, %d avec ecart lateral, %.0f m2 en moyenne"),
-		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0,
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s, %s : %d cellules redessinees, quai %d, grand-rue %d) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos | parcelles : %d baties, %d en jardin (lots), %d annexes, %d avec ecart lateral, %.0f m2 en moyenne"),
+		Site.Id, *UEnum::GetValueAsString(Site.Type), FormName(Form), FormCells, QuayCount, MainStreetCells,
+		Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0,
 		Blocks.Cuts, Blocks.StreetCells, Blocks.Fallbacks, Blocks.Blocks, Blocks.LargestBlock * (double)P.LotCellM * P.LotCellM,
 		Blocks.MaxDepth * (double)P.LotCellM, Blocks.Fields, Blocks.Enclosed,
 		PlotsBuilt, PlotsEmpty, Outbuildings, Passages,

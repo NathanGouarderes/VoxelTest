@@ -39,6 +39,20 @@ enum class EBuildingStyle : uint8
 	Brick     // brique (plaines argileuses)
 };
 
+// Forme d'ensemble d'un site (option D, phase 4), inspiree de types reels du Moyen Age. Choisie a l'etape A, apres les
+// routes, d'apres le relief, la mer, la defense et les routes du site (FSettlementGenerator::AssignForms).
+UENUM()
+enum class ETownForm : uint8
+{
+	Organic,        // ville « grandie » : quartiers irreguliers (Voronoi), comme avant la phase 4
+	Bastide,        // ville neuve (Sud-Ouest, XIIIe s.) : damier d'ilots, place = un ilot laisse vide, enceinte rectangulaire
+	Circulade,      // village en rond (Languedoc) : rues en anneaux autour de l'eglise, ruelles rayonnantes, enceinte ronde
+	StreetVillage,  // village-rue : maisons des deux cotes de la route, parcelles en lanieres derriere, aucune autre rue
+	Castelnau,      // village au pied du chateau : rues en arcs autour de la butte, petite place devant la porte
+	Port,           // port de mer : quai le long du rivage, rues paralleles a l'eau, ruelles qui descendent au quai
+	CastleOnly      // chateau isole, sans village (son village naitra peut-etre de la croissance, phase 6)
+};
+
 // Bits de FBuildingDesc::IdentityFlags.
 namespace BuildingIdFlags
 {
@@ -325,6 +339,34 @@ struct VOXELMODULE_API FSettlementParams
 	UPROPERTY(EditAnywhere, Category = "Parcelles") float OutbuildingChanceOuter = 0.6f;
 	UPROPERTY(EditAnywhere, Category = "Parcelles") float OutbuildingMinYardM = 4.f;
 
+	// Formes de villes (option D, phase 4). Choix : voir ETownForm et FSettlementGenerator::AssignForms.
+	// Bastide (bourgs plats) : damier d'ilots de BastideBlockLongM x BastideBlockShortM (rues de 4 m entre eux), sur un
+	// rectangle de BastideHalfLongFrac x BastideHalfShortFrac du rayon du site (demi-cotes). Monpazier : 400 x 220 m.
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideChance = 0.5f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideMinFlat = 0.6f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideBlockLongM = 72.f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideBlockShortM = 40.f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideHalfLongFrac = 0.5f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float BastideHalfShortFrac = 0.32f;
+	// Circulade (villages perches ou au hasard) : anneaux de CirculadeRingM (une rue + deux rangs de parcelles) jusqu'a
+	// CirculadeRadiusFrac du rayon ; chaque anneau coupe par des ruelles tous les CirculadeSectorM environ.
+	UPROPERTY(EditAnywhere, Category = "Formes") float CirculadeChance = 0.25f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float CirculadeMinDefense = 0.3f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float CirculadeRadiusFrac = 0.6f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float CirculadeRingM = 20.f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float CirculadeSectorM = 48.f;
+	// Village-rue : village traverse par au moins une route.
+	UPROPERTY(EditAnywhere, Category = "Formes") float StreetVillageChance = 0.5f;
+	// Castelnau : chateau isole qui recoit un village (rayon porte a celui d'un village si la place est libre).
+	UPROPERTY(EditAnywhere, Category = "Formes") float CastelnauChance = 0.7f;
+	UPROPERTY(EditAnywhere, Category = "Formes") int32 CastelnauRings = 3;
+	// Port : au moins PortMinSeaFrac du disque du site en mer. Quai de QuayWidthM ; PortBands rues paralleles au rivage,
+	// tous les PortBandM.
+	UPROPERTY(EditAnywhere, Category = "Formes") float PortMinSeaFrac = 0.08f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float QuayWidthM = 8.f;
+	UPROPERTY(EditAnywhere, Category = "Formes") float PortBandM = 28.f;
+	UPROPERTY(EditAnywhere, Category = "Formes") int32 PortBands = 3;
+
 	// Identite des batiments (richesse, style, hauteur, echoppes...)
 	UPROPERTY(EditAnywhere, Category = "Settlement|Identite") FSettlementIdentityParams Identity;
 
@@ -345,7 +387,10 @@ struct FSettlementSite
 	float Score = 0.f;
 	float Defense = 0.f;
 	float Water = 0.f;
+	float Flat = 0.f;        // planeite au centre, 0..1 (phase 4 : les bastides veulent du plat)
+	float SeaFrac = 0.f;     // part du disque du site en mer (phase 4 : ports)
 	uint32 Seed = 0;
+	ETownForm Form = ETownForm::Organic;   // option D, phase 4
 };
 
 struct FRoadPath

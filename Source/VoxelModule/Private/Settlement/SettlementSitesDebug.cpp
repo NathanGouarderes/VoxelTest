@@ -53,6 +53,21 @@ namespace SettlementSitesDebug
 		}
 	}
 
+	// Forme du site (option D, phase 4), en clair.
+	const TCHAR* FormLabel(ETownForm F)
+	{
+		switch (F)
+		{
+		case ETownForm::Bastide:       return TEXT("bastide");
+		case ETownForm::Circulade:     return TEXT("circulade");
+		case ETownForm::StreetVillage: return TEXT("village-rue");
+		case ETownForm::Castelnau:     return TEXT("castelnau");
+		case ETownForm::Port:          return TEXT("port");
+		case ETownForm::CastleOnly:    return TEXT("chateau seul");
+		default:                       return TEXT("organique");
+		}
+	}
+
 	void ListSites(const TArray<FString>& Args, UWorld* World)
 	{
 		AChunckManager* M = World ? FindManager(World) : nullptr;
@@ -83,8 +98,8 @@ namespace SettlementSitesDebug
 			const double CX = S.CenterVox.X * VoxCm;
 			const double CY = S.CenterVox.Y * VoxCm;
 			const double DistM = FVector2D::Distance(FVector2D(CX, CY), FVector2D(Player.X, Player.Y)) / 100.0;
-			UE_LOG(LogTemp, Display, TEXT("SETTLEMENT SITES | #%-3d %-8s centre (%.0f, %.0f) m, rayon %.0f m, sol du plan %.1f m, sol du terrain %.1f m (ecart %+.1f m), a %.1f km, %d batiments"),
-				S.Id, TypeName(S.Type), CX / 100.0, CY / 100.0, S.RadiusVox * VoxCm / 100.0, S.GroundZ * VoxCm / 100.0,
+			UE_LOG(LogTemp, Display, TEXT("SETTLEMENT SITES | #%-3d %-8s %-12s centre (%.0f, %.0f) m, rayon %.0f m, sol du plan %.1f m, sol du terrain %.1f m (ecart %+.1f m), a %.1f km, %d batiments"),
+				S.Id, TypeName(S.Type), FormLabel(S.Form), CX / 100.0, CY / 100.0, S.RadiusVox * VoxCm / 100.0, S.GroundZ * VoxCm / 100.0,
 				TerrainVox * VoxCm / 100.0, (S.GroundZ - TerrainVox) * VoxCm / 100.0, DistM / 1000.0, CountBySite.FindRef(S.Id));
 		}
 	}

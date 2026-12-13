@@ -39,6 +39,8 @@ private:
 
 	void FindSites(const FSettlementGenInput& In, FSettlementPlan& Plan);
 	void BuildRoads(const FSettlementGenInput& In, FSettlementPlan& Plan);
+	// Option D, phase 4 : forme de chaque site (apres les routes : le village-rue en a besoin).
+	void AssignForms(const FSettlementGenInput& In, FSettlementPlan& Plan);
 	bool FindRoadPath(const FSettlementGenInput& In, const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntPoint>& OutPointsVox);
 	void BuildSite(const FSettlementGenInput& In, const FSettlementSite& Site, FSettlementPlan& Plan);
 
