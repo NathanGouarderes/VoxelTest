@@ -153,3 +153,20 @@ bool UWeatherClientComponent::SampleAt(const FVector& WorldCm, double GameSecond
 	Out = WeatherNet::LerpCell(Prev, Cur, T);
 	return true;
 }
+
+void UWeatherClientComponent::ClientLightning_Implementation(const FWeatherLightningNet& Strike)
+{
+	++ReceivedStrikes;
+	// File bornee : si le rendu ne lit pas (fenetre reduite, rendu coupe), on ne garde que les 16 derniers.
+	if (PendingStrikes.Num() >= 16)
+	{
+		PendingStrikes.RemoveAt(0);
+	}
+	PendingStrikes.Add(Strike);
+}
+
+void UWeatherClientComponent::TakeStrikes(TArray<FWeatherLightningNet>& Out)
+{
+	Out = MoveTemp(PendingStrikes);
+	PendingStrikes.Reset();
+}

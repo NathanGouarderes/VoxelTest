@@ -6,8 +6,10 @@
 #include "WeatherSubsystem.generated.h"
 
 class APlayerController;
+class FWorldMap;
 class UCanvas;
 class UWeatherClientComponent;
+struct FWeatherLightningNet;
 
 /** Ce que la vue de debug affiche (Weather.Debug, Weather.Map). */
 enum class EWeatherDebugField : uint8
@@ -60,6 +62,11 @@ public:
 	bool SpawnSystemAt(const FVector& WorldCm, bool bLow, float StrengthHPa, float RadiusKm, float LifeDays);
 	/** Debug (serveur) : relit les reglages et repart de l'heure actuelle. */
 	void Restart();
+	/**
+	 * Debug (serveur) : un eclair au point du monde (altitude du sol lue sur la carte), envoye aux joueurs proches
+	 * comme un vrai. Faux si la simulation ne tourne pas sur cette machine.
+	 */
+	bool StrikeAt(const FVector& WorldCm, bool bGround, uint8 Energy);
 
 	/** Le composant de meteo du joueur local (client comme serveur). Nul tant qu'il n'est pas arrive. */
 	UWeatherClientComponent* FindLocalClientComponent() const;
@@ -74,6 +81,8 @@ public:
 	int64 SentBytes = 0;
 	int32 SentSnapshots = 0;
 	double FirstSendRealSeconds = -1.0;
+	int32 StrikeCount = 0;        // eclairs decides
+	int64 StrikeSentBytes = 0;    // octets envoyes pour eux (tous joueurs)
 
 	static const TCHAR* FieldName(EWeatherDebugField F);
 	static bool ParseField(const FString& Name, EWeatherDebugField& Out);
@@ -92,11 +101,25 @@ private:
 	int32 MaxCatchUpSteps = 36;
 	FDelegateHandle DebugDrawHandle;
 
+	// Eclairs (phase 3) : tirage 4 fois par seconde dans les cellules d'orage proches d'un joueur.
+	TSharedPtr<const FWorldMap, ESPMode::ThreadSafe> WorldMap;   // pour l'altitude du sol au point d'impact
+	double LightningAccumSeconds = 0.0;
+	double LightningTokens = 0.0;   // seau a jetons : plafonne le nombre d'eclairs par seconde
+	FRandomStream LightningRng;
+
 	void TryStart();
 	/** Envoie a un joueur la fenetre autour de son pion (ou de sa camera). */
 	void SendTo(APlayerController* PC, UWeatherClientComponent* Comp);
 	void SendToAll(bool bOnlyNewcomers);
 	UWeatherClientComponent* EnsureComponent(APlayerController* PC, bool& bOutCreated);
+	/** Position qui compte pour un joueur : son pion, sinon sa camera. */
+	static FVector PlayerPoint(const APlayerController* PC);
+
+	void TickLightning(float DeltaSeconds);
+	/** Construit l'evenement d'un eclair au point du monde (cm) et l'envoie aux joueurs assez proches. */
+	void EmitStrike(double WorldXCm, double WorldYCm, bool bGround, uint8 Energy);
+	/** Altitude du sol (cm du monde) selon le relief de la carte ; 0 sans carte. */
+	int32 GroundZFromMap(double WorldXCm, double WorldYCm) const;
 
 	void DrawDebug(UCanvas* Canvas, APlayerController* PC);
 	void DrawLocalWindow(UCanvas* Canvas, APlayerController* PC);

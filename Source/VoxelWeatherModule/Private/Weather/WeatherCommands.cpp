@@ -5,10 +5,18 @@
 //   Weather.Spawn <low|high> [hPa] [rayon km] [jours] : pose une depression ou un anticyclone sur le joueur
 //   Weather.Bench [pas]                : temps d'un pas de simulation, sur une copie
 //   Weather.Restart                    : relit les reglages et repart de l'heure actuelle
+// Phase 3 (rendu) :
+//   Weather.Force <mm/h> [neige 0..1] [nuages 0..1] [orage 0..1] | off : impose une meteo a l'AFFICHAGE local
+//   Weather.Lightning [n=1] [ciel]     : n eclairs autour du joueur, decides par le serveur ("ciel" : dans le nuage)
+//   Weather.RenderInfo                 : etat du rendu (qualite, gouttes, humidite du sol, eclairs)
+//   Weather.RenderBench [images=120]   : temps GPU, rendu coupe puis qualites 0 a 3, sous un orage impose
+//   Weather.ShelterTest                : verifie la carte d'abri (sens de l'image, unite) contre des rayons
+//   Weather.Quality 0..3, Weather.Render 0|1 : variables de console (WeatherRenderSubsystem.cpp)
 // Champs : nuages, pluie, temperature, vent, pression, humidite, orages (ou cloud, rain, temp, wind, pressure, humidity, storm).
 
 #include "Weather/WeatherSubsystem.h"
 #include "Weather/WeatherClientComponent.h"
+#include "Weather/WeatherRenderSubsystem.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "VoxelWeatherModule.h"
 
@@ -187,5 +195,117 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherRestartCmd(
 			if (UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World))
 			{
 				Sub->Restart();
+			}
+		}));
+
+// ---------------------------------------------------------------------
+//  Phase 3 : rendu
+// ---------------------------------------------------------------------
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherForceCmd(
+	TEXT("Weather.Force"),
+	TEXT("Weather.Force <mm/h> [neige 0..1] [nuages 0..1] [orage 0..1] | off : impose une meteo a l'affichage de CETTE machine (rien n'est envoye)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World);
+			if (!Render)
+			{
+				return;
+			}
+			if (Args.Num() == 0 || Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+			{
+				Render->ClearForced();
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | affichage : retour a la meteo recue"));
+				return;
+			}
+			FWeatherCell C;
+			C.PrecipMmH = FMath::Max(FCString::Atof(*Args[0]), 0.0f);
+			C.Snow = Args.Num() > 1 ? FMath::Clamp(FCString::Atof(*Args[1]), 0.0f, 1.0f) : 0.0f;
+			C.Cloud = Args.Num() > 2 ? FMath::Clamp(FCString::Atof(*Args[2]), 0.0f, 1.0f) : (C.PrecipMmH > 0.0f ? 1.0f : 0.3f);
+			C.Storm = Args.Num() > 3 ? FMath::Clamp(FCString::Atof(*Args[3]), 0.0f, 1.0f) : 0.0f;
+			C.TempC = C.Snow > 0.5f ? -3.0f : 14.0f;
+			C.Humidity = 0.9f;
+			C.WindU = 5.0f;
+			C.WindV = 2.0f;
+			Render->SetForced(C);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | affichage impose : %.1f mm/h, neige %.0f %%, nuages %.0f %%, orage %.0f %% (Weather.Force off pour revenir)"),
+				C.PrecipMmH, C.Snow * 100.0f, C.Cloud * 100.0f, C.Storm * 100.0f);
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherLightningCmd(
+	TEXT("Weather.Lightning"),
+	TEXT("Weather.Lightning [n=1] [ciel] : n eclairs a 1-5 km du joueur, decides par le serveur et envoyes comme de vrais eclairs."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World);
+			const int32 Count = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 20) : 1;
+			const bool bGround = !(Args.Num() > 1 && Args[1].Equals(TEXT("ciel"), ESearchCase::IgnoreCase));
+			const FVector Where = WeatherCommands::PlayerLocation(World);
+			FRandomStream Rng((int32)(FPlatformTime::Cycles() & 0x7FFFFFFF));
+			for (int32 K = 0; K < Count; ++K)
+			{
+				// A 1-5 km, dans une direction au hasard : assez pres pour bien voir, assez loin pour voir le trace entier.
+				const float Angle = Rng.FRandRange(0.0f, 2.0f * PI);
+				const float Dist = Rng.FRandRange(100000.0f, 500000.0f);
+				const FVector P = Where + FVector(FMath::Cos(Angle) * Dist, FMath::Sin(Angle) * Dist, 0.0f);
+				if (!Sub || !Sub->StrikeAt(P, bGround, (uint8)Rng.RandRange(150, 255)))
+				{
+					UE_LOG(LogVoxelWeather, Warning, TEXT("METEO | Weather.Lightning : seulement sur la machine qui simule (serveur, solo)"));
+					return;
+				}
+			}
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | %d eclair(s) %s envoye(s) aux joueurs proches"), Count, bGround ? TEXT("au sol") : TEXT("dans le nuage"));
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherRenderInfoCmd(
+	TEXT("Weather.RenderInfo"),
+	TEXT("Etat du rendu de la meteo sur cette machine."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World);
+			const UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World);
+			if (!Render)
+			{
+				return;
+			}
+			Render->LogDiagnostics();
+			const FWeatherRenderStats& S = Render->GetStats();
+			if (S.bAssetsMissing)
+			{
+				UE_LOG(LogVoxelWeather, Warning, TEXT("METEO | rendu : materiaux absents (lancer -run=WeatherAssets)"));
+			}
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | rendu : qualite %d, materiau des nuages %s%s, %d gouttes dont %.0f %% affichees (neige %.0f %%), sol mouille a %.0f %%, %d envois de couverture, %d captures d'abri, %d eclairs dessines"),
+				S.Quality, S.bCloudMaterialApplied ? TEXT("en place") : TEXT("pas encore"), Render->IsForced() ? TEXT(" (meteo IMPOSEE)") : TEXT(""),
+				S.Drops, S.VisibleShare * 100.0f, S.SnowShare * 100.0f, S.Wetness * 100.0f, S.CoverageUploads, S.OcclusionCaptures, S.BoltsShown);
+			if (const UWeatherClientComponent* Comp = Sub ? Sub->FindLocalClientComponent() : nullptr)
+			{
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | rendu : %d eclairs recus du serveur"), Comp->GetReceivedStrikes());
+			}
+			if (Sub && Sub->IsSimulating())
+			{
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | serveur : %d eclairs decides, %.1f Ko envoyes pour eux"), Sub->StrikeCount, Sub->StrikeSentBytes / 1024.0);
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherRenderBenchCmd(
+	TEXT("Weather.RenderBench"),
+	TEXT("Weather.RenderBench [images=120] : temps GPU moyen, rendu coupe puis qualites 0 a 3, sous un orage impose. Resultat dans le log."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World))
+			{
+				Render->StartGpuBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 120);
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherShelterTestCmd(
+	TEXT("Weather.ShelterTest"),
+	TEXT("Verifie la carte d'abri contre des rayons tires vers le bas (qualite 2 ou 3, pluie affichee). Resultat dans le log."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World))
+			{
+				Render->RequestShelterTest();
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | test de l'abri : en attente d'une capture au-dessus du terrain"));
 			}
 		}));

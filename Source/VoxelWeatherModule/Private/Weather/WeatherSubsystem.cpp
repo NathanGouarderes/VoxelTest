@@ -149,6 +149,10 @@ void UWeatherSubsystem::TryStart()
 	AnchorXM = (double)Map->GetAnchorXVox() * Map->GetVoxelSizeCm() / 100.0;
 	AnchorYM = (double)Map->GetAnchorYVox() * Map->GetVoxelSizeCm() / 100.0;
 	bAnchorKnown = true;
+	WorldMap = Map;
+	// Graine des eclairs : celle du monde. Ils ne sont pas rejoues a l'identique (ils dependent du moment ou
+	// les joueurs sont la) ; c'est le serveur qui decide et les clients recoivent.
+	LightningRng.Initialize(Map->GetSeed() ^ 0x5EED);
 	SendRadiusCells = Settings->SendRadiusCells;
 	MaxCatchUpSteps = Settings->MaxCatchUpSteps;
 	Sim.StartAt(Clock->GetGameSeconds());
@@ -170,6 +174,7 @@ void UWeatherSubsystem::Restart()
 	bStarted = false;
 	bInitFailed = false;
 	Sim = FWeatherSim();
+	WorldMap.Reset();
 	TryStart();
 }
 
@@ -206,6 +211,147 @@ void UWeatherSubsystem::Tick(float DeltaTime)
 	{
 		SendToAll(true);    // seulement les joueurs qui viennent d'arriver
 	}
+	TickLightning(DeltaTime);
+}
+
+// =====================================================================
+//  Eclairs (serveur)
+// =====================================================================
+
+FVector UWeatherSubsystem::PlayerPoint(const APlayerController* PC)
+{
+	const APawn* Pawn = PC->GetPawn();
+	return Pawn ? Pawn->GetActorLocation() : PC->GetFocalLocation();
+}
+
+void UWeatherSubsystem::TickLightning(float DeltaSeconds)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Weather_Lightning);
+	// Tirage 4 fois par seconde : assez pour que les eclairs ne tombent pas "en rafale", sans parcourir les
+	// cellules a chaque image.
+	LightningAccumSeconds += DeltaSeconds;
+	if (LightningAccumSeconds < 0.25)
+	{
+		return;
+	}
+	const double Dt = LightningAccumSeconds;
+	LightningAccumSeconds = 0.0;
+	const UWeatherSettings* Settings = GetDefault<UWeatherSettings>();
+	if (Settings->LightningPerStormCellPerMinute <= 0.0f)
+	{
+		return;
+	}
+	// Seau a jetons : se remplit de LightningMaxPerSecond par seconde, garde au plus une seconde de reserve.
+	LightningTokens = FMath::Min(LightningTokens + Settings->LightningMaxPerSecond * Dt, (double)FMath::Max(Settings->LightningMaxPerSecond, 1.0f));
+
+	// Cellules a moins de LightningSendRadiusKm d'au moins un joueur, chacune une seule fois.
+	const int32 N = Sim.GetSize();
+	const double CellM = Sim.GetCellM();
+	const int32 R = FMath::CeilToInt(Settings->LightningSendRadiusKm * 1000.0 / CellM);
+	TSet<int32> Seen;
+	UWorld* World = GetWorld();
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		double XM = 0.0, YM = 0.0;
+		if (!PC || !WorldToDomainM(PlayerPoint(PC), XM, YM))
+		{
+			continue;
+		}
+		const FIntPoint C = Sim.CellAt(XM, YM);
+		for (int32 J = FMath::Max(C.Y - R, 0); J <= FMath::Min(C.Y + R, N - 1); ++J)
+		{
+			for (int32 I = FMath::Max(C.X - R, 0); I <= FMath::Min(C.X + R, N - 1); ++I)
+			{
+				bool bAlready = false;
+				Seen.Add(I + J * N, &bAlready);
+				if (bAlready)
+				{
+					continue;
+				}
+				const FWeatherCell& Cell = Sim.GetCell(I, J);
+				if (Cell.Storm <= 0.0f)
+				{
+					continue;
+				}
+				// Probabilite d'un eclair dans cette cellule pendant Dt : taux x force de l'orage x duree.
+				const double P = Cell.Storm * Settings->LightningPerStormCellPerMinute / 60.0 * Dt;
+				if (LightningRng.FRand() >= P || LightningTokens < 1.0)
+				{
+					continue;
+				}
+				LightningTokens -= 1.0;
+				// Point au hasard dans la cellule, en metres du domaine puis en cm du monde.
+				const double DXM = -Sim.GetDomainHalfM() + (I + LightningRng.FRand()) * CellM;
+				const double DYM = -Sim.GetDomainHalfM() + (J + LightningRng.FRand()) * CellM;
+				const FVector W = DomainMToWorld(DXM, DYM);
+				const bool bGround = LightningRng.FRand() < Settings->LightningGroundShare;
+				// Puissance : au hasard, plus forte dans un orage violent.
+				const uint8 Energy = (uint8)FMath::Clamp(FMath::RoundToInt((0.4f + 0.6f * LightningRng.FRand()) * (0.5f + 0.5f * Cell.Storm) * 255.0f), 1, 255);
+				EmitStrike(W.X, W.Y, bGround, Energy);
+			}
+		}
+	}
+}
+
+int32 UWeatherSubsystem::GroundZFromMap(double WorldXCm, double WorldYCm) const
+{
+	if (!WorldMap.IsValid())
+	{
+		return 0;
+	}
+	// Le relief lisse de la carte, sans le detail du generateur (collines, cretes) : a quelques metres pres.
+	// Le client vise ensuite le vrai terrain s'il est charge.
+	const int32 VoxelCm = WorldMap->GetVoxelSizeCm();
+	FWorldMapReliefSample Relief;
+	WorldMap->SampleRelief((int64)FMath::FloorToDouble(WorldXCm / VoxelCm), (int64)FMath::FloorToDouble(WorldYCm / VoxelCm), Relief);
+	return (int32)FMath::Clamp((double)Relief.HeightVox256 / 256.0 * VoxelCm, -2.0e9, 2.0e9);
+}
+
+void UWeatherSubsystem::EmitStrike(double WorldXCm, double WorldYCm, bool bGround, uint8 Energy)
+{
+	FWeatherLightningNet Net;
+	Net.GameSeconds = Sim.GetTime();
+	if (const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld()))
+	{
+		Net.GameSeconds = Clock->GetGameSeconds();
+	}
+	Net.XM = (int32)FMath::RoundToDouble(WorldXCm / 100.0);
+	Net.YM = (int32)FMath::RoundToDouble(WorldYCm / 100.0);
+	Net.GroundZCm = GroundZFromMap(WorldXCm, WorldYCm);
+	Net.Seed = (uint16)LightningRng.RandRange(0, 65535);
+	Net.Energy = Energy;
+	Net.Flags = bGround ? 1 : 0;
+	++StrikeCount;
+
+	const UWeatherSettings* Settings = GetDefault<UWeatherSettings>();
+	const double RadiusCm = Settings->LightningSendRadiusKm * 100000.0;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		UWeatherClientComponent* Comp = PC ? PC->FindComponentByClass<UWeatherClientComponent>() : nullptr;
+		if (!Comp || !Comp->bServerSentOnce)
+		{
+			continue;   // composant pas encore cree chez ce client
+		}
+		const FVector P = PlayerPoint(PC);
+		if (FVector2D(P.X - WorldXCm, P.Y - WorldYCm).SizeSquared() > RadiusCm * RadiusCm)
+		{
+			continue;
+		}
+		Comp->ClientLightning(Net);
+		StrikeSentBytes += 24;   // 8 (heure) + 3 x 4 (position) + 2 (graine) + 1 + 1, en-tete du RPC non compte
+	}
+}
+
+bool UWeatherSubsystem::StrikeAt(const FVector& WorldCm, bool bGround, uint8 Energy)
+{
+	if (!IsSimulating())
+	{
+		return false;
+	}
+	EmitStrike(WorldCm.X, WorldCm.Y, bGround, Energy);
+	return true;
 }
 
 UWeatherClientComponent* UWeatherSubsystem::EnsureComponent(APlayerController* PC, bool& bOutCreated)
@@ -252,10 +398,8 @@ void UWeatherSubsystem::SendToAll(bool bOnlyNewcomers)
 
 void UWeatherSubsystem::SendTo(APlayerController* PC, UWeatherClientComponent* Comp)
 {
-	const APawn* Pawn = PC->GetPawn();
-	const FVector Where = Pawn ? Pawn->GetActorLocation() : PC->GetFocalLocation();
 	double XM = 0.0, YM = 0.0;
-	if (!WorldToDomainM(Where, XM, YM))
+	if (!WorldToDomainM(PlayerPoint(PC), XM, YM))
 	{
 		return;
 	}

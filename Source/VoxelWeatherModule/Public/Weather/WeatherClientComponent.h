@@ -61,8 +61,46 @@ struct VOXELWEATHERMODULE_API FWeatherNetSnapshot
 };
 
 /**
+ * Un eclair, decide par le serveur : quelques octets (environ 24), jamais de geometrie. Chaque client en tire
+ * le meme trace (meme graine) et le dessine lui-meme.
+ */
+USTRUCT()
+struct VOXELWEATHERMODULE_API FWeatherLightningNet
+{
+	GENERATED_BODY()
+
+	/** Heure de jeu de l'eclair (le client le joue a reception ; l'heure sert au debug et aux phases suivantes). */
+	UPROPERTY()
+	double GameSeconds = 0.0;
+
+	/** Point d'impact (ou centre de la lueur), en METRES du monde Unreal. */
+	UPROPERTY()
+	int32 XM = 0;
+	UPROPERTY()
+	int32 YM = 0;
+
+	/** Altitude du sol au point d'impact selon la carte (cm du monde). Le client l'affine en visant le vrai terrain. */
+	UPROPERTY()
+	int32 GroundZCm = 0;
+
+	/** Graine du trace (zigzags, branches) et du scintillement. */
+	UPROPERTY()
+	uint16 Seed = 0;
+
+	/** Puissance 0..255 : eclat de la lumiere. */
+	UPROPERTY()
+	uint8 Energy = 0;
+
+	/** Bit 0 : l'eclair touche le sol (sinon il reste dans le nuage). */
+	UPROPERTY()
+	uint8 Flags = 0;
+
+	bool HitsGround() const { return (Flags & 1) != 0; }
+};
+
+/**
  * Pose par le SERVEUR sur chaque PlayerController (UWeatherSubsystem), repliquee vers son seul proprietaire.
- * Chez le client, c'est la seule source de meteo : le rendu (phase 3) et le brouillard (phase 4) la liront.
+ * Chez le client, c'est la seule source de meteo : le rendu (UWeatherRenderSubsystem, phase 3) la lit, le brouillard (phase 4) la lira.
  */
 UCLASS(ClassGroup = (Weather))
 class VOXELWEATHERMODULE_API UWeatherClientComponent : public UActorComponent
@@ -76,7 +114,19 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientReceiveWeather(const FWeatherNetSnapshot& Snapshot);
 
+	/**
+	 * Serveur -> proprietaire : un eclair a moins de LightningSendRadiusKm. Non fiable : un eclair perdu ne manque
+	 * a personne, et le renvoyer en retard (apres une perte) le montrerait au mauvais moment.
+	 */
+	UFUNCTION(Client, Unreliable)
+	void ClientLightning(const FWeatherLightningNet& Strike);
+
+	/** Rendu : prend les eclairs recus depuis le dernier appel (au plus 16 ; les plus vieux sont jetes). */
+	void TakeStrikes(TArray<FWeatherLightningNet>& Out);
+	int32 GetReceivedStrikes() const { return ReceivedStrikes; }
+
 	bool HasData() const { return Current.IsValid(); }
+	const FWeatherNetSnapshot& GetPrevious() const { return Previous; }
 	const FWeatherNetSnapshot& GetCurrent() const { return Current; }
 
 	/**
@@ -99,4 +149,6 @@ private:
 	FWeatherNetSnapshot Current;
 	int64 ReceivedBytes = 0;
 	int32 ReceivedCount = 0;
+	TArray<FWeatherLightningNet> PendingStrikes;
+	int32 ReceivedStrikes = 0;
 };
