@@ -133,6 +133,29 @@ struct VOXELWEATHERMODULE_API FWeatherSimParams
 	UPROPERTY(EditAnywhere, Category = "Pluie")
 	float SnowBelowC = 0.0f;
 
+	// ---- Saisons (phase 5) : neige au sol, sol, rivieres, glace, vegetation, cultures ----
+	/** Fonte de la neige (mm d'eau par degre au-dessus de 0 et par jour) : methode des degres-jours. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "0.5", ClampMax = "10"))
+	float SnowMeltMmPerCDay = 3.0f;
+	/** Eau que le sol peut retenir (mm) : au-dela, tout ruisselle vers les rivieres. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "20", ClampMax = "500"))
+	float SoilCapacityMm = 150.0f;
+	/** Temps (jours) que met l'eau ruisselee pour atteindre les rivieres : amortit et retarde les crues. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "1", ClampMax = "90"))
+	float RunoffDays = 12.0f;
+	/** Croissance de la glace (Stefan) : epaisseur^2 (cm^2) gagnee par degre-jour de gel. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "0.5", ClampMax = "30"))
+	float IceGrowthCm2PerCDay = 7.0f;
+	/** Degres-jours au-dessus de 5 C pour qu'une culture de cereale arrive a maturite. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "200", ClampMax = "4000"))
+	float CropGDD = 1100.0f;
+	/** Les semis se font au printemps quand la moyenne sur 10 jours depasse cette temperature (C). */
+	UPROPERTY(EditAnywhere, Category = "Saisons")
+	float CropSowT10 = 7.0f;
+	/** Au demarrage, le sol et la neige sont reconstitues en rejouant ce nombre de jours de climat moyen. */
+	UPROPERTY(EditAnywhere, Category = "Saisons", meta = (ClampMin = "0", ClampMax = "730"))
+	int32 SurfaceSpinUpDays = 330;
+
 	// ---- Orages ----
 	/** Temperature (C) a partir de laquelle l'air humide devient instable l'apres-midi. */
 	UPROPERTY(EditAnywhere, Category = "Orages")
@@ -159,7 +182,75 @@ struct FWeatherCell
 	float WindV = 0.0f;         // vent vers le nord (m/s)
 	float PressureHPa = 0.0f;   // ecart a la pression normale (hPa) : negatif dans une depression
 	float Lift = 0.0f;          // ascendance (sans unite, ~ -1 .. 2) : debug
+
+	// ---- Sol et saison (phase 5) : tenus par le modele de surface (WeatherSurface.cpp), envoyes aux clients ----
+	float SnowDepthCm = 0.0f;   // epaisseur du manteau neigeux au sol (cm)
+	float IceCm = 0.0f;         // epaisseur de glace sur les lacs de la cellule (cm)
+	float Green = 0.0f;         // vigueur de la vegetation 0 (dormante, seche) .. 1 (pleine saison)
+	float Autumn = 0.0f;        // jaunissement d'automne (ou de secheresse) 0 .. 1
 };
+
+/**
+ * Etat du sol, de l'eau et des cultures d'une cellule (phase 5). Sur le SERVEUR seulement (ce qui sert a
+ * l'affichage est recopie dans FWeatherCell). Unites : mm d'eau, cm, degres-jours, 0..1.
+ */
+struct FWeatherSurfaceCell
+{
+	float SnowWaterMm = 0.0f;   // neige au sol, en mm d'eau (equivalent en eau)
+	float SnowAgeDays = 0.0f;   // age moyen de la neige : elle se tasse en vieillissant
+	float Soil = 0.5f;          // remplissage du sol en eau 0 (sec) .. 1 (sature)
+	float RunoffStoreMm = 0.0f; // eau en route vers les rivieres (reservoir lineaire)
+	float FlowFactor = 1.0f;    // debit des rivieres / debit moyen de la cellule (crue > 2, etiage < 0,5)
+	float MeltMmDay = 0.0f;     // fonte de neige du moment (mm/jour)
+	float IceCm = 0.0f;
+	float T10 = 10.0f;          // temperature moyenne des 10 derniers jours (C)
+	float Green = 0.0f;
+	float Autumn = 0.0f;
+	// Cultures (une saison par an) :
+	uint8 CropStage = 0;        // 0 en jachere, 1 en croissance
+	float CropGDD = 0.0f;       // degres-jours au-dessus de 5 C depuis les semis
+	float CropDays = 0.0f;      // jours depuis les semis
+	float CropWaterSum = 0.0f;  // somme (eau suffisante x jours)
+	float CropDamage = 0.0f;    // gel, inondation, grele 0..1
+	float CropOutlook = 0.0f;   // recolte attendue si la saison continue ainsi 0..1,2 (1 = pleine recolte)
+	float LastYield = -1.0f;    // derniere recolte (0..1,2), -1 = aucune encore
+	int32 LastHarvestDay = -1;  // jour de jeu (depuis l'an 0) de la derniere recolte
+};
+
+/** Ce qui ne change pas dans une cellule, pour le modele de surface (tire de la carte du monde). */
+struct FWeatherSurfaceSite
+{
+	float ElevM = 100.0f;          // altitude moyenne du sol (m), 0 sur la mer
+	float Water = 0.0f;            // part d'eau (mer, lac) 0..1
+	float TMeanC = 10.0f;          // temperature moyenne annuelle (C)
+	float PrecipYearMm = 800.0f;   // pluie annuelle (mm)
+};
+
+/** La meteo d'un pas, entree du modele de surface. */
+struct FWeatherSurfaceInput
+{
+	float TempC = 10.0f;
+	float RainMm = 0.0f;   // pluie tombee pendant le pas (mm)
+	float SnowMm = 0.0f;   // neige tombee pendant le pas (mm d'eau)
+	float Cloud = 0.5f;
+	float Storm = 0.0f;
+	float DtDays = 1.0f;   // duree du pas (jours)
+	int32 SeasonDay = 0;   // jour de l'annee, decale de 182 jours dans l'hemisphere sud
+	int64 AbsDay = 0;      // jour de jeu depuis l'an 0
+};
+
+/**
+ * Le modele de surface d'une cellule (WeatherSurface.cpp), en fonction libre : FWeatherSim l'appelle pour
+ * chaque cellule, et les tests automatiques l'appellent seul, sans carte du monde.
+ */
+namespace WeatherSurface
+{
+	/** Un pas : neige, glace, sol, rivieres, vegetation, cultures. bOutHarvested : une recolte a eu lieu. */
+	VOXELWEATHERMODULE_API void StepCell(FWeatherSurfaceCell& S, const FWeatherSurfaceSite& Site, const FWeatherSimParams& Params,
+		const FWeatherSurfaceInput& In, bool& bOutHarvested);
+	/** Epaisseur de la neige au sol (cm) : equivalent en eau / densite, qui augmente avec l'age (tassement). */
+	VOXELWEATHERMODULE_API float SnowDepthCm(const FWeatherSurfaceCell& S);
+}
 
 /** Une depression (Strength < 0) ou un anticyclone (Strength > 0) a un instant donne. */
 struct FWeatherSystem
@@ -188,6 +279,7 @@ struct FWeatherStepStats
 	float RainingPct = 0.0f;    // part des cellules de TERRE ou il pleut ou neige (> 0,1 mm/h)
 	float MaxPrecipMmH = 0.0f;
 	int32 StormCells = 0;
+	double SurfaceMs = 0.0;     // phase 5 : part du pas passee dans le modele de surface
 };
 
 class VOXELWEATHERMODULE_API FWeatherSim
@@ -240,6 +332,17 @@ public:
 	float GetMapAnnualPrecipMm(int32 I, int32 J) const;
 	void ResetAccumulation();
 
+	/** Sol, neige, rivieres et cultures de la cellule (I, J), bornee (phase 5). */
+	const FWeatherSurfaceCell& GetSurface(int32 I, int32 J) const;
+	/**
+	 * Recoltes depuis le demarrage (cellules recoltees, somme des rendements), mise en route exclue. Le serveur
+	 * compare avec ses valeurs precedentes : plusieurs pas peuvent passer dans une seule image (rattrapage).
+	 */
+	int64 GetHarvestCellsTotal() const { return HarvestCellsTotal; }
+	double GetHarvestYieldTotal() const { return HarvestYieldTotal; }
+	/** Duree de la reconstitution du sol au demarrage (ms). */
+	double GetSurfaceSpinUpMs() const { return SurfaceSpinUpMs; }
+
 	/** Debug : ajoute un systeme pose a la main (centre XM, YM), vivant LifeDays a partir de maintenant. */
 	void AddForcedSystem(bool bLow, double XM, double YM, float StrengthHPa, float RadiusKm, float LifeDays);
 
@@ -271,6 +374,10 @@ private:
 	TArray<float> CloudPrev;  // nuages du pas precedent (amplitude jour-nuit)
 	TArray<FWeatherSystem> Systems;
 	TArray<FWeatherSystem> Forced;
+	TArray<FWeatherSurfaceCell> Surface;   // phase 5 : sol, neige, rivieres, glace, vegetation, cultures
+	int64 HarvestCellsTotal = 0;
+	double HarvestYieldTotal = 0.0;
+	double SurfaceSpinUpMs = 0.0;
 
 	// ---- Sorties du dernier pas ----
 	TArray<FWeatherCell> Cells;
@@ -282,6 +389,12 @@ private:
 	TArray<float> TNext;
 
 	void RebuildSystems(double GameSeconds);
+	/** Phase 5 : avance le sol et la saison d'un pas (apres la meteo du pas, qui en est l'entree). */
+	void StepSurface(double Now, double StepSeconds);
+	/** Phase 5 : reconstitue sol, neige, glace et cultures en rejouant SurfaceSpinUpDays jours de climat moyen. */
+	void SpinUpSurface(double GameSeconds);
+	/** Phase 5 : un pas du modele de surface pour une cellule (WeatherSurface::StepCell avec le site de la cellule). */
+	void StepSurfaceCell(int32 Idx, const FWeatherSurfaceInput& In, bool& bOutHarvested);
 	void SpawnSlot(int64 Hour, bool bLow, double GameSeconds);
 	float ClimateTemp(int32 Index, int32 DayOfYear, float HourOfDay, float Cloud) const;
 	float SampleBilinear(const TArray<float>& Field, double FX, double FY, float Outside, bool& bOutside) const;

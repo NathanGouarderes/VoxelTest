@@ -23,7 +23,7 @@ public:
 
 	/**
 	 * Rayon (en cellules) de la fenetre envoyee a chaque joueur. 13 cellules de 4 km = 52 km : la distance
-	 * d'affichage visee. 27 x 27 cellules x 8 octets = 5,8 Ko a chaque pas de simulation.
+	 * d'affichage visee. 27 x 27 cellules x 12 octets = 8,7 Ko a chaque pas de simulation.
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Reseau", meta = (ClampMin = "1", ClampMax = "40"))
 	int32 SendRadiusCells = 13;

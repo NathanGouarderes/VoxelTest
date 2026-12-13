@@ -2,7 +2,7 @@
 #include "VoxelWeatherModule.h"
 
 // =====================================================================
-//  Compression d'une cellule : 8 octets
+//  Compression d'une cellule : 12 octets
 //    0 temperature  : (T + 64) x 2            -> -64 .. +63,5 C, pas de 0,5 C
 //    1 humidite     : x 255
 //    2 nuages       : x 255
@@ -11,6 +11,11 @@
 //    5 vent est     : signe, x 3,5            -> +-36 m/s, pas de 0,3 m/s
 //    6 vent nord    : idem
 //    7 pression     : signe, x 2              -> +-63 hPa, pas de 0,5 hPa
+//  Phase 5 (sol et saison), 4 octets de plus :
+//    8 neige au sol : racine(cm / 400) x 255   -> 0 .. 4 m ; fine pres de zero (1 cm = code 13)
+//    9 glace        : cm                       -> 0 .. 255 cm
+//   10 vegetation   : x 255
+//   11 automne      : x 255
 // =====================================================================
 namespace WeatherNet
 {
@@ -38,6 +43,10 @@ namespace WeatherNet
 		Out[5] = ToSigned(C.WindU, 3.5f);
 		Out[6] = ToSigned(C.WindV, 3.5f);
 		Out[7] = ToSigned(C.PressureHPa, 2.0f);
+		Out[8] = ToByte(FMath::Sqrt(FMath::Max(C.SnowDepthCm, 0.0f) / 400.0f), 255.0f, 0.0f);
+		Out[9] = ToByte(C.IceCm, 1.0f, 0.0f);
+		Out[10] = ToByte(C.Green, 255.0f, 0.0f);
+		Out[11] = ToByte(C.Autumn, 255.0f, 0.0f);
 	}
 
 	FWeatherCell DecodeCell(const uint8* In)
@@ -53,6 +62,11 @@ namespace WeatherNet
 		C.WindU = (int8)In[5] / 3.5f;
 		C.WindV = (int8)In[6] / 3.5f;
 		C.PressureHPa = (int8)In[7] / 2.0f;
+		const float S = In[8] / 255.0f;
+		C.SnowDepthCm = S * S * 400.0f;
+		C.IceCm = (float)In[9];
+		C.Green = In[10] / 255.0f;
+		C.Autumn = In[11] / 255.0f;
 		return C;
 	}
 
@@ -70,6 +84,10 @@ namespace WeatherNet
 		R.WindV = FMath::Lerp(A.WindV, B.WindV, T);
 		R.PressureHPa = FMath::Lerp(A.PressureHPa, B.PressureHPa, T);
 		R.Lift = FMath::Lerp(A.Lift, B.Lift, T);
+		R.SnowDepthCm = FMath::Lerp(A.SnowDepthCm, B.SnowDepthCm, T);
+		R.IceCm = FMath::Lerp(A.IceCm, B.IceCm, T);
+		R.Green = FMath::Lerp(A.Green, B.Green, T);
+		R.Autumn = FMath::Lerp(A.Autumn, B.Autumn, T);
 		return R;
 	}
 }

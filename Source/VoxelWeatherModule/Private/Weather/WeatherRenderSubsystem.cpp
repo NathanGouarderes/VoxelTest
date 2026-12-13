@@ -28,7 +28,10 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "MaterialShared.h"
+#include "Engine/Engine.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "RHIShaderPlatform.h"
 #include "Misc/App.h"
 #include "ProceduralMeshComponent.h"
@@ -99,6 +102,13 @@ namespace WeatherRenderDetail
 	constexpr double OcclusionHalfCm = 2000.0;
 	constexpr double WetHalfCm = 8000.0;
 	constexpr double WetHalfDepthCm = 5000.0;
+	/**
+	 * Decal de neige (phase 5) : bien plus grand que le mouille, la neige se voit de loin. 300 m de rayon, et
+	 * 300 m de haut de part et d'autre de la camera (en montagne, la pente descend vite). Au-dela, c'est aux
+	 * materiaux du terrain de lire MPC_WeatherSeason.
+	 */
+	constexpr double SnowHalfCm = 30000.0;
+	constexpr double SnowHalfDepthCm = 30000.0;
 	/** Hauteur de la capture d'abri au-dessus de la camera (cm) : au-dessus du haut de la boite de pluie. */
 	constexpr double OcclusionAboveCm = 3000.0;
 }
@@ -128,6 +138,55 @@ void UWeatherRenderSubsystem::Deinitialize()
 // =====================================================================
 //  Mise en place
 // =====================================================================
+
+/** Phase 5 : neige au sol autour de la camera, et collection de parametres de saison pour les autres materiaux. */
+void UWeatherRenderSubsystem::UpdateSnowAndSeason(const FWeatherCell& Here, const FVector& CameraCm, float DeltaTime)
+{
+	// L'epaisseur recue change par paliers (un etat toutes les 25 s, deja interpole) : on la suit en ~5 s
+	// pour lisser les petits sauts. Imposee (debug) : tout de suite.
+	SnowDepthCm = bForced ? Here.SnowDepthCm : SnowDepthCm + (Here.SnowDepthCm - SnowDepthCm) * FMath::Min(DeltaTime / 5.0f, 1.0f);
+	Stats.SnowDepthCm = SnowDepthCm;
+
+	if (SnowDecal && SnowMID)
+	{
+		const bool bShow = SnowDepthCm > 0.3f;
+		if (SnowDecal->IsVisible() != bShow)
+		{
+			SnowDecal->SetVisibility(bShow);
+		}
+		if (bShow)
+		{
+			SnowDecal->SetWorldLocation(CameraCm);
+			const bool bShelter = bOcclusionValid && OcclusionTarget;
+			SnowMID->SetVectorParameterValue(WeatherRender::SnowParams,
+				FLinearColor(SnowDepthCm, (float)WeatherRenderDetail::SnowHalfCm, bShelter ? 1.0f : 0.0f, (float)WeatherRenderDetail::OcclusionHalfCm));
+			// Plaques fixes dans le monde : position de la camera modulo 100 m (la periode du bruit), calculee en double.
+			const double Period = 10000.0;
+			SnowMID->SetVectorParameterValue(WeatherRender::SnowNoiseOffset, FLinearColor(
+				(float)WeatherRenderDetail::Wrap(CameraCm.X, Period), (float)WeatherRenderDetail::Wrap(CameraCm.Y, Period), 0.0f, 0.0f));
+			if (bShelter)
+			{
+				SnowMID->SetTextureParameterValue(WeatherRender::OcclusionMap, OcclusionTarget);
+				const FVector Rel = OcclusionCenterCm - CameraCm;
+				SnowMID->SetVectorParameterValue(WeatherRender::OcclusionCenter, FLinearColor((float)Rel.X, (float)Rel.Y, (float)Rel.Z, 0.0f));
+			}
+		}
+	}
+
+	// Collection de saison : n'importe quel materiau du projet peut la lire (terrain, feuillage, eau).
+	if (SeasonCollection)
+	{
+		if (UMaterialParameterCollectionInstance* Inst = GetWorld()->GetParameterCollectionInstance(SeasonCollection))
+		{
+			Inst->SetScalarParameterValue(WeatherRender::SeasonSnowDepth, SnowDepthCm);
+			Inst->SetScalarParameterValue(WeatherRender::SeasonSnowCover, FMath::Clamp(SnowDepthCm / 8.0f, 0.0f, 1.0f));
+			Inst->SetScalarParameterValue(WeatherRender::SeasonGreen, Here.Green);
+			Inst->SetScalarParameterValue(WeatherRender::SeasonAutumn, Here.Autumn);
+			Inst->SetScalarParameterValue(WeatherRender::SeasonIce, Here.IceCm);
+			Inst->SetScalarParameterValue(WeatherRender::SeasonWetness, Wetness);
+		}
+	}
+}
 
 bool UWeatherRenderSubsystem::TrySetup(UWorld* World)
 {
@@ -227,6 +286,30 @@ bool UWeatherRenderSubsystem::TrySetup(UWorld* World)
 	WetDecal->SetupAttachment(Root);
 	WetDecal->RegisterComponent();
 	WetDecal->SetVisibility(false);
+
+	// --- Phase 5 : neige au sol (decal, comme le mouille, mais dessine apres lui) et parametres de saison ---
+	// Facultatifs : sans eux (commandlet pas relance), la meteo des phases precedentes marche quand meme.
+	if (UMaterialInterface* SnowMat = LoadObject<UMaterialInterface>(nullptr, SnowDecalMaterialPath))
+	{
+		SnowMID = UMaterialInstanceDynamic::Create(SnowMat, this);
+		SnowDecal = NewObject<UDecalComponent>(Host, TEXT("WeatherSnow"));
+		SnowDecal->SetUsingAbsoluteLocation(true);
+		SnowDecal->SetUsingAbsoluteRotation(true);
+		SnowDecal->SetWorldRotation(FRotator(-90.0f, 0.0f, 0.0f));
+		SnowDecal->DecalSize = FVector(WeatherRenderDetail::SnowHalfDepthCm, WeatherRenderDetail::SnowHalfCm, WeatherRenderDetail::SnowHalfCm);
+		SnowDecal->SetDecalMaterial(SnowMID);
+		SnowDecal->SetSortOrder(1);         // apres le sol mouille : la neige le recouvre
+		SnowDecal->SetFadeScreenSize(0.0f);
+		SnowDecal->SetupAttachment(Root);
+		SnowDecal->RegisterComponent();
+		SnowDecal->SetVisibility(false);
+	}
+	else
+	{
+		UE_LOG(LogVoxelWeather, Warning, TEXT("METEO | rendu : M_WeatherSnowDecal absent, pas de neige au sol (relancer -run=WeatherAssets)"));
+	}
+	SeasonCollection = LoadObject<UMaterialParameterCollection>(nullptr, SeasonCollectionPath);
+	Stats.bSeasonCollection = SeasonCollection != nullptr;
 
 	// --- Abri : capture de profondeur vue du dessus ---
 	OcclusionCapture = NewObject<USceneCaptureComponent2D>(Host, TEXT("WeatherShelter"));
@@ -384,6 +467,10 @@ void UWeatherRenderSubsystem::SetRenderOn(bool bOn)
 		{
 			WetDecal->SetVisibility(false);
 		}
+		if (SnowDecal)
+		{
+			SnowDecal->SetVisibility(false);
+		}
 		for (FWeatherBoltSlot& Slot : Bolts)
 		{
 			Slot.StartRealSeconds = -1.0;
@@ -427,6 +514,7 @@ void UWeatherRenderSubsystem::Tick(float DeltaTime)
 		}
 	}
 	TickBench();
+	TickSeasonBench();
 
 	const bool bWantOn = Settings->bRenderEnabled && CVarWeatherRender.GetValueOnGameThread() != 0;
 	if (bWantOn != bRenderOn)
@@ -475,6 +563,7 @@ void UWeatherRenderSubsystem::Tick(float DeltaTime)
 	UpdateOcclusion(Camera, ViewPawn);
 	UpdatePrecipitation(Here, Camera, DeltaTime, SkyLux);
 	UpdateWetness(Here, Camera, DeltaTime);
+	UpdateSnowAndSeason(Here, Camera, DeltaTime);
 
 	// Eclairs recus du serveur.
 	if (Comp)
@@ -1042,6 +1131,97 @@ void UWeatherRenderSubsystem::ClearForced()
 {
 	bForced = false;
 	LastCoverageRealSeconds = -1.0;
+}
+
+void UWeatherRenderSubsystem::ForceSeasonBenchCell(float SnowCm)
+{
+	FWeatherCell C;
+	C.TempC = -2.0f;
+	C.Humidity = 0.6f;
+	C.Cloud = 0.2f;
+	C.WindU = 2.0f;
+	C.SnowDepthCm = SnowCm;
+	C.Green = 0.1f;
+	C.Autumn = 0.6f;
+	SetForced(C);
+}
+
+void UWeatherRenderSubsystem::StartSeasonBench(int32 FramesPerConfig)
+{
+	if (SeasonBenchConfig >= 0 || BenchConfig >= 0)
+	{
+		return;   // un banc a la fois
+	}
+	SeasonBenchFrames = FMath::Clamp(FramesPerConfig, 30, 2000);
+	SeasonBenchConfig = 0;
+	SeasonBenchFrame = 0;
+	SeasonBenchAccumMs = 0.0;
+	SeasonBenchResults.Reset();
+	// 30 s pour que le terrain se charge autour de la camera (sinon la scene change pendant la mesure).
+	SeasonBenchStartRealSeconds = GetWorld()->GetRealTimeSeconds() + 30.0;
+	ForceSeasonBenchCell(0.0f);
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc de la neige au sol : debut dans 30 s, %d images par reglage"), SeasonBenchFrames);
+}
+
+void UWeatherRenderSubsystem::TickSeasonBench()
+{
+	if (SeasonBenchConfig < 0 || GetWorld()->GetRealTimeSeconds() < SeasonBenchStartRealSeconds)
+	{
+		return;
+	}
+	if (SeasonBenchConfig == 0 && SeasonBenchFrame == 0)
+	{
+		// Le materiau de la neige doit etre compile, sinon on mesurerait un decal vide.
+		const UMaterialInterface* M = SnowMID ? SnowMID->GetMaterial() : nullptr;
+		const FMaterialResource* Res = M ? M->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
+		if (!M)
+		{
+			UE_LOG(LogVoxelWeather, Warning, TEXT("METEO | banc de la neige au sol : M_WeatherSnowDecal absent"));
+			SeasonBenchConfig = -1;
+			ClearForced();
+			return;
+		}
+		if (Res && !Res->IsCompilationFinished())
+		{
+			SeasonBenchStartRealSeconds = GetWorld()->GetRealTimeSeconds() + 2.0;
+			return;
+		}
+	}
+	// 30 images d'attente apres chaque changement, puis mesure ; capture au milieu de la mesure.
+	++SeasonBenchFrame;
+	if (SeasonBenchFrame > 30)
+	{
+		SeasonBenchAccumMs += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+	}
+	if (SeasonBenchFrame == 30 + SeasonBenchFrames / 2)
+	{
+		static const TCHAR* Names[4] = { TEXT("SeasonBench_sec1"), TEXT("SeasonBench_neige30"), TEXT("SeasonBench_neige4"), TEXT("SeasonBench_sec2") };
+		FScreenshotRequest::RequestScreenshot(Names[SeasonBenchConfig], false, false);
+	}
+	if (SeasonBenchFrame < 30 + SeasonBenchFrames)
+	{
+		return;
+	}
+	SeasonBenchResults.Add(SeasonBenchAccumMs / SeasonBenchFrames);
+	++SeasonBenchConfig;
+	SeasonBenchFrame = 0;
+	SeasonBenchAccumMs = 0.0;
+	static const float Snow[4] = { 0.0f, 30.0f, 4.0f, 0.0f };
+	if (SeasonBenchConfig <= 3)
+	{
+		ForceSeasonBenchCell(Snow[SeasonBenchConfig]);
+		return;
+	}
+	const double Base = 0.5 * (SeasonBenchResults[0] + SeasonBenchResults[3]);
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc de la neige au sol : sans neige %.2f ms au debut, %.2f ms a la fin%s"),
+		SeasonBenchResults[0], SeasonBenchResults[3], FMath::Abs(SeasonBenchResults[0] - SeasonBenchResults[3]) > 0.1 * Base ? TEXT(" -> SCENE INSTABLE, ecarts peu fiables") : TEXT(""));
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc de la neige au sol :   30 cm (couverture pleine) : %.2f ms, soit %+.2f ms"), SeasonBenchResults[1], SeasonBenchResults[1] - Base);
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc de la neige au sol :   4 cm (plaques) : %.2f ms, soit %+.2f ms"), SeasonBenchResults[2], SeasonBenchResults[2] - Base);
+	SeasonBenchConfig = -1;
+	ClearForced();
+	// Sur la machine qui simule, l'etat des saisons au joueur et le cout du modele, dans le meme log.
+	GEngine->Exec(GetWorld(), TEXT("Weather.Season"));
+	GEngine->Exec(GetWorld(), TEXT("Weather.Bench 50"));
 }
 
 void UWeatherRenderSubsystem::StartGpuBench(int32 FramesPerConfig)

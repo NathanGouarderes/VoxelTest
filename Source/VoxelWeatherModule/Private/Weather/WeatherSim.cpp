@@ -117,6 +117,7 @@ bool FWeatherSim::Init(const FWorldMap& Map, const FWeatherSimParams& InParams, 
 		A->SetNumZeroed(Num);
 	}
 	Cells.SetNum(Num);
+	Surface.SetNum(Num);
 
 	const int32 KM = CellMInt / MP.MacroCellM;           // echantillons macro par cellule et par axe
 	const int32 KR = CellMInt / MP.ReliefCellM;          // echantillons de relief par cellule et par axe
@@ -362,6 +363,11 @@ void FWeatherSim::StartAt(double GameSeconds)
 		Cells[Idx].WindU = WindU0[Idx];
 		Cells[Idx].WindV = WindV0[Idx];
 	}
+	// Phase 5 : le sol, la neige, la glace et les cultures ont une memoire de plusieurs mois. On les reconstitue
+	// en rejouant le climat moyen des mois passes (sans meteo), puis la mise en route ci-dessous les fait vivre.
+	const double TSpin = FPlatformTime::Seconds();
+	SpinUpSurface(Start);
+	SurfaceSpinUpMs = (FPlatformTime::Seconds() - TSpin) * 1000.0;
 	LastTime = Start;
 	// Mise en route a pas de 30 min (le transport est stable a tout pas : il remonte le vent, voir Step).
 	while (LastTime < Target - 1.0)
@@ -637,6 +643,11 @@ void FWeatherSim::Step(double StepSeconds)
 			}
 		});
 
+	// 2b) Phase 5 : le sol et la saison suivent la meteo de ce pas (neige, fonte, sol, rivieres, glace, cultures).
+	const double TSurf = FPlatformTime::Seconds();
+	StepSurface(Now, StepSeconds);
+	const double SurfaceMs = (FPlatformTime::Seconds() - TSurf) * 1000.0;
+
 	// 3) Statistiques (sequentiel, ordre fixe).
 	double SumCloud = 0.0;
 	int32 Land = 0, Raining = 0, Storms = 0;
@@ -655,6 +666,7 @@ void FWeatherSim::Step(double StepSeconds)
 	}
 	LastTime = Now;
 	Stats.Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+	Stats.SurfaceMs = SurfaceMs;
 	Stats.Systems = Systems.Num();
 	Stats.MeanCloud = (float)(SumCloud / (N * N));
 	Stats.RainingPct = Land > 0 ? 100.0f * Raining / Land : 0.0f;

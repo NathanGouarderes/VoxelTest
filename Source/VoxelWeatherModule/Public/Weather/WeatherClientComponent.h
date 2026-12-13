@@ -6,7 +6,8 @@
 #include "WeatherClientComponent.generated.h"
 
 // =====================================================================
-//  Ce qu'un joueur recoit de la meteo : une FENETRE de cellules autour de lui, compressee a 8 octets par cellule.
+//  Ce qu'un joueur recoit de la meteo : une FENETRE de cellules autour de lui, compressee a 12 octets par cellule
+//  (8 pour l'air, 4 pour le sol et la saison depuis la phase 5).
 //  Le serveur l'envoie a chaque pas de simulation (toutes les 10 minutes de jeu = 25 s reelles a la vitesse 24).
 //  Le client garde les deux dernieres et interpole entre elles : le temps change en douceur, sans a-coup.
 // =====================================================================
@@ -14,7 +15,7 @@
 /** Octets par cellule dans FWeatherNetSnapshot::Bytes. */
 namespace WeatherNet
 {
-	constexpr int32 BytesPerCell = 8;
+	constexpr int32 BytesPerCell = 12;
 
 	/** Compresse une cellule (precision : 0,5 C, 1/255, ~0,3 m/s, 0,5 hPa ; pluie sur une echelle en racine). */
 	VOXELWEATHERMODULE_API void EncodeCell(const FWeatherCell& C, uint8* Out);

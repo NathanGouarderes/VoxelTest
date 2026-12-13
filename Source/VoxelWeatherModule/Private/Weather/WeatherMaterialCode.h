@@ -190,6 +190,69 @@ return A;
 )HLSL");
 
 	// -----------------------------------------------------------------
+	//  Neige au sol (phase 5) : opacite du decal. Entrees : PPos (position relative a la camera, cm),
+	//  Snow (x epaisseur cm, y rayon du decal cm, z abri actif, w demi-cote de l'abri cm), NoiseOff (xy camera
+	//  modulo 100 m), OccCenter, Occ (carte d'abri, comme la pluie).
+	//  La neige ne tient que sur les faces tournees vers le ciel : la normale vient des derivees de la position
+	//  a l'ecran (les voxels ont des faces planes, elle est donc exacte) ; un decal ne lit pas la normale du sol.
+	//  Sous 8 cm, elle fait des plaques : bruit de valeur de 1 m (et 25 cm), qui se repete tous les 100 m pour
+	//  rester precis en float loin de l'origine.
+	// -----------------------------------------------------------------
+	inline const TCHAR* const SnowDecal = TEXT(R"HLSL(
+float3 Nrm = normalize(cross(ddx(PPos), ddy(PPos)));
+if (dot(Nrm, -PPos) < 0.0)
+{
+	Nrm = -Nrm;   // tournee vers la camera
+}
+float Up = saturate((Nrm.z - 0.55) / 0.3);
+float A = Up * saturate((Snow.y - length(PPos.xy)) / (0.4 * Snow.y));
+if (A <= 0.0)
+{
+	return 0.0;
+}
+// Bruit de valeur periodique : cellule I (entiers), periode Per cellules.
+float Noise = 0.0;
+float Scale = 100.0;
+float Weight = 0.65;
+float Per = 100.0;
+for (int Oct = 0; Oct < 2; ++Oct)
+{
+	float2 P = (PPos.xy + NoiseOff.xy) / Scale;
+	float2 I = floor(P);
+	float2 F = P - I;
+	F = F * F * (3.0 - 2.0 * F);
+	float4 C = float4(I, I + 1.0);
+	C = C - Per * floor(C / Per);
+	float H00 = frac(sin(dot(C.xy, float2(12.9898, 78.233))) * 43758.5453);
+	float H10 = frac(sin(dot(C.zy, float2(12.9898, 78.233))) * 43758.5453);
+	float H01 = frac(sin(dot(C.xw, float2(12.9898, 78.233))) * 43758.5453);
+	float H11 = frac(sin(dot(C.zw, float2(12.9898, 78.233))) * 43758.5453);
+	Noise += Weight * lerp(lerp(H00, H10, F.x), lerp(H01, H11, F.x), F.y);
+	Scale *= 0.25;
+	Per *= 4.0;
+	Weight = 0.35;
+}
+// Couverture : pleine des 8 cm ; en dessous, les plaques grandissent avec l'epaisseur.
+float Cover = saturate(Snow.x / 8.0);
+A *= Cover >= 1.0 ? 1.0 : saturate((Cover * 1.2 - Noise) * 6.0);
+if (A > 0.0 && Snow.z > 0.5)
+{
+	// Sous un toit : pas de neige (meme lecture que la pluie et le sol mouille).
+	float2 D = (PPos.xy - OccCenter.xy) / (2.0 * Snow.w);
+	float2 OccUV = float2(0.5 + D.y, 0.5 - D.x);
+	if (all(OccUV > 0.0) && all(OccUV < 1.0))
+	{
+		float Depth = Texture2DSampleLevel(Occ, OccSampler, OccUV, 0.0).r;
+		if (PPos.z < OccCenter.z - Depth - 30.0)
+		{
+			A = 0.0;
+		}
+	}
+}
+return A;
+)HLSL");
+
+	// -----------------------------------------------------------------
 	//  Eclair : couleur emise. Entrees : VC (couleur des sommets : a = 1 tronc, 0,45 branche),
 	//  Bolt (rgb couleur, a intensite). Sortie : couleur emise (materiau additif, sans eclairage).
 	// -----------------------------------------------------------------

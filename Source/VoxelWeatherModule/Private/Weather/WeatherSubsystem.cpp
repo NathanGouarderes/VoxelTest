@@ -17,11 +17,57 @@
 
 namespace WeatherDebugDraw
 {
-	/** Couleur d'une cellule pour le champ F. */
-	FLinearColor CellColor(const FWeatherCell& C, EWeatherDebugField F)
+	/**
+	 * Couleur d'une cellule pour le champ F. Surface : l'etat du sol (serveur seulement, nul cote client) ;
+	 * sans lui, les champs sol, debit et recolte sont noirs.
+	 */
+	FLinearColor CellColor(const FWeatherCell& C, EWeatherDebugField F, const FWeatherSurfaceCell* Surface = nullptr)
 	{
 		switch (F)
 		{
+		case EWeatherDebugField::SnowGround:
+		{
+			// Racine : 2 cm se voient, 1 m sature. Brun sans neige.
+			const float S = FMath::Clamp(FMath::Sqrt(C.SnowDepthCm / 100.0f), 0.0f, 1.0f);
+			return C.SnowDepthCm > 0.5f ? FMath::Lerp(FLinearColor(0.45f, 0.55f, 0.75f), FLinearColor(1.0f, 1.0f, 1.0f), S) : FLinearColor(0.25f, 0.2f, 0.12f);
+		}
+		case EWeatherDebugField::Ice:
+			return C.IceCm > 0.5f ? FMath::Lerp(FLinearColor(0.5f, 0.8f, 1.0f), FLinearColor(1.0f, 1.0f, 1.0f), FMath::Clamp(C.IceCm / 50.0f, 0.0f, 1.0f))
+				: FLinearColor(0.08f, 0.08f, 0.08f);
+		case EWeatherDebugField::Vegetation:
+		{
+			// Vert vif en pleine saison, jaune-orange a l'automne, brun l'hiver.
+			const FLinearColor Live = FMath::Lerp(FLinearColor(0.1f, 0.7f, 0.15f), FLinearColor(0.9f, 0.6f, 0.1f), C.Autumn);
+			return FMath::Lerp(FLinearColor(0.35f, 0.25f, 0.15f), Live, C.Green);
+		}
+		case EWeatherDebugField::Soil:
+			return Surface ? FMath::Lerp(FLinearColor(0.75f, 0.55f, 0.25f), FLinearColor(0.1f, 0.3f, 0.9f), Surface->Soil) : FLinearColor::Black;
+		case EWeatherDebugField::Flow:
+		{
+			// Debit / debit moyen, en echelle logarithmique : rouge = etiage (1/4), gris = normal, bleu = crue (x4 et plus).
+			if (!Surface)
+			{
+				return FLinearColor::Black;
+			}
+			const float L = FMath::Clamp(FMath::Loge(FMath::Max(Surface->FlowFactor, 0.01f)) / FMath::Loge(4.0f), -1.0f, 1.0f);
+			return L < 0.0f ? FMath::Lerp(FLinearColor(0.4f, 0.4f, 0.4f), FLinearColor(0.9f, 0.2f, 0.1f), -L)
+				: FMath::Lerp(FLinearColor(0.4f, 0.4f, 0.4f), FLinearColor(0.1f, 0.3f, 1.0f), L);
+		}
+		case EWeatherDebugField::Crop:
+		{
+			// Cultures en cours : rendement attendu (rouge = perdu, vert = plein). Jachere : derniere recolte, en sombre.
+			if (!Surface)
+			{
+				return FLinearColor::Black;
+			}
+			const float Y = Surface->CropStage == 1 ? Surface->CropOutlook : Surface->LastYield;
+			if (Y < 0.0f)
+			{
+				return FLinearColor(0.08f, 0.08f, 0.08f);
+			}
+			const FLinearColor Col = FMath::Lerp(FLinearColor(0.9f, 0.1f, 0.05f), FLinearColor(0.2f, 0.85f, 0.2f), FMath::Clamp(Y, 0.0f, 1.0f));
+			return Surface->CropStage == 1 ? Col : Col * 0.45f;
+		}
 		case EWeatherDebugField::Cloud:
 			return FMath::Lerp(FLinearColor(0.05f, 0.1f, 0.3f), FLinearColor(0.95f, 0.95f, 0.95f), C.Cloud);
 		case EWeatherDebugField::Rain:
@@ -157,12 +203,16 @@ void UWeatherSubsystem::TryStart()
 	MaxCatchUpSteps = Settings->MaxCatchUpSteps;
 	Sim.StartAt(Clock->GetGameSeconds());
 	bStarted = true;
+	LoggedHarvestCells = Sim.GetHarvestCellsTotal();
+	LoggedHarvestYield = Sim.GetHarvestYieldTotal();
 
 	const FWeatherStepStats& S = Sim.GetLastStats();
 	UE_LOG(LogVoxelWeather, Display,
 		TEXT("METEO | simulation demarree : grille %d x %d de %d km, pas de %d min de jeu | preparation %.0f ms, mise en route (%d h) %.0f ms | %d systemes, nuages %.0f %%, pluie sur %.0f %% des terres"),
 		Sim.GetSize(), Sim.GetSize(), Settings->Sim.CellKm, Settings->Sim.StepGameMinutes, (T1 - T0) * 1000.0,
 		Settings->Sim.SpinUpGameHours, (FPlatformTime::Seconds() - T1) * 1000.0, S.Systems, S.MeanCloud * 100.0f, S.RainingPct);
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison reconstituee (%d jours de climat moyen) en %.0f ms"),
+		Settings->Sim.SurfaceSpinUpDays, Sim.GetSurfaceSpinUpMs());
 }
 
 void UWeatherSubsystem::Restart()
@@ -206,12 +256,35 @@ void UWeatherSubsystem::Tick(float DeltaTime)
 		TotalStepMs += (FPlatformTime::Seconds() - T0) * 1000.0;
 		StepCount += Steps;
 		SendToAll(false);   // nouvel etat : a tout le monde
+		LogHarvests();
 	}
 	else
 	{
 		SendToAll(true);    // seulement les joueurs qui viennent d'arriver
 	}
 	TickLightning(DeltaTime);
+}
+
+void UWeatherSubsystem::LogHarvests()
+{
+	// Les cultures d'une region murissent a quelques jours d'ecart : on regroupe en un message par jour de jeu
+	// au plus (sinon un message toutes les 25 s pendant les moissons).
+	const int64 Cells = Sim.GetHarvestCellsTotal() - LoggedHarvestCells;
+	if (Cells <= 0)
+	{
+		return;
+	}
+	const int64 Today = (int64)FMath::FloorToDouble(Sim.GetTime() / 86400.0);
+	if (Today == LastHarvestLogDay)
+	{
+		return;
+	}
+	LastHarvestLogDay = Today;
+	const double Mean = (Sim.GetHarvestYieldTotal() - LoggedHarvestYield) / (double)Cells;
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | recoltes : %lld cellules de 4 km moissonnees depuis le dernier message, rendement moyen %.0f %%%s"),
+		Cells, Mean * 100.0, Mean < 0.5 ? TEXT(" : MAUVAISE RECOLTE, disette possible") : TEXT(""));
+	LoggedHarvestCells = Sim.GetHarvestCellsTotal();
+	LoggedHarvestYield = Sim.GetHarvestYieldTotal();
 }
 
 // =====================================================================
@@ -448,6 +521,18 @@ bool UWeatherSubsystem::WorldToDomainM(const FVector& WorldCm, double& OutXM, do
 	return true;
 }
 
+bool UWeatherSubsystem::GetSurfaceAt(const FVector& WorldCm, FWeatherSurfaceCell& Out) const
+{
+	double XM = 0.0, YM = 0.0;
+	if (!IsSimulating() || !WorldToDomainM(WorldCm, XM, YM))
+	{
+		return false;
+	}
+	const FIntPoint C = Sim.CellAt(XM, YM);
+	Out = Sim.GetSurface(C.X, C.Y);
+	return true;
+}
+
 FVector UWeatherSubsystem::DomainMToWorld(double XM, double YM) const
 {
 	return FVector((XM - AnchorXM) * 100.0, (YM - AnchorYM) * 100.0, 0.0);
@@ -486,6 +571,12 @@ const TCHAR* UWeatherSubsystem::FieldName(EWeatherDebugField F)
 	case EWeatherDebugField::Pressure:    return TEXT("pression");
 	case EWeatherDebugField::Humidity:    return TEXT("humidite");
 	case EWeatherDebugField::Storm:       return TEXT("orages");
+	case EWeatherDebugField::SnowGround:  return TEXT("neige");
+	case EWeatherDebugField::Ice:         return TEXT("glace");
+	case EWeatherDebugField::Vegetation:  return TEXT("vegetation");
+	case EWeatherDebugField::Soil:        return TEXT("sol");
+	case EWeatherDebugField::Flow:        return TEXT("debit");
+	case EWeatherDebugField::Crop:        return TEXT("recolte");
 	default:                              return TEXT("off");
 	}
 }
@@ -493,7 +584,9 @@ const TCHAR* UWeatherSubsystem::FieldName(EWeatherDebugField F)
 bool UWeatherSubsystem::ParseField(const FString& Name, EWeatherDebugField& Out)
 {
 	// Noms francais (ceux de l'affichage) et anglais, au choix.
-	static const TCHAR* English[] = { TEXT("off"), TEXT("cloud"), TEXT("rain"), TEXT("temp"), TEXT("wind"), TEXT("pressure"), TEXT("humidity"), TEXT("storm") };
+	static const TCHAR* English[] = { TEXT("off"), TEXT("cloud"), TEXT("rain"), TEXT("temp"), TEXT("wind"), TEXT("pressure"), TEXT("humidity"), TEXT("storm"),
+		TEXT("snow"), TEXT("ice"), TEXT("vegetation"), TEXT("soil"), TEXT("flow"), TEXT("crop") };
+	static_assert(UE_ARRAY_COUNT(English) == (int32)EWeatherDebugField::Count, "un nom anglais par champ");
 	for (int32 K = 0; K < (int32)EWeatherDebugField::Count; ++K)
 	{
 		if (Name.Equals(FieldName((EWeatherDebugField)K), ESearchCase::IgnoreCase) || Name.Equals(English[K], ESearchCase::IgnoreCase))
@@ -603,7 +696,7 @@ void UWeatherSubsystem::DrawWholeMap(UCanvas* Canvas, APlayerController* PC)
 		{
 			const int32 CI = I * Stride;
 			const int32 CJ = J * Stride;
-			FLinearColor Color = CellColor(Sim.GetCell(CI, CJ), MapDebugField);
+			FLinearColor Color = CellColor(Sim.GetCell(CI, CJ), MapDebugField, &Sim.GetSurface(CI, CJ));
 			// Les cotes : la mer est assombrie, pour reconnaitre l'ile.
 			if (Sim.GetWaterFraction(CI, CJ) > 0.5f)
 			{

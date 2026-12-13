@@ -22,6 +22,14 @@ enum class EWeatherDebugField : uint8
 	Pressure,
 	Humidity,
 	Storm,
+	// Phase 5 : les trois premiers sont envoyes aux joueurs ; sol, debit et recolte ne sont que sur le serveur
+	// (vue Weather.Map).
+	SnowGround,
+	Ice,
+	Vegetation,
+	Soil,
+	Flow,
+	Crop,
 	Count
 };
 
@@ -58,6 +66,12 @@ public:
 	bool WorldToDomainM(const FVector& WorldCm, double& OutXM, double& OutYM) const;
 	FVector DomainMToWorld(double XM, double YM) const;
 
+	/**
+	 * Phase 5 (serveur) : sol, neige, debit des rivieres et cultures au point du monde. C'est l'interface que liront
+	 * l'eau dynamique (debit), la simulation des PNJ (recoltes) et les catastrophes (crues). Faux hors simulation.
+	 */
+	bool GetSurfaceAt(const FVector& WorldCm, FWeatherSurfaceCell& Out) const;
+
 	/** Debug (serveur) : pose une depression ou un anticyclone au point du monde. */
 	bool SpawnSystemAt(const FVector& WorldCm, bool bLow, float StrengthHPa, float RadiusKm, float LifeDays);
 	/** Debug (serveur) : relit les reglages et repart de l'heure actuelle. */
@@ -78,6 +92,11 @@ public:
 	// Mesures (Weather.Info).
 	double TotalStepMs = 0.0;
 	int64 StepCount = 0;
+	// Phase 5 : recoltes deja annoncees dans le journal (totaux de la simulation au dernier message).
+	int64 LoggedHarvestCells = 0;
+	double LoggedHarvestYield = 0.0;
+	int64 LastHarvestLogDay = MIN_int64;
+	void LogHarvests();
 	int64 SentBytes = 0;
 	int32 SentSnapshots = 0;
 	double FirstSendRealSeconds = -1.0;

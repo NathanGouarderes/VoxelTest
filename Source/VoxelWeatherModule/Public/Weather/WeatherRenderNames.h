@@ -15,6 +15,8 @@ namespace WeatherRender
 	inline const TCHAR* const PrecipMaterialPath = TEXT("/Game/Weather/M_WeatherPrecip.M_WeatherPrecip");
 	inline const TCHAR* const WetDecalMaterialPath = TEXT("/Game/Weather/M_WeatherWetDecal.M_WeatherWetDecal");
 	inline const TCHAR* const BoltMaterialPath = TEXT("/Game/Weather/M_WeatherBolt.M_WeatherBolt");
+	inline const TCHAR* const SnowDecalMaterialPath = TEXT("/Game/Weather/M_WeatherSnowDecal.M_WeatherSnowDecal");   // phase 5
+	inline const TCHAR* const SeasonCollectionPath = TEXT("/Game/Weather/MPC_WeatherSeason.MPC_WeatherSeason");     // phase 5
 
 	// ---- Ressources du moteur utilisees ----
 	inline const TCHAR* const PlaneMeshPath = TEXT("/Engine/BasicShapes/Plane.Plane");                                     // carre de 1 m, UV 0..1
@@ -45,6 +47,20 @@ namespace WeatherRender
 
 	// ---- Decal mouille ----
 	inline const FName WetParams(TEXT("WetParams"));                // x opacite (humidite), y demi-cote du decal (cm), z abri actif, w demi-cote de l'abri (cm)
+
+	// ---- Decal de neige au sol (phase 5) ----
+	inline const FName SnowParams(TEXT("SnowParams"));              // x epaisseur de neige (cm), y rayon du decal (cm), z abri actif, w demi-cote de l'abri (cm)
+	inline const FName SnowNoiseOffset(TEXT("SnowNoiseOffset"));    // xy position de la camera modulo 100 m (cm) : plaques de neige fixes dans le monde
+
+	// ---- Collection de parametres de saison (phase 5), lisible par N'IMPORTE QUEL materiau du projet ----
+	//  Valeurs au point de la camera, mises a jour a chaque image. Exemple dans le materiau du terrain :
+	//  noeud "Collection Parameter" -> MPC_WeatherSeason -> SeasonGreen, pour teinter l'herbe.
+	inline const FName SeasonSnowDepth(TEXT("SeasonSnowDepthCm"));  // neige au sol (cm)
+	inline const FName SeasonSnowCover(TEXT("SeasonSnowCover"));    // couverture de neige 0..1 (pleine des 8 cm)
+	inline const FName SeasonGreen(TEXT("SeasonGreen"));            // vigueur de la vegetation 0 (dormante, seche) .. 1
+	inline const FName SeasonAutumn(TEXT("SeasonAutumn"));          // jaunissement d'automne ou de secheresse 0..1
+	inline const FName SeasonIce(TEXT("SeasonIceCm"));              // glace sur les lacs (cm) : marchable des 10 cm
+	inline const FName SeasonWetness(TEXT("SeasonWetness"));        // sol mouille 0..1 (le meme que le decal mouille)
 
 	// ---- Eclair ----
 	inline const FName BoltParams(TEXT("BoltParams"));              // rgb couleur, a intensite

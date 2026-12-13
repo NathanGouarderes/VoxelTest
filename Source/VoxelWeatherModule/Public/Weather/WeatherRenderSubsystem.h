@@ -12,6 +12,7 @@ class UDecalComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class UMaterialParameterCollection;
 class UPointLightComponent;
 class UProceduralMeshComponent;
 class USceneCaptureComponent2D;
@@ -49,6 +50,8 @@ struct FWeatherRenderStats
 	float VisibleShare = 0.0f;  // part affichee (intensite de la pluie)
 	float SnowShare = 0.0f;
 	float Wetness = 0.0f;
+	float SnowDepthCm = 0.0f;   // neige au sol affichee (phase 5)
+	bool bSeasonCollection = false;   // la collection MPC_WeatherSeason est en place
 	int32 BoltsShown = 0;       // depuis le debut
 	int32 CoverageUploads = 0;
 	int32 OcclusionCaptures = 0;
@@ -98,6 +101,11 @@ public:
 	 * charge) avant de mesurer. Resultat dans le log, et une capture d'ecran par reglage (Saved/Screenshots).
 	 */
 	void StartGpuBench(int32 FramesPerConfig);
+	/**
+	 * Phase 5 : banc GPU de la neige au sol. Ciel clair impose, sans neige, puis 30 cm, puis 4 cm (plaques), puis
+	 * de nouveau sans neige. Une capture par reglage (SeasonBench_*), resultat dans le log.
+	 */
+	void StartSeasonBench(int32 FramesPerConfig);
 
 	/**
 	 * Test de la carte d'abri : des que le terrain est la sous la camera, relit la carte et compare chaque
@@ -158,6 +166,14 @@ private:
 	UPROPERTY()
 	TObjectPtr<UDecalComponent> WetDecal;
 
+	// ---- Phase 5 : neige au sol et parametres de saison ----
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> SnowMID;
+	UPROPERTY()
+	TObjectPtr<UDecalComponent> SnowDecal;
+	UPROPERTY()
+	TObjectPtr<UMaterialParameterCollection> SeasonCollection;   // nul si absente : le reste marche sans elle
+
 	UPROPERTY()
 	TObjectPtr<USceneCaptureComponent2D> OcclusionCapture;
 	UPROPERTY()
@@ -173,6 +189,7 @@ private:
 	int32 AppliedQuality = -1;
 	bool bRenderOn = false;
 	float Wetness = 0.0f;
+	float SnowDepthCm = 0.0f;         // neige au sol affichee (cm), lissee (phase 5)
 	FVector2D CloudDriftCm = FVector2D::ZeroVector;   // decalage du bruit des nuages par le vent
 	FVector RainDriftCm = FVector::ZeroVector;        // deplacement cumule de la pluie (chute + vent)
 	FVector SnowDriftCm = FVector::ZeroVector;
@@ -202,10 +219,23 @@ private:
 	void UpdateClouds(const FWeatherCell& Here, float DeltaTime);
 	void UpdatePrecipitation(const FWeatherCell& Here, const FVector& CameraCm, float DeltaTime, float SkyLux);
 	void UpdateWetness(const FWeatherCell& Here, const FVector& CameraCm, float DeltaTime);
+	/** Phase 5 : decal de neige au sol autour de la camera, et collection de parametres de saison. */
+	void UpdateSnowAndSeason(const FWeatherCell& Here, const FVector& CameraCm, float DeltaTime);
 	void UpdateOcclusion(const FVector& CameraCm, APawn* ViewPawn);
 	void StartBolt(const FWeatherLightningNet& Strike, const FVector& CameraCm);
 	void UpdateBolts(const FVector& CameraCm, float SkyLux);
 	void TickBench();
+
+	// ---- Banc de la neige au sol (phase 5) ----
+	int32 SeasonBenchConfig = -1;   // -1 : pas de banc ; 0 sans neige, 1 30 cm, 2 4 cm, 3 sans neige
+	int32 SeasonBenchFrame = 0;
+	int32 SeasonBenchFrames = 120;
+	double SeasonBenchAccumMs = 0.0;
+	TArray<double> SeasonBenchResults;
+	double SeasonBenchStartRealSeconds = 0.0;
+	void TickSeasonBench();
+	/** Meteo imposee pendant le banc : ciel clair, -2 C, sans pluie, SnowCm de neige au sol. */
+	void ForceSeasonBenchCell(float SnowCm);
 	/** Eclairement actuel du soleil (ou de la lune) en lux : sert d'echelle a la luminosite des gouttes et des eclairs. */
 	float GetSkyLux() const;
 };

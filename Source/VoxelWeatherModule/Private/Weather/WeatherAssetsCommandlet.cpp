@@ -26,6 +26,7 @@
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -290,6 +291,82 @@ namespace WeatherAssetsDetail
 	}
 
 	// -----------------------------------------------------------------
+	//  Neige au sol (phase 5) : decal translucide, blanc mat, seulement sur les faces tournees vers le ciel.
+	// -----------------------------------------------------------------
+	bool BuildSnowDecal(UTexture* Black)
+	{
+		using namespace WeatherRender;
+		UMaterial* M = NewMaterial(TEXT("M_WeatherSnowDecal"));
+		M->MaterialDomain = MD_DeferredDecal;
+		M->BlendMode = BLEND_Translucent;
+
+		UMaterialExpressionWorldPosition* PPos = AddCameraRelativePosition(M, false, -1200, -100);
+		UMaterialExpressionVectorParameter* Snow = AddVector(M, SnowParams, FLinearColor(0.f, 30000.f, 0.f, 2000.f), -1200, 50);
+		UMaterialExpressionVectorParameter* NoiseOff = AddVector(M, SnowNoiseOffset, FLinearColor(0.f, 0.f, 0.f, 0.f), -1200, 200);
+		UMaterialExpressionVectorParameter* OccCenter = AddVector(M, OcclusionCenter, FLinearColor(0.f, 0.f, 3000.f, 0.f), -1200, 350);
+		UMaterialExpressionTextureObjectParameter* Occ = AddTexture(M, OcclusionMap, Black, -1200, 500);
+		UMaterialExpressionCustom* Opacity = AddCustom(M, TEXT("Neige au sol"), WeatherMaterialCode::SnowDecal, CMOT_Float1,
+			{ { TEXT("PPos"), PPos }, { TEXT("Snow"), Snow, VectorRGBA }, { TEXT("NoiseOff"), NoiseOff, VectorRGBA },
+			  { TEXT("OccCenter"), OccCenter, VectorRGBA }, { TEXT("Occ"), Occ } }, {}, -700, 150);
+		Connect(Opacity, TEXT(""), MP_Opacity);
+
+		// Neige : blanc un peu bleute (albedo ~0,85, celui d'une neige tassee), mate.
+		UMaterialExpressionConstant3Vector* White = AddNode<UMaterialExpressionConstant3Vector>(M, -700, -150);
+		White->Constant = FLinearColor(0.82f, 0.85f, 0.9f);
+		Connect(White, TEXT(""), MP_BaseColor);
+		UMaterialExpressionConstant* Rough = AddNode<UMaterialExpressionConstant>(M, -700, -50);
+		Rough->R = 0.7f;
+		Connect(Rough, TEXT(""), MP_Roughness);
+		return Finish(M);
+	}
+
+	/**
+	 * Collection de parametres de saison (phase 5). Si elle existe deja, on la garde et on ajoute seulement les
+	 * parametres qui manquent : recreer un parametre changerait son identifiant et casserait les materiaux qui le lisent.
+	 */
+	bool BuildSeasonCollection()
+	{
+		using namespace WeatherRender;
+		const FString Name = TEXT("MPC_WeatherSeason");
+		const FString PackageName = FString(AssetFolder) / Name;
+		UPackage* Package = FPackageName::DoesPackageExist(PackageName) ? LoadPackage(nullptr, *PackageName, LOAD_None) : nullptr;
+		if (!Package)
+		{
+			Package = CreatePackage(*PackageName);
+		}
+		Package->FullyLoad();
+		UMaterialParameterCollection* Mpc = FindObject<UMaterialParameterCollection>(Package, *Name);
+		if (!Mpc)
+		{
+			Mpc = NewObject<UMaterialParameterCollection>(Package, *Name, RF_Public | RF_Standalone | RF_Transactional);
+		}
+		Mpc->PreEditChange(nullptr);
+		const TPair<FName, float> Wanted[] = {
+			{ SeasonSnowDepth, 0.0f }, { SeasonSnowCover, 0.0f }, { SeasonGreen, 1.0f },
+			{ SeasonAutumn, 0.0f }, { SeasonIce, 0.0f }, { SeasonWetness, 0.0f } };
+		for (const TPair<FName, float>& W : Wanted)
+		{
+			if (!Mpc->ScalarParameters.ContainsByPredicate([&W](const FCollectionScalarParameter& P) { return P.ParameterName == W.Key; }))
+			{
+				FCollectionScalarParameter P;   // son identifiant (Guid) est tire a la construction
+				P.ParameterName = W.Key;
+				P.DefaultValue = W.Value;
+				Mpc->ScalarParameters.Add(P);
+			}
+		}
+		Mpc->PostEditChange();
+		Package->MarkPackageDirty();
+		FAssetRegistryModule::AssetCreated(Mpc);
+		const FString File = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+		FSavePackageArgs Args;
+		Args.TopLevelFlags = RF_Public | RF_Standalone;
+		Args.Error = GLog;
+		const bool bSaved = UPackage::SavePackage(Package, Mpc, *File, Args);
+		UE_LOG(LogVoxelWeather, Display, TEXT("METEO | ressources : %s %s (%d parametres)"), *File, bSaved ? TEXT("ecrit") : TEXT("ECHEC D'ECRITURE"), Mpc->ScalarParameters.Num());
+		return bSaved;
+	}
+
+	// -----------------------------------------------------------------
 	//  Eclair : additif, sans eclairage, deux faces (ruban de triangles face a la camera).
 	// -----------------------------------------------------------------
 	bool BuildBolt()
@@ -338,7 +415,9 @@ int32 UWeatherAssetsCommandlet::Main(const FString& Params)
 	Failures += BuildPrecip(Black) ? 0 : 1;
 	Failures += BuildWetDecal(Black) ? 0 : 1;
 	Failures += BuildBolt() ? 0 : 1;
-	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | ressources : %d materiaux ecrits, %d echecs"), 4 - Failures, Failures);
+	Failures += BuildSnowDecal(Black) ? 0 : 1;
+	Failures += BuildSeasonCollection() ? 0 : 1;
+	UE_LOG(LogVoxelWeather, Display, TEXT("METEO | ressources : %d ressources ecrites, %d echecs"), 6 - Failures, Failures);
 	return Failures == 0 ? 0 : 1;
 #else
 	UE_LOG(LogVoxelWeather, Error, TEXT("METEO | ressources : le commandlet a besoin de l'editeur"));

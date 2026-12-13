@@ -18,7 +18,11 @@
 //   Weather.FogTestBasin <rayon m> | 0 : un creux de test sous la camera, pour voir le brouillard de vallee partout
 //   Weather.FogBench [images=120]      : temps GPU, brouillard coupe puis en marche puis camera dans un creux
 //   Weather.Fog 0|1                    : variable de console (WeatherFogSubsystem.cpp)
-// Champs : nuages, pluie, temperature, vent, pression, humidite, orages (ou cloud, rain, temp, wind, pressure, humidity, storm).
+// Champs : nuages, pluie, temperature, vent, pression, humidite, orages (ou cloud, rain, temp, wind, pressure, humidity, storm),
+//          et depuis la phase 5 : neige (au sol), glace, vegetation ; sur le serveur seulement (Weather.Map) : sol, debit, recolte.
+// Phase 5 (saisons) :
+//   Weather.Season                     : sol, neige, glace, debit, vegetation et cultures au joueur ; recoltes de l'annee
+//   Weather.SeasonBench [images=120]   : temps GPU de la neige au sol, avec captures
 
 #include "Weather/WeatherSubsystem.h"
 #include "Weather/WeatherClientComponent.h"
@@ -68,8 +72,8 @@ namespace WeatherCommands
 		{
 			const FWeatherSim& Sim = Sub->GetSim();
 			const FWeatherStepStats& St = Sim.GetLastStats();
-			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | simulation : grille %d x %d de %.0f km, %lld pas (%.2f ms en moyenne, dernier %.2f ms), %d systemes, nuages %.0f %%, pluie sur %.0f %% des terres, max %.1f mm/h, %d cellules d'orage"),
-				Sim.GetSize(), Sim.GetSize(), Sim.GetCellM() / 1000.0, Sub->StepCount, Sub->StepCount > 0 ? Sub->TotalStepMs / Sub->StepCount : 0.0, St.Ms,
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | simulation : grille %d x %d de %.0f km, %lld pas (%.2f ms en moyenne, dernier %.2f ms dont sol %.2f ms), %d systemes, nuages %.0f %%, pluie sur %.0f %% des terres, max %.1f mm/h, %d cellules d'orage"),
+				Sim.GetSize(), Sim.GetSize(), Sim.GetCellM() / 1000.0, Sub->StepCount, Sub->StepCount > 0 ? Sub->TotalStepMs / Sub->StepCount : 0.0, St.Ms, St.SurfaceMs,
 				St.Systems, St.MeanCloud * 100.0f, St.RainingPct, St.MaxPrecipMmH, St.StormCells);
 			for (const FWeatherSystem& S : Sim.GetSystems())
 			{
@@ -120,7 +124,7 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherInfoCmd(
 
 static FAutoConsoleCommandWithWorldAndArgs GWeatherDebugCmd(
 	TEXT("Weather.Debug"),
-	TEXT("Weather.Debug <nuages|pluie|temperature|vent|pression|humidite|orages|off> : cellules recues autour du joueur."),
+	TEXT("Weather.Debug <nuages|pluie|temperature|vent|pression|humidite|orages|neige|glace|vegetation|off> : cellules recues autour du joueur."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World);
@@ -135,7 +139,7 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherDebugCmd(
 
 static FAutoConsoleCommandWithWorldAndArgs GWeatherMapCmd(
 	TEXT("Weather.Map"),
-	TEXT("Weather.Map <nuages|pluie|temperature|vent|pression|humidite|orages|off> : tout le domaine (machine qui simule)."),
+	TEXT("Weather.Map <nuages|pluie|temperature|vent|pression|humidite|orages|neige|glace|vegetation|sol|debit|recolte|off> : tout le domaine (machine qui simule)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World);
@@ -183,15 +187,19 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherBenchCmd(
 			const double StepSec = Copy.GetParams().StepGameMinutes * 60.0;
 			const double T0 = FPlatformTime::Seconds();
 			double Worst = 0.0;
+			double SurfaceMs = 0.0;
 			for (int32 K = 0; K < Steps; ++K)
 			{
 				Copy.Step(StepSec);
 				Worst = FMath::Max(Worst, Copy.GetLastStats().Ms);
+				SurfaceMs += Copy.GetLastStats().SurfaceMs;
 			}
 			const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0 / Steps;
 			const double RealSecondsPerStep = StepSec / 24.0;   // a la vitesse par defaut de l'horloge
 			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc : %d pas, %.2f ms par pas (pire %.2f ms) ; un pas toutes les %.0f s reelles a la vitesse 24 = %.3f %% d'un coeur"),
 				Steps, Ms, Worst, RealSecondsPerStep, 100.0 * Ms / 1000.0 / RealSecondsPerStep);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | banc : dont %.3f ms par pas pour le sol et la saison (phase 5) ; sans eux : %.2f ms"),
+				SurfaceMs / Steps, Ms - SurfaceMs / Steps);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GWeatherRestartCmd(
@@ -211,7 +219,7 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherRestartCmd(
 
 static FAutoConsoleCommandWithWorldAndArgs GWeatherForceCmd(
 	TEXT("Weather.Force"),
-	TEXT("Weather.Force <mm/h> [neige 0..1] [nuages 0..1] [orage 0..1] | off : impose une meteo a l'affichage de CETTE machine (rien n'est envoye)."),
+	TEXT("Weather.Force <mm/h> [neige 0..1] [nuages 0..1] [orage 0..1] [neige au sol cm] [vegetation 0..1] [automne 0..1] | off : impose une meteo a l'affichage de CETTE machine (rien n'est envoye)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World);
@@ -234,9 +242,14 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherForceCmd(
 			C.Humidity = 0.9f;
 			C.WindU = 5.0f;
 			C.WindV = 2.0f;
+			// Phase 5 : le sol et la saison (par defaut : rien au sol, vegetation d'ete).
+			C.SnowDepthCm = Args.Num() > 4 ? FMath::Max(FCString::Atof(*Args[4]), 0.0f) : 0.0f;
+			C.Green = Args.Num() > 5 ? FMath::Clamp(FCString::Atof(*Args[5]), 0.0f, 1.0f) : 1.0f;
+			C.Autumn = Args.Num() > 6 ? FMath::Clamp(FCString::Atof(*Args[6]), 0.0f, 1.0f) : 0.0f;
+			C.IceCm = C.TempC < 0.0f ? 20.0f : 0.0f;
 			Render->SetForced(C);
-			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | affichage impose : %.1f mm/h, neige %.0f %%, nuages %.0f %%, orage %.0f %% (Weather.Force off pour revenir)"),
-				C.PrecipMmH, C.Snow * 100.0f, C.Cloud * 100.0f, C.Storm * 100.0f);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | affichage impose : %.1f mm/h, neige %.0f %%, nuages %.0f %%, orage %.0f %%, %.0f cm de neige au sol, vegetation %.0f %%, automne %.0f %% (Weather.Force off pour revenir)"),
+				C.PrecipMmH, C.Snow * 100.0f, C.Cloud * 100.0f, C.Storm * 100.0f, C.SnowDepthCm, C.Green * 100.0f, C.Autumn * 100.0f);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GWeatherLightningCmd(
@@ -284,6 +297,8 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherRenderInfoCmd(
 			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | rendu : qualite %d, materiau des nuages %s%s, %d gouttes dont %.0f %% affichees (neige %.0f %%), sol mouille a %.0f %%, %d envois de couverture, %d captures d'abri, %d eclairs dessines"),
 				S.Quality, S.bCloudMaterialApplied ? TEXT("en place") : TEXT("pas encore"), Render->IsForced() ? TEXT(" (meteo IMPOSEE)") : TEXT(""),
 				S.Drops, S.VisibleShare * 100.0f, S.SnowShare * 100.0f, S.Wetness * 100.0f, S.CoverageUploads, S.OcclusionCaptures, S.BoltsShown);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | rendu : neige au sol %.1f cm (decal %s), collection MPC_WeatherSeason %s"),
+				S.SnowDepthCm, S.SnowDepthCm > 0.3f ? TEXT("affiche") : TEXT("cache"), S.bSeasonCollection ? TEXT("en place") : TEXT("ABSENTE (relancer -run=WeatherAssets)"));
 			if (const UWeatherClientComponent* Comp = Sub ? Sub->FindLocalClientComponent() : nullptr)
 			{
 				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | rendu : %d eclairs recus du serveur"), Comp->GetReceivedStrikes());
@@ -302,6 +317,17 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherRenderBenchCmd(
 			if (UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World))
 			{
 				Render->StartGpuBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 120);
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherSeasonBenchCmd(
+	TEXT("Weather.SeasonBench"),
+	TEXT("Weather.SeasonBench [images=120] : temps GPU de la neige au sol (sans neige, 30 cm, 4 cm, sans neige), une capture par reglage. Resultat dans le log."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UWeatherRenderSubsystem* Render = UWeatherRenderSubsystem::Get(World))
+			{
+				Render->StartSeasonBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 120);
 			}
 		}));
 
@@ -371,4 +397,65 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherFogBenchCmd(
 			{
 				Fog->StartGpuBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 120);
 			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherSeasonCmd(
+	TEXT("Weather.Season"),
+	TEXT("Saison au joueur (serveur) : neige au sol, glace, sol, debit des rivieres, vegetation, cultures ; recoltes de l'annee sur tout le domaine."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const UWeatherSubsystem* Sub = UWeatherSubsystem::Get(World);
+			FWeatherSurfaceCell S;
+			if (!Sub || !Sub->GetSurfaceAt(WeatherCommands::PlayerLocation(World), S))
+			{
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison : la simulation ne tourne pas sur cette machine (client) : voir Weather.Debug neige|glace|vegetation"));
+				return;
+			}
+			const FWeatherSim& Sim = Sub->GetSim();
+			double XM = 0.0, YM = 0.0;
+			Sub->WorldToDomainM(WeatherCommands::PlayerLocation(World), XM, YM);
+			const FIntPoint C = Sim.CellAt(XM, YM);
+			const FWeatherCell Cell = Sim.GetCell(C.X, C.Y);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison au joueur : neige au sol %.0f cm (%.0f mm d'eau, %.0f jours), fonte %.1f mm/jour, glace %.0f cm, moyenne de 10 jours %.1f C"),
+				Cell.SnowDepthCm, S.SnowWaterMm, S.SnowAgeDays, S.MeltMmDay, S.IceCm, S.T10);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison au joueur : sol plein a %.0f %%, debit des rivieres x%.2f du debit moyen (%s), vegetation %.0f %%, automne %.0f %%"),
+				S.Soil * 100.0f, S.FlowFactor, S.FlowFactor > 2.0f ? TEXT("CRUE") : (S.FlowFactor < 0.5f ? TEXT("etiage") : TEXT("normal")), S.Green * 100.0f, S.Autumn * 100.0f);
+			if (S.CropStage == 1)
+			{
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison au joueur : cultures en croissance depuis %.0f jours, %.0f / %.0f degres-jours, degats %.0f %%, recolte attendue %.0f %%"),
+					S.CropDays, S.CropGDD, Sim.GetParams().CropGDD, S.CropDamage * 100.0f, S.CropOutlook * 100.0f);
+			}
+			else
+			{
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison au joueur : pas de culture en cours ; derniere recolte %s"),
+					S.LastYield >= 0.0f ? *FString::Printf(TEXT("%.0f %% (jour %d)"), S.LastYield * 100.0f, S.LastHarvestDay) : TEXT("aucune encore"));
+			}
+			// Tout le domaine : neige sur les terres, et recoltes des 365 derniers jours.
+			const int64 Today = (int64)FMath::FloorToDouble(Sim.GetTime() / 86400.0);
+			int32 Land = 0, Snowy = 0, Growing = 0, Harvested = 0, Poor = 0;
+			double YieldSum = 0.0;
+			const double T0 = FPlatformTime::Seconds();
+			for (int32 J = 0; J < Sim.GetSize(); ++J)
+			{
+				for (int32 I = 0; I < Sim.GetSize(); ++I)
+				{
+					if (Sim.GetWaterFraction(I, J) > 0.5f)
+					{
+						continue;
+					}
+					++Land;
+					const FWeatherSurfaceCell& X = Sim.GetSurface(I, J);
+					Snowy += Sim.GetCell(I, J).SnowDepthCm >= 1.0f ? 1 : 0;
+					Growing += X.CropStage == 1 ? 1 : 0;
+					if (X.LastYield >= 0.0f && Today - X.LastHarvestDay < 365)
+					{
+						++Harvested;
+						YieldSum += X.LastYield;
+						Poor += X.LastYield < 0.5f ? 1 : 0;
+					}
+				}
+			}
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | saison, tout le domaine : neige sur %.0f %% des terres, cultures en croissance sur %.0f %%, %d cellules recoltees cette annee (rendement moyen %.0f %%, %d sous 50 %% : disette possible) [%.1f ms]"),
+				Land > 0 ? 100.0f * Snowy / Land : 0.0f, Land > 0 ? 100.0f * Growing / Land : 0.0f, Harvested, Harvested > 0 ? 100.0 * YieldSum / Harvested : 0.0, Poor,
+				(FPlatformTime::Seconds() - T0) * 1000.0);
 		}));
