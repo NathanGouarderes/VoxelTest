@@ -21,7 +21,8 @@ namespace
 
 	enum ECellKind : uint8
 	{
-		CK_Outside = 0, CK_Free, CK_Street, CK_Wall, CK_Plaza, CK_Occupied, CK_Blocked, CK_Yard
+		CK_Outside = 0, CK_Free, CK_Street, CK_Wall, CK_Plaza, CK_Occupied, CK_Blocked, CK_Yard,
+		CK_Garden   // option D, phase 2 : arriere d'une parcelle (cour, jardin, annexe) : pris, mais non bati
 	};
 
 	float SiteRadiusM(ESettlementType T)
@@ -328,6 +329,7 @@ namespace
 				case CK_Wall:     C = FColor(130, 20, 20); break;
 				case CK_Plaza:    C = FColor(240, 220, 90); break;
 				case CK_Occupied: C = FColor(120, 70, 45); break;     // parcelle batie
+				case CK_Garden:   C = FColor(60, 120, 50); break;     // cour, jardin, verger d'une parcelle
 				case CK_Blocked:  C = FColor(70, 100, 180); break;    // mer ou pente trop forte
 				case CK_Yard:     C = FColor(150, 90, 170); break;    // cour du chateau
 				default:          C = FColor(25, 25, 25); break;      // hors du site
@@ -1425,6 +1427,19 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		}
 	}
 
+	// Zone d'une cellule, pour les ilots (3f) et les parcelles (4b) : <= 0 coeur (dans l'enceinte, ou a 35 % du rayon
+	// sans enceinte), 0..1 anneau des faubourgs (FaubourgRingFrac du rayon), > 1 champs.
+	// Villages : 0,5 partout (ni coeur serre ni champs) ; hameaux et chateaux : 1,5 (des fermes).
+	const float CoreFrac = (Site.bFortified && bTownLike) ? (Site.Type == ESettlementType::City ? 0.5f : 0.6f) : 0.35f;
+	const float Ring = FMath::Max(P.FaubourgRingFrac, 0.f);
+	auto ZoneT = [&](int32 X, int32 Y) -> float
+	{
+		if (Site.Type == ESettlementType::Village) return 0.5f;
+		if (!bTownLike) return 1.5f;
+		const float D01 = FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC;
+		return (D01 - CoreFrac) / FMath::Max(Ring, 0.01f);
+	};
+
 	// --- Phase 3f : ilots (option D, phase 1) : rues interieures des quartiers ---
 	// Avant : seules les frontieres entre quartiers et les routes etaient des rues ; une maison ne pousse que sur une
 	// cellule qui touche une rue, donc l'interieur des quartiers restait vide et les maisons formaient un seul rang.
@@ -1437,16 +1452,13 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		const float MaxDepthCells = FMath::Max(P.BlockMaxDepthM / CellM, 2.f);
 		const float MaxLenCells = FMath::Max(P.BlockMaxLengthM / CellM, 2.f * MaxDepthCells);
 		// Rayon du coeur (fraction du rayon du site) : l'enceinte si le site en a une (meme fraction que phase 3e).
-		const float CoreFrac = (Site.bFortified && bTownLike) ? (Site.Type == ESettlementType::City ? 0.5f : 0.6f) : 0.35f;
 		const float Outer = FMath::Max(P.OuterBlockScale, 1.f);
-		const float Ring = FMath::Max(P.FaubourgRingFrac, 0.f);
 		const bool bVillage = (Site.Type == ESettlementType::Village);
 		const float VillageScale = FMath::Max(P.VillageBlockScale, 0.1f);
 		auto ScaleAt = [&](int32 X, int32 Y) -> float
 		{
 			if (bVillage) return VillageScale;
-			const float D01 = FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC;
-			const float T = (D01 - CoreFrac) / FMath::Max(Ring, 0.01f);
+			const float T = ZoneT(X, Y);
 			if (T > 1.f) return 1.0e6f;   // champs : ilot jamais trop grand, donc jamais coupe
 			return FMath::Lerp(1.f, Outer, FMath::Clamp(T, 0.f, 1.f));
 		};
@@ -1500,17 +1512,6 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 				R.Kind[R.Idx(XX, YY)] = CK_Occupied;
 		AddBuildingDesc(Plan, Site, D);
 		return Plan.Buildings.Num() - 1;
-	};
-
-	// Parcelle laissee en jardin aujourd'hui : on la garde comme lot de croissance (sans l'occuper).
-	auto RecordLot = [&](int32 X, int32 Y, int32 Face, int32 Wd, int32 Dp, EBuildingType Type, uint8 Kind, int64 Priority)
-	{
-		FBuildingDesc D;
-		FIntRect Cells;
-		if (ParcelDesc(X, Y, Face, Wd, Dp, Type, 1, 30, D, Cells) || ParcelDesc(X, Y, Face, 2, 2, Type, 1, 30, D, Cells))
-		{
-			AddGrowthLot(Plan, Site, D, Kind, Priority);
-		}
 	};
 
 	auto FrontFace = [&](int32 X, int32 Y, bool bPlazaOnly) -> int32
@@ -1618,7 +1619,105 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		}
 	}
 
-	// Parcelles courantes, du centre vers la peripherie.
+	// --- Phase 4b : parcelles en lanieres (option D, phase 2) ---
+	// Une parcelle medievale : etroite sur rue (8 m, parfois 12), profonde (jusqu'au milieu de l'ilot). La maison
+	// occupe l'avant, sur la rue ; derriere : cour, jardin, parfois une annexe (remise, grange) au fond.
+	// Avant : une maison de 8-12 x 8-12 m collee a sa voisine, et rien derriere.
+	//
+	// Distance a la rue de chaque cellule libre (1 = touche une rue ou la place), par parcours en largeur.
+	// Une parcelle s'enfonce tant que cette distance augmente de 1 a chaque rang : elle s'arrete donc a la ligne
+	// mediane de l'ilot, la ou commence le fond de la parcelle d'en face.
+	TArray<int32> StreetDist;
+	StreetDist.Init(MAX_int32, Num);
+	{
+		TArray<int32> Queue;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (R.Kind[i] != CK_Free) continue;
+			const int32 X = i % R.G, Y = i / R.G;
+			for (int32 d = 0; d < 4; ++d)
+			{
+				const int32 NX = X + DX4[d], NY = Y + DY4[d];
+				if (R.In(NX, NY) && IsAccessCell(R.Kind[R.Idx(NX, NY)])) { StreetDist[i] = 1; Queue.Add(i); break; }
+			}
+		}
+		for (int32 Head = 0; Head < Queue.Num(); ++Head)
+		{
+			const int32 c = Queue[Head];
+			const int32 X = c % R.G, Y = c / R.G;
+			for (int32 d = 0; d < 4; ++d)
+			{
+				const int32 NX = X + DX4[d], NY = Y + DY4[d];
+				if (!R.In(NX, NY)) continue;
+				const int32 n = R.Idx(NX, NY);
+				if (R.Kind[n] == CK_Free && StreetDist[n] == MAX_int32) { StreetDist[n] = StreetDist[c] + 1; Queue.Add(n); }
+			}
+		}
+	}
+
+	const float CellM = FMath::Max(P.LotCellM, 0.5f);
+	auto MToVox = [&](float M) { return FMath::Max(FMath::RoundToInt(M * VoxPerM), 1); };
+
+	// Rangs de la parcelle (en cellules) qui tiennent derriere la facade. Face = cote de la rue (0 -X, 1 +X, 2 -Y,
+	// 3 +Y) ; la facade va de (X, Y) vers +Y (faces 0, 1) ou +X (faces 2, 3), sur FrontCells cellules.
+	// 0 si la facade elle-meme ne tient pas (cellule prise, autre quartier, pas au contact de la rue).
+	auto PlotDepthCells = [&](int32 X, int32 Y, int32 Face, int32 FrontCells, int32 MaxDepth) -> int32
+	{
+		const int32 InX = (Face == 0) ? 1 : (Face == 1 ? -1 : 0);   // vers l'interieur de l'ilot
+		const int32 InY = (Face == 2) ? 1 : (Face == 3 ? -1 : 0);
+		const int32 AlX = (Face <= 1) ? 0 : 1, AlY = (Face <= 1) ? 1 : 0;   // le long de la rue
+		const int16 W0 = R.Ward[R.Idx(X, Y)];
+		int32 Depth = 0;
+		for (int32 k = 0; k < MaxDepth; ++k)
+		{
+			for (int32 j = 0; j < FrontCells; ++j)
+			{
+				const int32 CX = X + AlX * j + InX * k, CY = Y + AlY * j + InY * k;
+				if (!R.In(CX, CY)) return Depth;
+				const int32 c = R.Idx(CX, CY);
+				if (R.Kind[c] != CK_Free || R.Ward[c] != W0 || StreetDist[c] != k + 1) return Depth;
+			}
+			Depth = k + 1;
+		}
+		return Depth;
+	};
+
+	// Rectangle en voxels, decrit dans le repere de la parcelle : Along = le long de la rue depuis le debut de la
+	// facade, In = vers l'interieur depuis la rue. Rend MinXY / SizeXY globaux.
+	auto PlotRect = [&](int32 X, int32 Y, int32 Face, int32 AlongMin, int32 AlongLen, int32 InMin, int32 InLen,
+		FIntPoint& OutMin, FIntPoint& OutSize)
+	{
+		const FIntPoint C0 = R.CellMin(X, Y);   // coin min de la cellule d'ancrage
+		switch (Face)
+		{
+		case 0:  OutMin = FIntPoint(C0.X + InMin, C0.Y + AlongMin);               OutSize = FIntPoint(InLen, AlongLen); break;
+		case 1:  OutMin = FIntPoint(C0.X + Cell - InMin - InLen, C0.Y + AlongMin); OutSize = FIntPoint(InLen, AlongLen); break;
+		case 2:  OutMin = FIntPoint(C0.X + AlongMin, C0.Y + InMin);               OutSize = FIntPoint(AlongLen, InLen); break;
+		default: OutMin = FIntPoint(C0.X + AlongMin, C0.Y + Cell - InMin - InLen); OutSize = FIntPoint(AlongLen, InLen); break;
+		}
+	};
+
+	// Sol moyen et sol min des cellules couvertes par un rectangle en voxels.
+	auto GroundUnder = [&](const FIntPoint& Min, const FIntPoint& Size, int32& OutBase, int32& OutMin)
+	{
+		const FIntPoint A = R.VoxToCell(Min.X, Min.Y);
+		const FIntPoint B = R.VoxToCell(Min.X + Size.X - 1, Min.Y + Size.Y - 1);
+		int64 Sum = 0;
+		int32 N = 0;
+		OutMin = MAX_int32;
+		for (int32 CY = A.Y; CY <= B.Y; ++CY)
+			for (int32 CX = A.X; CX <= B.X; ++CX)
+			{
+				if (!R.In(CX, CY)) continue;
+				const int32 g = R.Ground[R.Idx(CX, CY)];
+				Sum += g; ++N; OutMin = FMath::Min(OutMin, g);
+			}
+		OutBase = N > 0 ? (int32)(Sum / N) : 0;
+		if (N == 0) OutMin = 0;
+	};
+
+	int32 PlotsBuilt = 0, PlotsEmpty = 0, Outbuildings = 0, Passages = 0;
+	int64 PlotAreaCells = 0;
 	for (const int32 i : Order)
 	{
 		if (Plan.Buildings.Num() - BuildingsBefore >= P.MaxBuildingsPerSite) break;
@@ -1630,23 +1729,14 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		const uint32 Hh = Hash3(Site.Seed, (uint32)i, 0xA11u);
 		const float Dist01 = FMath::Sqrt((float)D2C(X, Y)) / R.RC;
 		const bool bInWalls = Inside[i] != 0;
-		float Prob = 0.f;
-		switch (Site.Type)
-		{
-		case ESettlementType::Hamlet:  Prob = 0.35f; break;
-		case ESettlementType::Village: Prob = 0.45f; break;
-		case ESettlementType::Town:    Prob = bInWalls ? 0.85f : 0.5f * (1.f - Dist01) + 0.1f; break;
-		case ESettlementType::City:    Prob = bInWalls ? 0.95f : 0.6f * (1.f - Dist01) + 0.1f; break;
-		default: break;
-		}
-		// Dimensions et type calcules AVANT le tirage : ce sont des hachages de i, donc les memes valeurs
-		// qu'avant ce changement. Les batiments generes restent identiques (non-regression).
-		int32 Wd = 2 + (int32)(Mix(Hh) % 2u);
-		int32 Dp = 2 + (int32)(Mix(Mix(Hh)) % 2u);
+		const float Zt = ZoneT(X, Y);
+		const float Tc = FMath::Clamp(Zt, 0.f, 1.f);   // 0 coeur .. 1 bord des faubourgs (et champs)
+		const bool bFields = Zt > 1.f;
+
+		// Type et etages : memes regles qu'avant ce changement (hachages de i).
 		const float Rt = ToFloat01(Hash3(Site.Seed, (uint32)i, 0x7E7u));
 		EBuildingType Type = EBuildingType::House;
 		int32 Floors = 1;
-
 		switch (Site.Type)
 		{
 		case ESettlementType::Hamlet:
@@ -1661,23 +1751,109 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			Type = (Rt < 0.04f) ? EBuildingType::Tavern : (Rt < 0.2f ? EBuildingType::Workshop : EBuildingType::House);
 			const int32 BaseFloors = (Site.Type == ESettlementType::City) ? (bInWalls ? 3 : 2) : (bInWalls ? 2 : 1);
 			Floors = FMath::Max(1, BaseFloors + (int32)((Hh >> 5) % 2u) - (Dist01 > 0.7f ? 1 : 0));
-			if (!bInWalls && Dist01 > 0.6f && Rt > 0.7f) { Type = EBuildingType::Farm; Floors = 1; }
+			if (!bInWalls && (bFields || Dist01 > 0.6f) && Rt > 0.7f) { Type = EBuildingType::Farm; Floors = 1; }
 			break;
 		}
 		}
-		if (Type == EBuildingType::Farm) Dp = 3;
+		const bool bFarm = (Type == EBuildingType::Farm);
 
-		if (ToFloat01(Hh) >= Prob)
+		// Largeur de la parcelle : 8 m ; 12 m pour une auberge, une ferme ou une parcelle aisee ; 4 m si rien d'autre
+		// ne tient (coeur seulement : une maison-tour etroite, comme il y en avait).
+		const int32 FrontStd = FMath::Max(FMath::RoundToInt(P.PlotFrontageM / CellM), 1);
+		const bool bWide = bFarm || Type == EBuildingType::Tavern || ToFloat01(Mix(Hh ^ 0x51u)) < P.WidePlotChance;
+		const float MaxDepthM = bFarm ? P.PlotDepthOuterM : FMath::Lerp(P.PlotDepthCoreM, P.PlotDepthOuterM, Tc);
+		const int32 MaxDepth = FMath::Max(FMath::RoundToInt(MaxDepthM / CellM), 2);
+		const int32 HouseDepthMinCells = FMath::Max(FMath::CeilToInt(P.HouseDepthMinM / CellM), 1);
+		int32 Front = bWide ? FrontStd + 1 : FrontStd;
+		int32 Depth = PlotDepthCells(X, Y, Face, Front, MaxDepth);
+		if (Depth < HouseDepthMinCells && Front > FrontStd) { Front = FrontStd; Depth = PlotDepthCells(X, Y, Face, Front, MaxDepth); }
+		if (Depth < HouseDepthMinCells && Zt <= 0.f && Front > 1) { Front = 1; Depth = PlotDepthCells(X, Y, Face, Front, MaxDepth); }
+		if (Depth < HouseDepthMinCells) continue;   // pas la place d'une maison : la cellule reste libre (recoin, jardin commun)
+
+		// La parcelle est prise, batie ou non : ses cellules deviennent jardin (la maison les repasse en bati).
+		const int32 InX = (Face == 0) ? 1 : (Face == 1 ? -1 : 0);
+		const int32 InY = (Face == 2) ? 1 : (Face == 3 ? -1 : 0);
+		const int32 AlX = (Face <= 1) ? 0 : 1, AlY = (Face <= 1) ? 1 : 0;
+		for (int32 k = 0; k < Depth; ++k)
+			for (int32 j = 0; j < Front; ++j)
+				R.Kind[R.Idx(X + AlX * j + InX * k, Y + AlY * j + InY * k)] = CK_Garden;
+		PlotAreaCells += (int64)Front * Depth;
+
+		// Maison sur la rue. Profondeur 8 a 12 m (ferme : le max), jamais plus que la parcelle.
+		const int32 PlotFrontVox = Front * Cell, PlotDepthVox = Depth * Cell;
+		const float Hd01 = ToFloat01(Mix(Mix(Hh) ^ 0xD3u));
+		const int32 HouseDepthVox = FMath::Min(MToVox(bFarm ? P.HouseDepthMaxM : FMath::Lerp(P.HouseDepthMinM, P.HouseDepthMaxM, Hd01)), PlotDepthVox);
+		// Ecart lateral : au coeur, un passage (venelle vers la cour) dans une parcelle sur PassageChanceCore, sinon
+		// mur mitoyen ; en faubourg et aux champs, toujours un ecart, de PassageWidthM a DetachedGapM au bord.
+		int32 GapVox = 0;
+		if (Zt <= 0.f)
 		{
-			// Jardin ou champ aujourd'hui, maison demain (phases 6 et 7).
-			RecordLot(X, Y, Face, Wd, Dp, Type, bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
+			if (ToFloat01(Mix(Hh ^ 0x9A5u)) < P.PassageChanceCore) GapVox = MToVox(P.PassageWidthM);
+		}
+		else
+		{
+			GapVox = MToVox(FMath::Lerp(P.PassageWidthM, P.DetachedGapM, Tc));
+		}
+		GapVox = FMath::Min(GapVox, PlotFrontVox - MToVox(3.5f));   // une maison garde au moins 3,5 m de facade
+		GapVox = FMath::Max(GapVox, 0);
+		Passages += GapVox > 0 ? 1 : 0;
+		const bool bGapLow = (Hh >> 9) & 1u;   // cote de l'ecart : debut ou fin de la facade
+		const int32 HouseAlong0 = bGapLow ? GapVox : 0;
+		const int32 HouseFront = PlotFrontVox - GapVox;
+
+		FBuildingDesc D;
+		D.Type = Type;
+		PlotRect(X, Y, Face, HouseAlong0, HouseFront, 0, HouseDepthVox, D.MinXY, D.SizeXY);
+		int32 MinG = 0;
+		GroundUnder(D.MinXY, D.SizeXY, D.BaseZ, MinG);
+		D.FoundationZ = MinG - 3;
+		D.Floors = Floors;
+		D.FloorHeightVox = 30;
+		D.Facing = (uint8)Face;
+
+		// Batie aujourd'hui, ou laissee en jardin (lot de croissance : maison demain, phases 6 et 7).
+		const float Chance = bFields ? P.PlotBuildChanceOuter * 0.75f : FMath::Lerp(P.PlotBuildChanceCore, P.PlotBuildChanceOuter, Tc);
+		// Hameau : 0,35 comme avant. Site de chateau : 0, comme avant (le castelnau nait de la croissance, phase 6).
+		const float BuildChance = (Site.Type == ESettlementType::Hamlet) ? 0.35f
+			: (Site.Type == ESettlementType::Castle ? 0.f : Chance);
+		if (ToFloat01(Hh) >= BuildChance)
+		{
+			AddGrowthLot(Plan, Site, D, bInWalls ? GrowthLotKind::IntraMuros : GrowthLotKind::Open, (int64)D2C(X, Y));
+			++PlotsEmpty;
 			continue;
 		}
-
+		const int32 HouseRows = FMath::Min(FMath::DivideAndRoundUp(HouseDepthVox, Cell), Depth);
+		for (int32 k = 0; k < HouseRows; ++k)
+			for (int32 j = 0; j < Front; ++j)
+				R.Kind[R.Idx(X + AlX * j + InX * k, Y + AlY * j + InY * k)] = CK_Occupied;
 		// NB : le nombre d'etages des logis est recalcule par l'identite (EndBatch), selon la richesse.
-		if (TryParcel(X, Y, Face, Wd, Dp, Type, Floors, 30) == INDEX_NONE)
+		AddBuildingDesc(Plan, Site, D);
+		++PlotsBuilt;
+
+		// Annexe au fond du jardin (remise, cellier, grange), porte tournee vers la maison. Il faut au moins
+		// OutbuildingMinYardM de cour entre les deux.
+		const int32 OutDepthVox = MToVox(bFarm ? 6.f : 4.f);
+		const int32 YardVox = PlotDepthVox - HouseDepthVox - OutDepthVox;
+		const float OutChance = FMath::Lerp(P.OutbuildingChanceCore, P.OutbuildingChanceOuter, Tc);
+		if (YardVox >= MToVox(P.OutbuildingMinYardM) && ToFloat01(Mix(Hh ^ 0x0B7u)) < OutChance
+			&& Plan.Buildings.Num() - BuildingsBefore < P.MaxBuildingsPerSite)
 		{
-			TryParcel(X, Y, Face, 2, 2, Type, Floors, 30);   // plus petit si la place manque
+			const int32 OutFront = FMath::Min(PlotFrontVox - MToVox(1.5f), MToVox(bFarm ? 9.f : 6.f));
+			if (OutFront >= MToVox(3.f))
+			{
+				FBuildingDesc O;
+				O.Type = EBuildingType::Outbuilding;
+				const int32 Along0 = bGapLow ? PlotFrontVox - OutFront : 0;   // du cote oppose au passage
+				PlotRect(X, Y, Face, Along0, OutFront, PlotDepthVox - OutDepthVox, OutDepthVox, O.MinXY, O.SizeXY);
+				int32 OMin = 0;
+				GroundUnder(O.MinXY, O.SizeXY, O.BaseZ, OMin);
+				O.FoundationZ = OMin - 3;
+				O.Floors = 1;
+				O.FloorHeightVox = 30;
+				O.Facing = (uint8)(Face ^ 1);   // 0<->1, 2<->3 : vers la maison
+				AddBuildingDesc(Plan, Site, O);
+				++Outbuildings;
+			}
 		}
 	}
 
@@ -1691,10 +1867,12 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		AddRoadLots(In, Site, MinDist, Plan);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos"),
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d (%s) : %d batiments, %.1f ms | ilots : %d rues taillees (%d cellules, %d raccords), %d ilots desservis (plus grand %.0f m2, rue a %.0f m au plus), %d champs, %d enclos | parcelles : %d baties, %d en jardin (lots), %d annexes, %d avec ecart lateral, %.0f m2 en moyenne"),
 		Site.Id, *UEnum::GetValueAsString(Site.Type), Plan.Buildings.Num() - BuildingsBefore, (FPlatformTime::Seconds() - T0) * 1000.0,
 		Blocks.Cuts, Blocks.StreetCells, Blocks.Fallbacks, Blocks.Blocks, Blocks.LargestBlock * (double)P.LotCellM * P.LotCellM,
-		Blocks.MaxDepth * (double)P.LotCellM, Blocks.Fields, Blocks.Enclosed);
+		Blocks.MaxDepth * (double)P.LotCellM, Blocks.Fields, Blocks.Enclosed,
+		PlotsBuilt, PlotsEmpty, Outbuildings, Passages,
+		(PlotsBuilt + PlotsEmpty) > 0 ? (double)PlotAreaCells * P.LotCellM * P.LotCellM / (PlotsBuilt + PlotsEmpty) : 0.0);
 	const int32 DumpId = CVarSettlementDumpSite.GetValueOnAnyThread();
 	if (DumpId == Site.Id || DumpId == -2)
 	{

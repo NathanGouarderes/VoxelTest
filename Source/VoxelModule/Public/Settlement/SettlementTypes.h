@@ -26,7 +26,9 @@ enum class EBuildingType : uint8
 	Keep,
 	Tower,
 	WallSegment,
-	Gatehouse
+	Gatehouse,
+	Outbuilding   // annexe au fond d'une parcelle (remise, cellier, grange) : 1 niveau, personne n'y loge.
+	              // Ajoute A LA FIN : les valeurs deja ecrites (journal, sauvegardes) gardent leur sens.
 };
 
 UENUM()
@@ -278,6 +280,9 @@ struct VOXELMODULE_API FSettlementParams
 	UPROPERTY(EditAnywhere) float CityCastleHalfSizeM = 40.f;
 	UPROPERTY(EditAnywhere) float KeepSizeM = 14.f;
 
+	// Ilots de 50 x 100 m environ, comme dans les villes medievales : la coupe d'un ilot trop profond passe par son
+	// milieu, donc un ilot fini fait de BlockMaxDepthM a 2 x BlockMaxDepthM de large ; chaque rive y loge des parcelles
+	// de 16 a 32 m de fond (phase 2). Avec 20 m (phase 1 seule), les ilots ne faisaient que ~24 m : pas de jardins.
 	// Ilots (option D, phase 1) : des rues sont taillees dans chaque quartier jusqu'a ce qu'aucune cellule libre ne
 	// soit a plus de BlockMaxDepthM d'une rue, et qu'aucun ilot ne depasse BlockMaxLengthM de long. Avant, seules les
 	// frontieres entre quartiers etaient des rues : l'interieur des quartiers (300 m en ville) restait vide.
@@ -287,11 +292,34 @@ struct VOXELMODULE_API FSettlementParams
 	// entre quartiers et les routes y passent, avec les faubourgs le long des routes). Sans cette limite, toute la
 	// cite (1,2 km de rayon) etait quadrillee et atteignait MaxBuildingsPerSite.
 	// Villages : les deux longueurs x VillageBlockScale partout (ilots plus larges, plus de jardins). Hameaux : rien.
-	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxDepthM = 20.f;
-	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxLengthM = 72.f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxDepthM = 32.f;
+	UPROPERTY(EditAnywhere, Category = "Ilots") float BlockMaxLengthM = 96.f;
 	UPROPERTY(EditAnywhere, Category = "Ilots") float FaubourgRingFrac = 0.2f;
 	UPROPERTY(EditAnywhere, Category = "Ilots") float OuterBlockScale = 3.f;
 	UPROPERTY(EditAnywhere, Category = "Ilots") float VillageBlockScale = 1.5f;
+
+	// Parcelles en lanieres (option D, phase 2). Une parcelle part de la rue et s'enfonce jusqu'au milieu de l'ilot,
+	// au plus PlotDepthCoreM au coeur, PlotDepthOuterM au bord des faubourgs, aux champs et pour les fermes.
+	// La maison est sur la rue (HouseDepthMinM a HouseDepthMaxM de profondeur) ; derriere : cour et jardin, et une
+	// annexe au fond avec une chance OutbuildingChance* s'il reste OutbuildingMinYardM de cour.
+	// Ecart entre maisons : au coeur, un passage de PassageWidthM dans une parcelle sur PassageChanceCore (sinon mur
+	// mitoyen, comme dans les villes d'alors) ; dans les faubourgs, toujours, de PassageWidthM a DetachedGapM au bord.
+	// Densite : une parcelle est batie avec la chance PlotBuildChanceCore au coeur, PlotBuildChanceOuter au bord des
+	// faubourgs, 75 % de celle-ci aux champs ; sinon c'est un jardin, et un lot pour la croissance.
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PlotFrontageM = 8.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float WidePlotChance = 0.15f;   // parcelle d'une cellule de plus
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PlotDepthCoreM = 32.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PlotDepthOuterM = 48.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float HouseDepthMinM = 8.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float HouseDepthMaxM = 12.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PassageChanceCore = 0.35f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PassageWidthM = 1.2f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float DetachedGapM = 3.f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PlotBuildChanceCore = 0.9f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float PlotBuildChanceOuter = 0.4f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float OutbuildingChanceCore = 0.25f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float OutbuildingChanceOuter = 0.6f;
+	UPROPERTY(EditAnywhere, Category = "Parcelles") float OutbuildingMinYardM = 4.f;
 
 	// Identite des batiments (richesse, style, hauteur, echoppes...)
 	UPROPERTY(EditAnywhere, Category = "Settlement|Identite") FSettlementIdentityParams Identity;
