@@ -84,6 +84,32 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Rendu", meta = (ClampMin = "0.5", ClampMax = "120"))
 	float WetDryRealMinutes = 8.0f;
 
+	// ---------- Brouillard (phase 4) : calcule par chaque machine qui affiche, lu a chaque image ----------
+
+	/** Faux : le brouillard du niveau reste tel quel (ni vallees, ni mer, ni brume de pluie). */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard")
+	bool bFogEnabled = true;
+
+	/** Brouillard de vallee a pleine force : extinction par metre au fond. 0,03 = visibilite d'environ 100 m. */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard", meta = (ClampMin = "0", ClampMax = "1"))
+	float ValleyFogExtinctionPerM = 0.03f;
+
+	/** Epaisseur du brouillard de vallee a pleine force (m au-dessus du fond du creux). */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard", meta = (ClampMin = "5", ClampMax = "500"))
+	float ValleyFogMaxThicknessM = 120.0f;
+
+	/** Brouillard de mer a pleine force : extinction par metre au niveau de la mer. */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard", meta = (ClampMin = "0", ClampMax = "1"))
+	float SeaFogExtinctionPerM = 0.02f;
+
+	/** Epaisseur du brouillard de mer (m au-dessus de la mer). */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard", meta = (ClampMin = "10", ClampMax = "1000"))
+	float SeaFogThicknessM = 200.0f;
+
+	/** Brume de pluie : le brouillard du niveau est multiplie jusqu'a (1 + ce facteur) sous une forte pluie. */
+	UPROPERTY(Config, EditAnywhere, Category = "Brouillard", meta = (ClampMin = "0", ClampMax = "20"))
+	float RainHazeBoost = 2.0f;
+
 	// ---------- Eclairs (phase 3) : decides par le SERVEUR ----------
 
 	/** Eclairs par minute reelle dans une cellule d'orage a pleine force (4 x 4 km). */

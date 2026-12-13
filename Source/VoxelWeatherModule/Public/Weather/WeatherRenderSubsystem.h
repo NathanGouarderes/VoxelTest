@@ -87,6 +87,8 @@ public:
 	void SetForced(const FWeatherCell& Cell);
 	void ClearForced();
 	bool IsForced() const { return bForced; }
+	/** La meteo imposee par Weather.Force, ou nul. Le brouillard (phase 4) s'en sert aussi. */
+	const FWeatherCell* GetForcedCell() const { return bForced ? &Forced : nullptr; }
 
 	/** Debug : un eclair dessine localement, sans passer par le serveur (banc de mesure). */
 	void PlayLocalStrike(const FVector& GroundCm, uint16 Seed, uint8 Energy, bool bGround);

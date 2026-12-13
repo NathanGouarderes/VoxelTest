@@ -12,11 +12,18 @@
 //   Weather.RenderBench [images=120]   : temps GPU, rendu coupe puis qualites 0 a 3, sous un orage impose
 //   Weather.ShelterTest                : verifie la carte d'abri (sens de l'image, unite) contre des rayons
 //   Weather.Quality 0..3, Weather.Render 0|1 : variables de console (WeatherRenderSubsystem.cpp)
+// Phase 4 (brouillard) :
+//   Weather.FogInfo                    : facteurs du brouillard, creux trouves, volumes affiches
+//   Weather.FogForce <vallee> [mer] [brume] | off : impose la force des brouillards (0..1) a l'affichage local
+//   Weather.FogTestBasin <rayon m> | 0 : un creux de test sous la camera, pour voir le brouillard de vallee partout
+//   Weather.FogBench [images=120]      : temps GPU, brouillard coupe puis en marche puis camera dans un creux
+//   Weather.Fog 0|1                    : variable de console (WeatherFogSubsystem.cpp)
 // Champs : nuages, pluie, temperature, vent, pression, humidite, orages (ou cloud, rain, temp, wind, pressure, humidity, storm).
 
 #include "Weather/WeatherSubsystem.h"
 #include "Weather/WeatherClientComponent.h"
 #include "Weather/WeatherRenderSubsystem.h"
+#include "Weather/WeatherFogSubsystem.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "VoxelWeatherModule.h"
 
@@ -307,5 +314,61 @@ static FAutoConsoleCommandWithWorldAndArgs GWeatherShelterTestCmd(
 			{
 				Render->RequestShelterTest();
 				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | test de l'abri : en attente d'une capture au-dessus du terrain"));
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherFogInfoCmd(
+	TEXT("Weather.FogInfo"),
+	TEXT("Etat du brouillard : facteurs (humidite, calme, ciel, pluie, heure, soleil), creux du relief trouves, volumes affiches."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (const UWeatherFogSubsystem* Fog = UWeatherFogSubsystem::Get(World))
+			{
+				Fog->LogInfo();
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherFogForceCmd(
+	TEXT("Weather.FogForce"),
+	TEXT("Weather.FogForce <vallee 0..1> [mer 0..1] [brume 0..1] | off : impose la force des brouillards a l'affichage de CETTE machine."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UWeatherFogSubsystem* Fog = UWeatherFogSubsystem::Get(World);
+			if (!Fog)
+			{
+				return;
+			}
+			if (Args.Num() == 0 || Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+			{
+				Fog->ClearForced();
+				UE_LOG(LogVoxelWeather, Display, TEXT("METEO | brouillard : retour a la meteo recue"));
+				return;
+			}
+			const float V = FCString::Atof(*Args[0]);
+			const float S = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.0f;
+			const float H = Args.Num() > 2 ? FCString::Atof(*Args[2]) : 0.0f;
+			Fog->SetForced(V, S, H);
+			UE_LOG(LogVoxelWeather, Display, TEXT("METEO | brouillard impose : vallee %.2f, mer %.2f, brume %.2f"), V, S, H);
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherFogTestBasinCmd(
+	TEXT("Weather.FogTestBasin"),
+	TEXT("Weather.FogTestBasin <rayon en m> | 0 : pose un creux de test sous la camera (il recoit le brouillard de vallee)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UWeatherFogSubsystem* Fog = UWeatherFogSubsystem::Get(World))
+			{
+				Fog->SetTestBasin(Args.Num() > 0 ? FCString::Atod(*Args[0]) : 0.0);
+			}
+		}));
+
+static FAutoConsoleCommandWithWorldAndArgs GWeatherFogBenchCmd(
+	TEXT("Weather.FogBench"),
+	TEXT("Weather.FogBench [images=120] : temps GPU, brouillard coupe, en marche au maximum, camera dans un creux plein. Resultat dans le log."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UWeatherFogSubsystem* Fog = UWeatherFogSubsystem::Get(World))
+			{
+				Fog->StartGpuBench(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 120);
 			}
 		}));
