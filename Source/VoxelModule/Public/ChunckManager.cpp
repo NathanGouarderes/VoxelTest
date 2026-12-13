@@ -50,6 +50,14 @@ AChunckManager::AChunckManager() :
     CurrentMeshJob = 0;
     bReplicates = true; // sans ca, aucune propriete de cet acteur ne part sur le reseau
     bAlwaysRelevant = true; // pertinent pour TOUS les clients, a toute distance (sinon coupe a 150 m)
+#if WITH_EDITORONLY_DATA
+    // World Partition : le manager porte TOUT le monde voxel (chunks, clipmap, villes, rivieres). Charge par cellule,
+    // il etait decharge des que le joueur s'eloignait de sa cellule (EndPlay, puis plus aucun terrain ni ville).
+    // Il doit rester charge en permanence. C'est la valeur par defaut : l'instance de FirstLevel n'enregistre pas cette
+    // case, elle la prend donc sans etre re-sauvegardee (verifie hors ecran). Si un niveau l'a cochee a la main,
+    // decocher « Is Spatially Loaded » dans les details du ChunckManager, puis sauvegarder.
+    bIsSpatiallyLoaded = false;
+#endif
     EditJournal.LocalChunkManager = this; // le journal saura quel manager prevenir a la reception
     ZoneJournal.OnChanged.BindUObject(this, &AChunckManager::OnZoneJournalChanged);   // zones : meme principe
     BrushIndex = MakeShared<FVoxelBrushIndex, ESPMode::ThreadSafe>();   // source de verite des pinceaux

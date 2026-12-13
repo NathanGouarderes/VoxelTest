@@ -489,11 +489,12 @@ struct VOXELMODULE_API FWorldMapSpawnParams
     UPROPERTY(EditAnywhere, Category = "Apparition")
     bool bEnabled = true;
 
-    /** Altitude du point, en m au-dessus de la mer : une plaine, ni la cote ni la montagne. */
+    /** Altitude du point, en m au-dessus de la mer : ni la cote ni la montagne. 500 m (et non plus 250) : les
+     *  piemonts, au pied du relief, entrent dans la recherche. */
     UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "0"))
     int32 MinAltitudeM = 15;
     UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
-    int32 MaxAltitudeM = 250;
+    int32 MaxAltitudeM = 500;
 
     /** Pente maximale autour du point (%), mesuree sur la grille de relief. */
     UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
@@ -509,6 +510,14 @@ struct VOXELMODULE_API FWorldMapSpawnParams
     int32 RiverAreaKm2 = 2000;
     UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "250"))
     int32 RiverDistanceM = 1500;
+
+    /** Relief en vue : un point au moins MinReliefInViewM plus haut que le point d'apparition doit se trouver a moins
+     *  de ReliefViewKm (montagnes ou hautes collines a l'horizon). Premiere condition relachee si rien ne passe.
+     *  0 : condition desactivee. */
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "0"))
+    int32 MinReliefInViewM = 1200;
+    UPROPERTY(EditAnywhere, Category = "Apparition", meta = (ClampMin = "1"))
+    int32 ReliefViewKm = 15;
 };
 
 USTRUCT()

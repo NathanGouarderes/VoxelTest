@@ -25,22 +25,23 @@ struct FTerrainMapDetail
 
     // ---- Ondulations : fBm lent, partout sur terre, meme force en plaine et en montagne ----
     // La carte (pas de 250 m) lisse tout ce qui est plus petit qu'environ 1 km : sans ce bruit, une plaine de la
-    // carte est vraiment plate a hauteur d'homme. Pentes moyennes ~ 2 pi x amplitude / longueur d'onde (~8 %).
+    // carte est vraiment plate a hauteur d'homme. Pentes moyennes ~ 2 pi x amplitude / longueur d'onde (~13 %).
+    // 30 m (et non plus 18) : a 18 m, une plaine restait plate a perte de vue a hauteur d'homme.
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "50"))
     float RollingWavelengthM = 1400.0f;
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "1", ClampMax = "8"))
     int32 RollingOctaves = 3;
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "0"))
-    float RollingAmplitudeM = 18.0f;
+    float RollingAmplitudeM = 30.0f;
 
     // ---- Collines : fBm, partout, plus forte en relief accidente ----
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "10"))
     float HillsWavelengthM = 320.0f;
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "1", ClampMax = "8"))
     int32 HillsOctaves = 4;
-    /** Amplitude en plaine (m). */
+    /** Amplitude en plaine (m). 10 m (et non plus 6) : des buttes qu'on voit, et qui cachent un peu l'horizon. */
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "0"))
-    float HillsFlatAmplitudeM = 6.0f;
+    float HillsFlatAmplitudeM = 10.0f;
     /** Amplitude en relief accidente (m). */
     UPROPERTY(EditAnywhere, Category = "Relief", meta = (ClampMin = "0"))
     float HillsRoughAmplitudeM = 14.0f;

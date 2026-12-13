@@ -27,6 +27,24 @@ namespace WorldMapSpawn
             });
     }
 
+    /** Meme maximum glissant, sur des altitudes (int16). Sert au « relief en vue » : le plus haut point a R cases. */
+    void MaxFilterInt16(const int16* In, int16* Out, int32 N, int32 R, bool bAlongX)
+    {
+        ParallelFor(N, [In, Out, N, R, bAlongX](int32 Line)
+            {
+                for (int32 K = 0; K < N; ++K)
+                {
+                    int16 Best = MIN_int16;
+                    for (int32 Q = FMath::Max(0, K - R); Q <= FMath::Min(N - 1, K + R); ++Q)
+                    {
+                        const int64 Idx = bAlongX ? (int64)Line * N + Q : (int64)Q * N + Line;
+                        Best = FMath::Max(Best, In[Idx]);
+                    }
+                    Out[bAlongX ? (int64)Line * N + K : (int64)K * N + Line] = Best;
+                }
+            });
+    }
+
     /** Climats ou l'on peut apparaitre et batir sans lutter : temperes. */
     bool IsTemperate(uint8 Zone)
     {
@@ -137,6 +155,35 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
     Tmp.Empty();
     const uint8* NearP = NearRiver.GetData();
 
+    // 2b) Relief en vue : altitude du plus haut point a moins de ReliefViewKm, sur la grille macro (1 km).
+    //     Chaque case macro prend le maximum des echantillons de relief qu'elle couvre, puis maximum glissant
+    //     (lignes, puis colonnes : un carre de cote 2R + 1, assez proche d'un cercle pour ce critere).
+    TArray<int16> MacroMax;
+    TArray<int16> InView;
+    MacroMax.Init(MIN_int16, (int32)NumMacro);
+    InView.SetNumUninitialized((int32)NumMacro);
+    for (int32 J = 0; J < NR; ++J)
+    {
+        const int64 MJ = FMath::Min<int64>((int64)J * ReliefM / MacroM, N - 1);
+        for (int32 I = 0; I < NR; ++I)
+        {
+            const int64 MI = FMath::Min<int64>((int64)I * ReliefM / MacroM, N - 1);
+            int16& M = MacroMax[(int32)(MJ * N + MI)];
+            M = FMath::Max<int16>(M, (int16)HeightAt((int64)J * NR + I));
+        }
+    }
+    const int32 ViewR = (int32)FMath::Max<int64>(1, (int64)P.ReliefViewKm * 1000 / MacroM);
+    {
+        TArray<int16> TmpView;
+        TmpView.SetNumUninitialized((int32)NumMacro);
+        MaxFilterInt16(MacroMax.GetData(), TmpView.GetData(), N, ViewR, true);
+        MaxFilterInt16(TmpView.GetData(), InView.GetData(), N, ViewR, false);
+    }
+    MacroMax.Empty();
+    const int16* InViewP = InView.GetData();
+    // Denivele demande, en unites de la carte (WorldMapHeightUnitCm) : arrondi au-dessus.
+    const int64 MinReliefUnits = ((int64)P.MinReliefInViewM * 100 + WorldMapHeightUnitCm - 1) / WorldMapHeightUnitCm;
+
     // 3) Centre de l'ile : barycentre des echantillons de terre (sommes entieres, ordre fixe).
     int64 SumI = 0;
     int64 SumJ = 0;
@@ -170,7 +217,9 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
     TArray<int32> RowBestI;
     RowBest.SetNumUninitialized(NR);
     RowBestI.SetNumUninitialized(NR);
-    for (int32 Level = 0; Level <= 4; ++Level)
+    // Niveaux : 0 = tout + relief en vue ; 1 = sans relief en vue ; 2 = sans riviere ; 3 = sans climat ;
+    // 4 = sans distance a la mer ; 5 = la terre la plus proche du centre.
+    for (int32 Level = 0; Level <= 5; ++Level)
     {
         ParallelFor(NR, [&](int32 J)
             {
@@ -183,7 +232,7 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
                     {
                         continue;
                     }
-                    if (Level < 4)
+                    if (Level < 5)
                     {
                         uint16 Lake = 0;
                         FMemory::Memcpy(&Lake, LakeData + Idx * 2, 2);
@@ -200,11 +249,11 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
                         {
                             continue;
                         }
-                        if (Level < 3 && SeaKmAt(I, J) < P.MinSeaDistanceKm)
+                        if (Level < 4 && SeaKmAt(I, J) < P.MinSeaDistanceKm)
                         {
                             continue;
                         }
-                        if (Level < 2)
+                        if (Level < 3)
                         {
                             const int64 MI = FMath::Min<int64>(((int64)I * ReliefM + MacroM / 2) / MacroM, N - 1);
                             const int64 MJ = FMath::Min<int64>(((int64)J * ReliefM + MacroM / 2) / MacroM, N - 1);
@@ -213,9 +262,20 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
                                 continue;
                             }
                         }
-                        if (Level < 1 && NearP[Idx] < RiverCode)
+                        if (Level < 2 && NearP[Idx] < RiverCode)
                         {
                             continue;
+                        }
+                        if (Level < 1)
+                        {
+                            // Une montagne ou de hautes collines a l'horizon : sans elles, une plaine de la carte
+                            // est plate jusqu'au bout de la vue.
+                            const int64 MI = FMath::Min<int64>(((int64)I * ReliefM + MacroM / 2) / MacroM, N - 1);
+                            const int64 MJ = FMath::Min<int64>(((int64)J * ReliefM + MacroM / 2) / MacroM, N - 1);
+                            if ((int64)InViewP[MJ * N + MI] - H < MinReliefUnits)
+                            {
+                                continue;
+                            }
                         }
                     }
                     const int64 D = (I - CI) * (I - CI) + (J - CJ) * (J - CJ);
@@ -264,6 +324,11 @@ bool FWorldMapSpawn::FindAndApplyAnchor(FWorldMap& Map, FWorldMapSpawnReport& Ou
     OutReport.AltitudeM = (int32)((HeightAt(Idx) * WorldMapHeightUnitCm - SeaLevelCm) / 100);
     OutReport.SeaDistanceKm = (int32)SeaKmAt(OutReport.CellI, OutReport.CellJ);
     OutReport.ClimateZone = Map.SampleNearest(EWorldMapField::ClimateZone, 0, 0);
+    {
+        const int64 MI = FMath::Min<int64>(((int64)OutReport.CellI * ReliefM + MacroM / 2) / MacroM, N - 1);
+        const int64 MJ = FMath::Min<int64>(((int64)OutReport.CellJ * ReliefM + MacroM / 2) / MacroM, N - 1);
+        OutReport.ReliefInViewM = (int32)(((int64)InViewP[MJ * N + MI] - HeightAt(Idx)) * WorldMapHeightUnitCm / 100);
+    }
     OutReport.Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
     return true;
 }

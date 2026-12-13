@@ -368,13 +368,22 @@ void AChunckManager::LoadWorldMapBlocking()
 
     // Branchement : la config porte la carte ; chaque copie (zones, villes, rivieres) et chaque job la portera aussi.
     TerrainConfig->WorldMap = WorldMap;
+    // Rivieres locales : l'ancien « bord de l'ile » (RiverParams.IslandMin / IslandMax, regle dans le niveau pour le
+    // terrain en couches) ne veut plus rien dire sur la carte, qui a sa propre mer : une riviere qui le franchissait
+    // etait refusee (« fin bord d'ile »), et AUCUNE riviere ne restait. Sur la carte, les rivieres finissent a la mer,
+    // a une confluence ou au bord de la region de calcul.
+    if (RiverParams.bUseIslandBounds)
+    {
+        RiverParams.bUseIslandBounds = false;
+        UE_LOG(LogTemp, Display, TEXT("WORLDMAP | %s : bord d'ile des rivieres ignore (la carte a sa propre mer)"), WorldMapDebug::NetRoleName(*this));
+    }
     // Et les autres modules (meteo...) la trouvent ici, sans dependre du ChunckManager.
     FWorldMapRegistry::Publish(GetWorld(), WorldMap);
     const FWorldMapSpawnReport& S = Report.Spawn;
     UE_LOG(LogTemp, Display,
-        TEXT("WORLDMAP | %s : terrain branche sur la carte | altitudes %d .. %d vox | origine du monde = case relief (%d, %d), %d m, mer a %d km, %s (niveau de repli %d), cherchee en %.0f ms"),
+        TEXT("WORLDMAP | %s : terrain branche sur la carte | altitudes %d .. %d vox | origine du monde = case relief (%d, %d), %d m, mer a %d km, %s, relief en vue +%d m (niveau de repli %d), cherchee en %.0f ms"),
         WorldMapDebug::NetRoleName(*this), WorldMap->GetMinHeightVox(), WorldMap->GetMaxHeightVox(), S.CellI, S.CellJ,
-        S.AltitudeM, S.SeaDistanceKm, FWorldMapClimate::ZoneName(S.ClimateZone), S.RelaxLevel, Report.PrepareMs);
+        S.AltitudeM, S.SeaDistanceKm, FWorldMapClimate::ZoneName(S.ClimateZone), S.ReliefInViewM, S.RelaxLevel, Report.PrepareMs);
 }
 
 void AChunckManager::OnWorldMapReady(FWorldMapPtr NewMap, const FWorldMapBuildReport& Report)
@@ -796,6 +805,69 @@ static FAutoConsoleCommandWithWorldAndArgs GTerrainInfoCommand(
             {
                 Manager->TerrainInfo();
             }
+        }));
+
+static FAutoConsoleCommandWithWorldAndArgs GTerrainReliefCommand(
+    TEXT("Terrain.Relief"),
+    TEXT("Terrain.Relief [rayon_km=10] [pas_m=50] : altitude min, max, moyenne et ecart type, pente moyenne et maximale autour du joueur."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            AChunckManager* M = WorldMapDebug::FindManager(World);
+            if (!M || !M->TerrainGenerator.IsReady())
+            {
+                return;
+            }
+            const double RadiusM = Args.Num() > 0 ? FMath::Clamp(FCString::Atod(*Args[0]), 0.1, 100.0) * 1000.0 : 10000.0;
+            const double StepM = Args.Num() > 1 ? FMath::Clamp(FCString::Atod(*Args[1]), 5.0, 2000.0) : 50.0;
+            FVector Center = FVector::ZeroVector;
+            if (APlayerController* PC = World->GetFirstPlayerController())
+            {
+                Center = PC->GetPawn() ? PC->GetPawn()->GetActorLocation() : PC->GetFocalLocation();
+            }
+            const double VoxM = (double)M->VoxelSize / 100.0;
+            const int32 Half = FMath::CeilToInt(RadiusM / StepM);
+            const int32 Side = 2 * Half + 1;
+            TArray<float> H;
+            H.SetNumUninitialized(Side * Side);
+            const double T0 = FPlatformTime::Seconds();
+            for (int32 J = 0; J < Side; ++J)
+            {
+                for (int32 I = 0; I < Side; ++I)
+                {
+                    const double XM = Center.X / 100.0 + (I - Half) * StepM;
+                    const double YM = Center.Y / 100.0 + (J - Half) * StepM;
+                    H[I + J * Side] = (float)(M->TerrainGenerator.ComputeHeight((float)(XM / VoxM), (float)(YM / VoxM)) * VoxM);
+                }
+            }
+            double Sum = 0.0, Sum2 = 0.0, SlopeSum = 0.0;
+            float Min = TNumericLimits<float>::Max(), Max = TNumericLimits<float>::Lowest(), SlopeMax = 0.0f;
+            int32 Steep = 0;
+            for (int32 J = 0; J < Side; ++J)
+            {
+                for (int32 I = 0; I < Side; ++I)
+                {
+                    const float V = H[I + J * Side];
+                    Min = FMath::Min(Min, V);
+                    Max = FMath::Max(Max, V);
+                    Sum += V;
+                    Sum2 += (double)V * V;
+                    if (I + 1 < Side && J + 1 < Side)
+                    {
+                        const float Sx = (H[I + 1 + J * Side] - V) / (float)StepM;
+                        const float Sy = (H[I + (J + 1) * Side] - V) / (float)StepM;
+                        const float Sl = FMath::Sqrt(Sx * Sx + Sy * Sy);
+                        SlopeSum += Sl;
+                        SlopeMax = FMath::Max(SlopeMax, Sl);
+                        Steep += Sl > 0.25f ? 1 : 0;
+                    }
+                }
+            }
+            const int32 Num = Side * Side;
+            const int32 NumSlopes = (Side - 1) * (Side - 1);
+            const double Mean = Sum / Num;
+            UE_LOG(LogTemp, Display, TEXT("TERRAIN RELIEF | %.1f km autour de (%.0f, %.0f) m, pas %.0f m : altitude %.0f .. %.0f m (moyenne %.0f, ecart type %.1f m) | pente moyenne %.1f %%, max %.0f %%, %.1f %% du terrain au-dessus de 25 %% | %.0f ms"),
+                RadiusM / 1000.0, Center.X / 100.0, Center.Y / 100.0, StepM, Min, Max, Mean, FMath::Sqrt(FMath::Max(Sum2 / Num - Mean * Mean, 0.0)),
+                100.0 * SlopeSum / NumSlopes, 100.0 * SlopeMax, 100.0 * Steep / NumSlopes, (FPlatformTime::Seconds() - T0) * 1000.0);
         }));
 
 static FAutoConsoleCommandWithWorldAndArgs GTerrainBenchCommand(

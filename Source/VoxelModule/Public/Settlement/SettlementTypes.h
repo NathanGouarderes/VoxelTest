@@ -125,25 +125,32 @@ FORCEINLINE int32 BuildingRoofRise(const FBuildingDesc& B)
 // Identifiants de materiaux : DOIVENT correspondre a ta UVoxelMaterialLibrary
 // (meme indice dans la Texture2DArray et dans Physics / Gameplay / DebugNames).
 // Ce sont des valeurs PAR DEFAUT : regle-les dans l'editeur, sur le ChunckManager.
+//
+// Indices releves sur ta Texture2DArray (TT2D_VoxelAlbedo, nuancier pose en jeu le 13/12/2026) :
+//   1 herbe, 2 gravier gris, 3 terre, 4 roche alteree (olive sombre), 5 tuile rouge, 6 gris sombre (ardoise),
+//   7 planches de bois, 8 pierre grise, 9 calcaire creme, 10 noir. Au-dela de 10, la texture affichee est l'herbe.
+// Avant, Stone et Foundation valaient 1 (herbe) et Slate, Ashlar, Daub 11 a 13 (hors du tableau, herbe aussi) :
+// les sites batis en pierre (au-dessus de StoneStyleAltitudeVox) sortaient entierement verts, toits compris.
+// Pas encore de texture propre pour le torchis ni la brique : ils empruntent la terre et la tuile.
 USTRUCT(BlueprintType)
 struct VOXELMODULE_API FSettlementMaterials
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere) uint8 Stone = 1;
-	UPROPERTY(EditAnywhere) uint8 Cobble = 2;
-	UPROPERTY(EditAnywhere) uint8 Wood = 3;
-	UPROPERTY(EditAnywhere) uint8 Plaster = 4;
+	UPROPERTY(EditAnywhere) uint8 Stone = 8;    // moellons : pierre grise
+	UPROPERTY(EditAnywhere) uint8 Cobble = 2;   // paves : gravier gris
+	UPROPERTY(EditAnywhere) uint8 Wood = 7;     // planches
+	UPROPERTY(EditAnywhere) uint8 Plaster = 9;  // enduit clair : calcaire creme
 	UPROPERTY(EditAnywhere) uint8 Roof = 5;     // tuile
-	UPROPERTY(EditAnywhere) uint8 Foundation = 1;
-	UPROPERTY(EditAnywhere) uint8 Cloth = 6;
-	UPROPERTY(EditAnywhere) uint8 Iron = 7;
-	UPROPERTY(EditAnywhere) uint8 Hay = 8;
-	UPROPERTY(EditAnywhere) uint8 Thatch = 9;
-	UPROPERTY(EditAnywhere) uint8 Brick = 10;
-	UPROPERTY(EditAnywhere) uint8 Slate = 11;   // ardoise
-	UPROPERTY(EditAnywhere) uint8 Ashlar = 12;  // pierre de taille
-	UPROPERTY(EditAnywhere) uint8 Daub = 13;    // torchis
+	UPROPERTY(EditAnywhere) uint8 Foundation = 8;
+	UPROPERTY(EditAnywhere) uint8 Cloth = 4;
+	UPROPERTY(EditAnywhere) uint8 Iron = 10;
+	UPROPERTY(EditAnywhere) uint8 Hay = 9;
+	UPROPERTY(EditAnywhere) uint8 Thatch = 9;   // chaume : paille claire
+	UPROPERTY(EditAnywhere) uint8 Brick = 5;    // provisoire : tuile
+	UPROPERTY(EditAnywhere) uint8 Slate = 6;    // ardoise
+	UPROPERTY(EditAnywhere) uint8 Ashlar = 9;   // pierre de taille : calcaire
+	UPROPERTY(EditAnywhere) uint8 Daub = 3;     // torchis : terre (provisoire)
 };
 
 USTRUCT(BlueprintType)
