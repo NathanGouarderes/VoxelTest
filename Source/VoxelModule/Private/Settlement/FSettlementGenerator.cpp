@@ -104,6 +104,28 @@ namespace
 		TEXT("generation : -dpcvars=Settlement.Rotate=0. Meme valeur sur toutes les machines, sinon desynchro."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarSettlementCapital(
+		TEXT("Settlement.Capital"),
+		-1,
+		TEXT("Option D, phase 6 : plan de la capitale. -1 (defaut) : celui des parametres (SettlementParams.CapitalMode) ;\n")
+		TEXT("0 : procedural, comme les autres villes ; 1 : carte texte Content/Settlement/Capitals/<carte>.txt.\n")
+		TEXT("Lu a la generation : -dpcvars=Settlement.Capital=1. Meme valeur (et meme fichier) sur toutes les machines."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<FString> CVarSettlementCapitalMap(
+		TEXT("Settlement.CapitalMap"),
+		TEXT(""),
+		TEXT("Option D, phase 6 : nom de la carte de la capitale (sans .txt). Vide : SettlementParams.CapitalMap.\n")
+		TEXT("Lu a la generation : -dpcvars=Settlement.CapitalMap=Aurelle."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarSettlementCapitalSite(
+		TEXT("Settlement.CapitalSite"),
+		-2,
+		TEXT("Option D, phase 6 : Id du site qui recoit la carte. -2 (defaut) : SettlementParams.CapitalSiteId ; -1 : la premiere\n")
+		TEXT("cite, sinon le premier bourg. Village, bourg ou cite seulement. Lu a la generation : -dpcvars=Settlement.CapitalSite=3."),
+		ECVF_Default);
+
 	const TCHAR* FormName(ETownForm F)
 	{
 		switch (F)
@@ -114,9 +136,25 @@ namespace
 		case ETownForm::Castelnau:     return TEXT("castelnau");
 		case ETownForm::Port:          return TEXT("port");
 		case ETownForm::CastleOnly:    return TEXT("chateau seul");
+		case ETownForm::Capital:       return TEXT("capitale (carte)");
 		default:                       return TEXT("organique");
 		}
 	}
+
+	// Option D, phase 6 : ce que la carte de la capitale a construit (journal).
+	struct FCapitalStats
+	{
+		int32 WallCells = 0;     // cellules d'enceinte (murs, tours, portes)
+		int32 Gates = 0;
+		int32 RoadGates = 0;     // dont portes ouvertes par une route du monde
+		int32 Towers = 0;
+		int32 InsideCells = 0;   // cellules enfermees par l'enceinte (0 : pas d'enceinte, ou elle ne ferme rien)
+		int32 Churches = 0;
+		int32 Halls = 0;
+		int32 Castles = 0;
+		int32 NotRect = 0;       // monuments dessines en L ou en croix : construits sur leur rectangle englobant
+		int32 TooSmall = 0;      // monuments trop petits : leurs cellules redeviennent un ilot
+	};
 
 	struct FBlockStats
 	{
@@ -820,6 +858,81 @@ void FSettlementGenerator::FindSites(const FSettlementGenInput& In, FSettlementP
 
 // ---------- Option D, phase 4 : formes ----------
 
+int32 FSettlementGenerator::ResolveCapital(const FSettlementGenInput& In, const FSettlementPlan& Plan)
+{
+	const FSettlementParams& P = In.Params;
+	Capital.Reset();
+
+	// Mode : la cvar (si elle est posee) l'emporte sur les parametres de l'acteur.
+	const int32 ModeCVar = CVarSettlementCapital.GetValueOnAnyThread();
+	const bool bTextMap = (ModeCVar >= 0) ? (ModeCVar == 1) : (P.CapitalMode == ESettlementCapitalMode::TextMap);
+	if (!bTextMap)
+	{
+		return INDEX_NONE;   // capitale procedurale : rien a journaliser, le plan reste celui de la phase 5
+	}
+
+	const FString MapCVar = CVarSettlementCapitalMap.GetValueOnAnyThread();
+	const FString MapName = MapCVar.IsEmpty() ? P.CapitalMap : MapCVar;
+	FString Error;
+	TSharedPtr<const FCapitalMap, ESPMode::ThreadSafe> Map = FCapitalMap::Load(MapName, Error);
+	if (!Map.IsValid())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | capitale : carte « %s » refusee (%s) -> capitale procedurale"), *MapName, *Error);
+		return INDEX_NONE;
+	}
+	// La carte compte en cellules du generateur : une autre taille de cellule l'etirerait sans le dire.
+	if (FMath::Abs(Map->CellM - P.LotCellM) > 0.01f)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | capitale : carte « %s » dessinee en cellules de %.2f m, le generateur en utilise %.2f (LotCellM) -> capitale procedurale"),
+			*MapName, Map->CellM, P.LotCellM);
+		return INDEX_NONE;
+	}
+
+	// Site : la cvar, sinon le parametre ; -1 = la premiere cite, a defaut le premier bourg (ordre du plan : le meme
+	// partout).
+	const int32 SiteCVar = CVarSettlementCapitalSite.GetValueOnAnyThread();
+	const int32 Wanted = (SiteCVar >= -1) ? SiteCVar : P.CapitalSiteId;
+	const FSettlementSite* Chosen = nullptr;
+	if (Wanted >= 0)
+	{
+		for (const FSettlementSite& S : Plan.Sites)
+		{
+			if (S.Id == Wanted) { Chosen = &S; break; }
+		}
+	}
+	else
+	{
+		for (const ESettlementType T : { ESettlementType::City, ESettlementType::Town })
+		{
+			for (const FSettlementSite& S : Plan.Sites)
+			{
+				if (S.Type == T) { Chosen = &S; break; }
+			}
+			if (Chosen) break;
+		}
+	}
+	if (!Chosen)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | capitale : aucun site %s -> carte « %s » inutilisee"),
+			Wanted >= 0 ? *FString::Printf(TEXT("d'Id %d"), Wanted) : TEXT("cite ou bourg"), *MapName);
+		return INDEX_NONE;
+	}
+	// Un chateau ou un hameau n'a ni rues ni parcelles : la carte n'y aurait pas de sens.
+	if (Chosen->Type == ESettlementType::Castle || Chosen->Type == ESettlementType::Hamlet)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | capitale : le site #%d est un %s (village, bourg ou cite attendu) -> carte « %s » inutilisee"),
+			Chosen->Id, *UEnum::GetValueAsString(Chosen->Type), *MapName);
+		return INDEX_NONE;
+	}
+
+	Capital = Map;
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | capitale : carte « %s » (%s, %d x %d cellules, empreinte %08x%s) sur le site #%d (%s)"),
+		*MapName, *Map->Name, Map->W, Map->H, Map->Crc,
+		Map->UnknownChars > 0 ? *FString::Printf(TEXT(", %d caracteres inconnus lus comme '+'"), Map->UnknownChars) : TEXT(""),
+		Chosen->Id, *UEnum::GetValueAsString(Chosen->Type));
+	return Chosen->Id;
+}
+
 void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlementPlan& Plan)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_AssignForms);
@@ -828,7 +941,8 @@ void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlemen
 	const int32 Forced = CVarSettlementForceForm.GetValueOnAnyThread();
 	const bool bRotate = CVarSettlementRotate.GetValueOnAnyThread() != 0;
 	int32 Rotated = 0;
-	int32 Count[(int32)ETownForm::CastleOnly + 1] = {};
+	int32 Count[(int32)ETownForm::Capital + 1] = {};
+	const int32 CapitalId = ResolveCapital(In, Plan);   // INDEX_NONE : pas de carte (capitale procedurale)
 	float MaxSea = 0.f;      // journal : le site le plus maritime, pour regler PortMinSeaFrac
 	int32 MaxSeaSite = -1;
 
@@ -896,6 +1010,26 @@ void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlemen
 			}
 		}
 
+		// Capitale dessinee (phase D6) : la carte remplace la forme tiree au sort. Le rayon couvre toute la carte (sinon
+		// les cellules hors du disque n'auraient ni sol ni plan) : la grille de BuildSite en depend.
+		if (S.Id == CapitalId)
+		{
+			F = ETownForm::Capital;
+			const int32 CellVox = FMath::Max(FMath::RoundToInt(P.LotCellM * VoxPerM), 4);   // meme calcul que BuildSite
+			int64 MaxD2 = 0;
+			for (int32 Row = 0; Row < Capital->H; ++Row)
+				for (int32 Col = 0; Col < Capital->W; ++Col)
+					if (Capital->At(Col, Row) != CapitalCell::None)
+						MaxD2 = FMath::Max(MaxD2, (int64)FMath::Square(Col - Capital->Anchor.X) + FMath::Square(Row - Capital->Anchor.Y));
+			const int32 NeedR = FMath::CeilToInt((FMath::Sqrt((double)MaxD2) + 2.0) * CellVox);
+			if (NeedR > S.RadiusVox)
+			{
+				UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | capitale : rayon du site #%d porte de %.0f a %.0f m pour couvrir la carte"),
+					S.Id, S.RadiusVox / VoxPerM, NeedR / VoxPerM);
+				S.RadiusVox = NeedR;
+			}
+		}
+
 		// Castelnau : 60 m de rayon ne laissent place qu'au chateau. On lui donne celui d'un village si aucun autre
 		// site n'est trop pres (meme regle d'espacement qu'a la selection : rayons + 200 m).
 		if (F == ETownForm::Castelnau)
@@ -947,12 +1081,18 @@ void FSettlementGenerator::AssignForms(const FSettlementGenInput& In, FSettlemen
 				: (ToFloat01(Hash3(S.Seed, 0x7A3u, 0u)) - 0.5) * 0.5 * UE_DOUBLE_PI;
 			int32 Q = SettlementRot::FromRadians(Theta) % (SettlementRot::Steps / 4);   // modulo un quart de tour
 			if (Q >= SettlementRot::Steps / 8) Q -= SettlementRot::Steps / 4;            // -> [-45, 45[ degres
-			S.Yaw = (uint16)((Q + SettlementRot::Steps) % SettlementRot::Steps);
+			// Capitale dont la carte fixe son angle (« angle = 30 ») : l'angle du dessin, tel quel (pas de modulo : une
+			// carte n'est pas la meme a chaque quart de tour).
+			if (S.Id == CapitalId && Capital->bFixedAngle)
+			{
+				Q = SettlementRot::FromRadians(FMath::DegreesToRadians(Capital->AngleDeg));
+			}
+			S.Yaw = (uint16)(((Q % SettlementRot::Steps) + SettlementRot::Steps) % SettlementRot::Steps);
 			Rotated += (S.Yaw != 0) ? 1 : 0;
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | formes : %d organiques, %d bastides, %d circulades, %d villages-rues, %d castelnaux, %d ports, %d chateaux seuls | mer : %.0f %% au plus (site #%d) | %d plans tournes%s"),
-		Count[0], Count[1], Count[2], Count[3], Count[4], Count[5], Count[6], MaxSea * 100.f, MaxSeaSite, Rotated,
+	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | formes : %d organiques, %d bastides, %d circulades, %d villages-rues, %d castelnaux, %d ports, %d chateaux seuls, %d capitale dessinee | mer : %.0f %% au plus (site #%d) | %d plans tournes%s"),
+		Count[0], Count[1], Count[2], Count[3], Count[4], Count[5], Count[6], Count[7], MaxSea * 100.f, MaxSeaSite, Rotated,
 		Forced >= 0 ? *FString::Printf(TEXT(" (Settlement.ForceForm = %d)"), Forced) : TEXT(""));
 }
 
@@ -1526,6 +1666,16 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		return M;
 	};
 
+	// --- Option D, phase 6 : capitale dessinee a la main ---
+	// La carte est posee sur la grille du site : sa case Anchor sur la cellule centrale (CX0, CY0), ses colonnes vers +X
+	// du plan, ses lignes vers +Y. Le plan est deja tourne de Site.Yaw : la carte tourne avec lui. MapAt rend le code
+	// CapitalCell d'une cellule de la grille (None hors de la carte : le generateur procedural decide).
+	const FCapitalMap* Map = (Site.Form == ETownForm::Capital) ? Capital.Get() : nullptr;
+	auto MapAt = [&](int32 X, int32 Y) -> uint8
+	{
+		return Map ? Map->At(X - CX0 + Map->Anchor.X, Y - CY0 + Map->Anchor.Y) : CapitalCell::None;
+	};
+
 	// --- Phase 5 : chateau (avant tout le reste : il choisit le meilleur promontoire) ---
 	// Chateau pose (option D, phase 4) : centre, demi-cote et cote de la porte, pour le castelnau. X < 0 : pas de chateau.
 	FIntPoint CastleCell(-1, -1);
@@ -1662,7 +1812,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		AddBuildingDesc(Plan, Site, K);
 	};
 
-	if (Site.bHasCastle)
+	if (Site.bHasCastle && !Map)   // capitale dessinee : son chateau est celui de la carte (« C »), s'il y en a un
 	{
 		PlaceCastle();
 	}
@@ -1868,12 +2018,51 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		case ETownForm::Bastide:       return InBastide(X, Y) && BastideBlock(X, Y) == FIntPoint(0, 0);
 		case ETownForm::StreetVillage: return D2C(X, Y) <= 1;
 		case ETownForm::Castelnau:     return FMath::Square(X - CastlePlaza.X) + FMath::Square(Y - CastlePlaza.Y) <= 1;
+		case ETownForm::Capital:       return false;   // les places sont celles de la carte (« P »)
 		default:                       return D2C(X, Y) <= PlazaR * PlazaR;
 		}
 	};
 	for (int32 Y = 0; Y < R.G; ++Y)
 		for (int32 X = 0; X < R.G; ++X)
 			if (IsPlazaCell(X, Y) && R.Kind[R.Idx(X, Y)] == CK_Free) R.Kind[R.Idx(X, Y)] = CK_Plaza;
+
+	// Capitale : la carte remplace, sur ses cellules, ce que le generateur y aurait trace. Rues, places, jardins et vides
+	// sont poses ici ; les batiments (enceinte, chateau, eglises, halles) a la phase 3e, a la place de l'enceinte
+	// procedurale : en attendant, leurs cellules sont prises (CK_Occupied), donc ni rue (3c, 3d) ni parcelle ne les
+	// touche. Toutes les cellules de la carte partagent un quartier (MapWard) : aucune rue de frontiere (3c) ne coupe un
+	// ilot dessine, et une parcelle ne s'arrete qu'a une rue (StreetDist, 4b).
+	constexpr int16 MapWard = 31000;   // au-dessus des numeros des formes (100 .. 30 000 + bandes du port)
+	TArray<uint8> InMap;               // 1 : cellule dessinee par la carte ; vide sans carte
+	int32 MapCells = 0, MapSeaCells = 0;
+	float MapRCells = 0.f;             // distance au centre de la cellule dessinee la plus lointaine
+	if (Map)
+	{
+		InMap.SetNumZeroed(Num);
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (R.Kind[i] == CK_Outside) continue;
+			const int32 X = i % R.G, Y = i / R.G;
+			const uint8 C = MapAt(X, Y);
+			if (C == CapitalCell::None) continue;
+			if (IsSeaCell(i)) { ++MapSeaCells; continue; }   // ni rue ni maison dans la mer : la cellule reste bloquee
+			InMap[i] = 1;
+			++MapCells;
+			MapRCells = FMath::Max(MapRCells, FMath::Sqrt((float)D2C(X, Y)));
+			R.Ward[i] = MapWard;
+			switch (C)
+			{
+			case CapitalCell::Street: R.Kind[i] = CK_Street; break;   // meme sur une pente : le dessin decide
+			case CapitalCell::Plaza:  R.Kind[i] = CK_Plaza;  break;
+			case CapitalCell::Garden: R.Kind[i] = CK_Garden; break;   // pris, jamais bati
+			case CapitalCell::Void:   R.Kind[i] = CK_Yard;   break;   // ni rue ni parcelle
+			case CapitalCell::Block:  break;                          // libre, ou bloque si trop pentu : comme ailleurs
+			default:                  R.Kind[i] = CK_Occupied; break; // enceinte, eglise, halle, chateau : phase 3e
+			}
+		}
+	}
+	auto IsMapCell = [&](int32 i) { return InMap.Num() > 0 && InMap[i] != 0; };
+	int32 MapRoadCells = 0;    // cellules d'ilot taillees par une route du monde (« routes = oui »)
+	int32 MapRoadStops = 0;    // cellules ou une route bute sur un monument, un jardin ou un vide
 
 	// --- Phase 3c : ruelles = frontieres entre quartiers (organiques) ---
 	if (Site.Type != ESettlementType::Hamlet)
@@ -1884,6 +2073,7 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			{
 				const int32 i = R.Idx(X, Y);
 				if (R.Kind[i] != CK_Free) continue;
+				if (IsMapCell(i)) continue;   // capitale : la carte a deja ses rues
 				const int32 NXs[2] = { X + 1, X };
 				const int32 NYs[2] = { Y, Y + 1 };
 				for (int32 k = 0; k < 2; ++k)
@@ -1891,6 +2081,17 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 					if (!R.In(NXs[k], NYs[k])) continue;
 					const int32 n = R.Idx(NXs[k], NYs[k]);
 					if (R.Kind[n] != CK_Outside && R.Ward[n] != R.Ward[i]) { R.Kind[i] = CK_Street; break; }
+				}
+				// Capitale : une rue fait le tour de la carte, du cote procedural et sur ses quatre bords (la regle du
+				// dessus ne regarde que +X et +Y, et une cellule de la carte n'y devient jamais rue). Elle raccorde les
+				// faubourgs aux rues et aux portes dessinees.
+				if (Map && R.Kind[i] == CK_Free)
+				{
+					for (int32 d = 0; d < 4; ++d)
+					{
+						const int32 NX = X + DX4[d], NY = Y + DY4[d];
+						if (R.In(NX, NY) && IsMapCell(R.Idx(NX, NY))) { R.Kind[i] = CK_Street; break; }
+					}
 				}
 			}
 		}
@@ -1948,6 +2149,31 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	{
 		if (!R.In(X, Y) || D2C(X, Y) > RC2) return;
 		const int32 i = R.Idx(X, Y);
+		if (IsMapCell(i))
+		{
+			// Capitale. Une rue ou une place dessinee devient route (jamais un chemin des champs). Avec « routes = oui »,
+			// la route taille aussi sa rue dans un ilot, comme ailleurs (sinon son revetement de terrain passerait sous
+			// les maisons), et marque le mur qu'elle croise : la phase 3e y ouvre une porte, comme pour une enceinte
+			// procedurale. Monuments, jardins et vides ne sont jamais coupes.
+			if (IsAccessCell(R.Kind[i])) { R.Road[i] = 1; return; }
+			if (!Map->bRoadsCut) return;
+			const uint8 C = MapAt(X, Y);
+			if (C == CapitalCell::Block)
+			{
+				R.Road[i] = 1;
+				R.Kind[i] = CK_Street;
+				++MapRoadCells;
+			}
+			else if (C == CapitalCell::Wall || C == CapitalCell::Tower)
+			{
+				R.Road[i] = 1;
+			}
+			else if (C != CapitalCell::Gate)
+			{
+				++MapRoadStops;
+			}
+			return;
+		}
 		R.Road[i] = 1;
 		if (R.Kind[i] == CK_Free || R.Kind[i] == CK_Blocked) R.Kind[i] = CK_Street;
 	};
@@ -1975,7 +2201,326 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	// --- Phase 3e : enceinte, portes, tours (suit les quartiers : trace irregulier) ---
 	TArray<uint8> Inside;
 	Inside.SetNumZeroed(Num);
-	if (Site.bFortified && bTownLike)
+
+	// Clocher a l'arriere d'une eglise (oppose a sa porte, Face). Partage par l'eglise procedurale (phase 4) et celles de
+	// la carte (ci-dessous).
+	auto AddBellTower = [&](const FBuildingDesc& Ch, int32 Face)
+	{
+		const int32 TV = FMath::RoundToInt(5.0 * VoxPerM);
+		FBuildingDesc Tw;
+		Tw.Type = EBuildingType::Tower;
+		Tw.SizeXY = FIntPoint(TV, TV);
+		const int32 CxMid = Ch.MinXY.X + Ch.SizeXY.X / 2 - TV / 2;
+		const int32 CyMid = Ch.MinXY.Y + Ch.SizeXY.Y / 2 - TV / 2;
+		switch (Face)   // arriere = oppose de la porte
+		{
+		case 0:  Tw.MinXY = FIntPoint(Ch.MinXY.X + Ch.SizeXY.X - TV, CyMid); break;
+		case 1:  Tw.MinXY = FIntPoint(Ch.MinXY.X, CyMid); break;
+		case 2:  Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y + Ch.SizeXY.Y - TV); break;
+		default: Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y); break;
+		}
+		Tw.BaseZ = Ch.BaseZ;
+		Tw.FoundationZ = Ch.FoundationZ;
+		Tw.Floors = 1;
+		Tw.FloorHeightVox = bTownLike ? 220 : 160;
+		AddBuildingDesc(Plan, Site, Tw);
+	};
+
+	FCapitalStats MapStats;
+	if (Map)
+	{
+		// 1) Enceinte de la carte : un segment par cellule de mur, de tour ou de porte, aux hauteurs de l'enceinte d'une
+		//    cite (phase 3e), puis les tours par-dessus (apres les murs : priorite, comme en 3e).
+		const int32 WallH = FMath::RoundToInt(P.WallHeightM * 1.25 * VoxPerM);
+		const int32 TowerH = WallH + FMath::RoundToInt(P.TowerExtraM * VoxPerM);
+		const int32 TowerVox = FMath::RoundToInt(6.0 * VoxPerM);
+		auto IsRampartAt = [&](int32 X, int32 Y)
+		{
+			return R.In(X, Y) && IsMapCell(R.Idx(X, Y)) && CapitalCell::IsRampart(MapAt(X, Y));
+		};
+		TArray<int32> TowerCells;
+		for (int32 i = 0; i < Num; ++i)
+		{
+			if (!IsMapCell(i)) continue;
+			const int32 X = i % R.G, Y = i / R.G;
+			const uint8 C = MapAt(X, Y);
+			if (!CapitalCell::IsRampart(C)) continue;
+			// Porte dessinee, ou mur croise par une route du monde (marque en 3d).
+			const bool bGate = (C == CapitalCell::Gate) || R.Road[i] != 0;
+			MapStats.RoadGates += (bGate && C != CapitalCell::Gate) ? 1 : 0;
+			FBuildingDesc D;
+			D.Type = bGate ? EBuildingType::Gatehouse : EBuildingType::WallSegment;
+			D.MinXY = R.CellMin(X, Y);
+			D.SizeXY = FIntPoint(Cell, Cell);
+			D.BaseZ = R.Ground[i];
+			D.FoundationZ = MinGroundAround(X, Y) - 4;
+			D.Floors = 1;
+			D.FloorHeightVox = bGate ? TowerH : WallH;
+			if (bGate)
+			{
+				// Passage perpendiculaire au mur : le long de X (Facing 0) quand le mur court selon Y.
+				D.Facing = (IsRampartAt(X, Y - 1) || IsRampartAt(X, Y + 1)) ? 0 : 2;
+				R.Road[i] = 1;   // porte praticable : sa cellule compte comme une rue (IsWalkCell), comme en 3e
+				++MapStats.Gates;
+			}
+			AddBuildingDesc(Plan, Site, D);
+			R.Kind[i] = CK_Wall;
+			++MapStats.WallCells;
+			if (C == CapitalCell::Tower && !bGate) TowerCells.Add(i);
+		}
+		for (const int32 i : TowerCells)
+		{
+			const int32 X = i % R.G, Y = i / R.G;
+			FBuildingDesc Tw;
+			Tw.Type = EBuildingType::Tower;
+			Tw.MinXY = R.CellMin(X, Y) + FIntPoint(Cell / 2 - TowerVox / 2, Cell / 2 - TowerVox / 2);
+			Tw.SizeXY = FIntPoint(TowerVox, TowerVox);
+			Tw.BaseZ = R.Ground[i];
+			Tw.FoundationZ = MinGroundAround(X, Y) - 4;
+			Tw.Floors = 1;
+			Tw.FloorHeightVox = TowerH;
+			AddBuildingDesc(Plan, Site, Tw);
+			++MapStats.Towers;
+		}
+
+		// 2) Dans les murs : tout ce que l'enceinte separe du bord de la grille. Largeur d'abord depuis le bord (et le
+		//    dehors du disque), sans traverser le rempart ; ce qui n'est pas atteint est enclos. Les murs du chateau ne
+		//    comptent pas : seule l'enceinte de la ville ferme la ville. Sans enceinte, ou si elle ne ferme rien (une
+		//    breche dans le dessin) : toute la carte compte comme le coeur.
+		{
+			TArray<uint8> Outer;
+			Outer.SetNumZeroed(Num);
+			TArray<int32> Queue;
+			for (int32 i = 0; i < Num; ++i)
+			{
+				const int32 X = i % R.G, Y = i / R.G;
+				const bool bBorder = (X == 0 || Y == 0 || X == R.G - 1 || Y == R.G - 1 || R.Kind[i] == CK_Outside);
+				if (bBorder && !IsRampartAt(X, Y)) { Outer[i] = 1; Queue.Add(i); }
+			}
+			for (int32 Head = 0; Head < Queue.Num(); ++Head)
+			{
+				const int32 c = Queue[Head];
+				const int32 X = c % R.G, Y = c / R.G;
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (!R.In(NX, NY) || IsRampartAt(NX, NY)) continue;
+					const int32 n = R.Idx(NX, NY);
+					if (!Outer[n]) { Outer[n] = 1; Queue.Add(n); }
+				}
+			}
+			for (int32 i = 0; i < Num; ++i)
+			{
+				if (Outer[i] || R.Kind[i] == CK_Outside || IsRampartAt(i % R.G, i / R.G)) continue;
+				Inside[i] = 1;
+				++MapStats.InsideCells;
+			}
+			if (MapStats.InsideCells == 0)
+			{
+				for (int32 i = 0; i < Num; ++i) Inside[i] = IsMapCell(i) ? 1 : 0;
+			}
+		}
+
+		// 3) Monuments : chaque groupe de cellules E, H ou C voisines (4-connexes) devient UN batiment, sur son rectangle
+		//    englobant (un groupe qui n'est pas un rectangle plein est compte dans le journal).
+		// Cote du rectangle (0 -X, 1 +X, 2 -Y, 3 +Y) qui donne sur le plus de rue, une place comptant double ; a egalite,
+		// celui qui regarde le centre du site, puis le plus petit numero. INDEX_NONE : aucune rue autour.
+		auto AccessSide = [&](const FIntRect& Rc) -> int32
+		{
+			int32 Best = INDEX_NONE, BestKey = 0;
+			const int32 MidX2 = Rc.Min.X + Rc.Max.X, MidY2 = Rc.Min.Y + Rc.Max.Y;   // centre du rectangle, x 2
+			for (int32 Side = 0; Side < 4; ++Side)
+			{
+				const bool bAlongY = (Side <= 1);   // cotes -X et +X : on les longe selon Y
+				const int32 Len = bAlongY ? Rc.Max.Y - Rc.Min.Y + 1 : Rc.Max.X - Rc.Min.X + 1;
+				int32 Score = 0;
+				for (int32 t = 0; t < Len; ++t)
+				{
+					const int32 X = bAlongY ? (Side == 0 ? Rc.Min.X - 1 : Rc.Max.X + 1) : Rc.Min.X + t;
+					const int32 Y = bAlongY ? Rc.Min.Y + t : (Side == 2 ? Rc.Min.Y - 1 : Rc.Max.Y + 1);
+					if (!R.In(X, Y)) continue;
+					const uint8 K = R.Kind[R.Idx(X, Y)];
+					Score += (K == CK_Plaza) ? 2 : (K == CK_Street ? 1 : 0);
+				}
+				if (Score == 0) continue;
+				const bool bTowardCenter = (Side == 0 && MidX2 > 2 * CX0) || (Side == 1 && MidX2 < 2 * CX0)
+					|| (Side == 2 && MidY2 > 2 * CY0) || (Side == 3 && MidY2 < 2 * CY0);
+				const int32 Key = Score * 2 + (bTowardCenter ? 1 : 0);
+				if (Key > BestKey) { BestKey = Key; Best = Side; }
+			}
+			return Best;
+		};
+
+		TArray<uint8> Seen;
+		Seen.SetNumZeroed(Num);
+		for (int32 i0 = 0; i0 < Num; ++i0)
+		{
+			if (!IsMapCell(i0) || Seen[i0]) continue;
+			const uint8 C = MapAt(i0 % R.G, i0 / R.G);
+			if (C != CapitalCell::Church && C != CapitalCell::Hall && C != CapitalCell::Castle) continue;
+
+			// Le groupe (largeur d'abord) et son rectangle englobant.
+			FIntRect Rc(i0 % R.G, i0 / R.G, i0 % R.G, i0 / R.G);
+			int32 GroupCells = 0;
+			TArray<int32> Queue;
+			Queue.Add(i0);
+			Seen[i0] = 1;
+			for (int32 Head = 0; Head < Queue.Num(); ++Head)
+			{
+				const int32 c = Queue[Head];
+				const int32 X = c % R.G, Y = c / R.G;
+				++GroupCells;
+				Rc.Min.X = FMath::Min(Rc.Min.X, X); Rc.Max.X = FMath::Max(Rc.Max.X, X);
+				Rc.Min.Y = FMath::Min(Rc.Min.Y, Y); Rc.Max.Y = FMath::Max(Rc.Max.Y, Y);
+				for (int32 d = 0; d < 4; ++d)
+				{
+					const int32 NX = X + DX4[d], NY = Y + DY4[d];
+					if (!R.In(NX, NY)) continue;
+					const int32 n = R.Idx(NX, NY);
+					if (!Seen[n] && IsMapCell(n) && MapAt(NX, NY) == C) { Seen[n] = 1; Queue.Add(n); }
+				}
+			}
+			const int32 RW = Rc.Max.X - Rc.Min.X + 1, RH = Rc.Max.Y - Rc.Min.Y + 1;
+			if (GroupCells != RW * RH) ++MapStats.NotRect;
+
+			// Trop petit (eglise ou halle de moins de 2 x 2 cellules, chateau de moins de 3 x 3 : pas de cour) : les
+			// cellules du groupe redeviennent un ilot, ou le generateur tracera des parcelles.
+			const int32 MinSide = (C == CapitalCell::Castle) ? 3 : 2;
+			if (RW < MinSide || RH < MinSide)
+			{
+				for (const int32 c : Queue) R.Kind[c] = CK_Free;
+				++MapStats.TooSmall;
+				continue;
+			}
+
+			// Sol moyen et sol le plus bas sous le rectangle.
+			int64 SumG = 0;
+			int32 MinG = MAX_int32, NG = 0;
+			for (int32 Y = Rc.Min.Y; Y <= Rc.Max.Y; ++Y)
+				for (int32 X = Rc.Min.X; X <= Rc.Max.X; ++X)
+				{
+					const int32 c = R.Idx(X, Y);
+					if (R.Kind[c] == CK_Outside) continue;
+					SumG += R.Ground[c]; MinG = FMath::Min(MinG, R.Ground[c]); ++NG;
+				}
+			const int32 BaseZ = NG > 0 ? (int32)(SumG / NG) : Site.GroundZ;
+			if (NG == 0) MinG = Site.GroundZ;
+			const int32 Side = AccessSide(Rc);
+
+			if (C != CapitalCell::Castle)
+			{
+				// Eglise ou halle : tout le rectangle. La porte donne sur le cote le mieux desservi (le sud sans rue).
+				const bool bChurch = (C == CapitalCell::Church);
+				for (int32 Y = Rc.Min.Y; Y <= Rc.Max.Y; ++Y)
+					for (int32 X = Rc.Min.X; X <= Rc.Max.X; ++X)
+						if (R.Kind[R.Idx(X, Y)] != CK_Outside) R.Kind[R.Idx(X, Y)] = CK_Occupied;
+				FBuildingDesc D;
+				D.Type = bChurch ? EBuildingType::Church : EBuildingType::MarketHall;
+				D.MinXY = R.CellMin(Rc.Min.X, Rc.Min.Y);
+				D.SizeXY = FIntPoint(RW * Cell, RH * Cell);
+				D.BaseZ = BaseZ;
+				D.FoundationZ = MinG - (bChurch ? 3 : 2);
+				D.Floors = 1;
+				D.FloorHeightVox = bChurch ? (bTownLike ? 80 : 60) : 50;   // memes hauteurs que l'eglise et la halle (phase 4)
+				D.Facing = (uint8)(Side == INDEX_NONE ? 2 : Side);
+				AddBuildingDesc(Plan, Site, D);
+				if (bChurch)
+				{
+					AddBellTower(D, D.Facing);
+					++MapStats.Churches;
+				}
+				else
+				{
+					++MapStats.Halls;
+				}
+				continue;
+			}
+
+			// Chateau : le bord du rectangle est son mur (tours aux coins et au milieu des cotes, porte au milieu du cote
+			// le mieux desservi), l'interieur sa cour, le donjon au centre. Memes hauteurs que PlaceCastle.
+			int32 Gate = Side;
+			if (Gate == INDEX_NONE)
+			{
+				// Aucune rue autour : la porte regarde le centre du site (comme PlaceCastle).
+				const int32 VX = 2 * CX0 - (Rc.Min.X + Rc.Max.X), VY = 2 * CY0 - (Rc.Min.Y + Rc.Max.Y);
+				Gate = (VX == 0 && VY == 0) ? 2 : ((FMath::Abs(VX) >= FMath::Abs(VY)) ? (VX < 0 ? 0 : 1) : (VY < 0 ? 2 : 3));
+			}
+			const int32 WallHC = FMath::RoundToInt(P.WallHeightM * 1.4 * VoxPerM);
+			const int32 TowerHC = WallHC + FMath::RoundToInt(P.TowerExtraM * VoxPerM);
+			const int32 TowerVoxC = FMath::RoundToInt(7.0 * VoxPerM);
+			const int32 MX = (Rc.Min.X + Rc.Max.X) / 2, MY = (Rc.Min.Y + Rc.Max.Y) / 2;   // milieux des cotes
+			TArray<FBuildingDesc> Towers;
+			for (int32 Y = Rc.Min.Y; Y <= Rc.Max.Y; ++Y)
+			{
+				for (int32 X = Rc.Min.X; X <= Rc.Max.X; ++X)
+				{
+					const int32 i = R.Idx(X, Y);
+					if (R.Kind[i] == CK_Outside) continue;
+					const bool bEdgeX = (X == Rc.Min.X || X == Rc.Max.X), bEdgeY = (Y == Rc.Min.Y || Y == Rc.Max.Y);
+					if (!bEdgeX && !bEdgeY)
+					{
+						R.Kind[i] = CK_Yard;   // cour : pas de parcelles
+						continue;
+					}
+					const bool bCorner = bEdgeX && bEdgeY;
+					const bool bMid = (bEdgeX && Y == MY) || (bEdgeY && X == MX);
+					const bool bGate = (Gate == 0 && X == Rc.Min.X && Y == MY) || (Gate == 1 && X == Rc.Max.X && Y == MY)
+						|| (Gate == 2 && Y == Rc.Min.Y && X == MX) || (Gate == 3 && Y == Rc.Max.Y && X == MX);
+					FBuildingDesc D;
+					D.MinXY = R.CellMin(X, Y);
+					D.SizeXY = FIntPoint(Cell, Cell);
+					D.BaseZ = R.Ground[i];
+					D.FoundationZ = MinGroundAround(X, Y) - 4;
+					D.Floors = 1;
+					if (bGate)
+					{
+						D.Type = EBuildingType::Gatehouse;
+						D.FloorHeightVox = TowerHC;
+						D.Facing = (Gate <= 1) ? 0 : 2;   // passage perpendiculaire au mur
+						R.Road[i] = 1;                     // praticable, comme la porte d'une ville
+					}
+					else
+					{
+						D.Type = EBuildingType::WallSegment;
+						D.FloorHeightVox = WallHC;
+					}
+					AddBuildingDesc(Plan, Site, D);
+					R.Kind[i] = CK_Wall;
+					if ((bCorner || bMid) && !bGate)
+					{
+						FBuildingDesc Tw;
+						Tw.Type = EBuildingType::Tower;
+						Tw.MinXY = R.CellMin(X, Y) + FIntPoint(Cell / 2 - TowerVoxC / 2, Cell / 2 - TowerVoxC / 2);
+						Tw.SizeXY = FIntPoint(TowerVoxC, TowerVoxC);
+						Tw.BaseZ = D.BaseZ;
+						Tw.FoundationZ = D.FoundationZ;
+						Tw.Floors = 1;
+						Tw.FloorHeightVox = TowerHC;
+						Towers.Add(Tw);
+					}
+				}
+			}
+			for (const FBuildingDesc& Tw : Towers) AddBuildingDesc(Plan, Site, Tw);   // apres les murs : priorite
+
+			// Donjon au centre de la cour, a la taille du parametre, sans deborder de la cour.
+			const int32 KeepVox = FMath::Min(FMath::RoundToInt(P.KeepSizeM * VoxPerM), FMath::Min(RW - 2, RH - 2) * Cell);
+			if (KeepVox >= FMath::RoundToInt(4.0 * VoxPerM))
+			{
+				FBuildingDesc K;
+				K.Type = EBuildingType::Keep;
+				K.MinXY = R.CellMin(Rc.Min.X, Rc.Min.Y) + FIntPoint(RW * Cell / 2 - KeepVox / 2, RH * Cell / 2 - KeepVox / 2);
+				K.SizeXY = FIntPoint(KeepVox, KeepVox);
+				K.BaseZ = BaseZ;
+				K.FoundationZ = MinG - 6;
+				K.Floors = 4;
+				K.FloorHeightVox = 40;
+				K.Facing = (uint8)Gate;
+				AddBuildingDesc(Plan, Site, K);
+			}
+			++MapStats.Castles;
+		}
+	}
+	else if (Site.bFortified && bTownLike)
 	{
 		const float WallR = (Site.Type == ESettlementType::City ? 0.5f : 0.6f) * R.RC;
 		for (int32 i = 0; i < Num; ++i)
@@ -2079,6 +2624,15 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			return (float)FMath::Max(FMath::Abs(X - CX0) - (HBX + 1), FMath::Abs(Y - CY0) - (HBY + 1)) / (float)R.RC;
 		case ETownForm::Circulade:
 			return (RingDist(X, Y) - (RingR1 + 0.5f)) / (float)R.RC;
+		case ETownForm::Capital:
+		{
+			// Dans les murs de la carte (ou dans la carte, si elle n'a pas d'enceinte) : le coeur. Le reste de la carte :
+			// le milieu des faubourgs. Hors de la carte : les faubourgs commencent a son bord, puis les champs.
+			const int32 i = R.Idx(X, Y);
+			if (Inside[i]) return -0.5f;
+			if (IsMapCell(i)) return 0.5f * FMath::Max(Ring, 0.01f);
+			return FMath::Max((FMath::Sqrt((float)D2C(X, Y)) - MapRCells) / (float)R.RC, 0.01f);
+		}
 		default:
 			return FMath::Sqrt((float)D2C(X, Y)) / (float)R.RC - CoreFrac;
 		}
@@ -2109,6 +2663,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		const float VillageScale = FMath::Max(P.VillageBlockScale, 0.1f);
 		auto ScaleAt = [&](int32 X, int32 Y) -> float
 		{
+			// Capitale « ruelles = non » : un ilot dessine n'est jamais coupe (echelle immense = jamais trop grand).
+			if (Map && !Map->bInnerLanes && IsMapCell(R.Idx(X, Y))) return 1.0e6f;
 			if (bVillage) return VillageScale;
 			const float T = ZoneT(X, Y);
 			if (T > 1.f) return 1.0e6f;   // champs : ilot jamais trop grand, donc jamais coupe
@@ -2194,8 +2750,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		return DA != DB ? DA < DB : A < B;
 	});
 
-	// Halle au centre de la place (bourgs et villes).
-	if (bTownLike && PlazaR >= 2)
+	// Halle au centre de la place (bourgs et villes). Capitale : les halles sont celles de la carte (« H »).
+	if (bTownLike && PlazaR >= 2 && !Map)
 	{
 		bool bFree = true;
 		int32 Sum = 0, MinG = MAX_int32;
@@ -2223,8 +2779,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		}
 	}
 
-	// Eglise sur la place, avec un clocher a l'arriere.
-	if (Site.Type != ESettlementType::Hamlet)
+	// Eglise sur la place, avec un clocher a l'arriere. Capitale : seulement si la carte n'en dessine aucune.
+	if (Site.Type != ESettlementType::Hamlet && MapStats.Churches == 0)
 	{
 		const int32 ChurchW = bTownLike ? 3 : 2;
 		const int32 ChurchD = bTownLike ? 6 : 4;
@@ -2240,25 +2796,8 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 			if (CI == INDEX_NONE) continue;
 			bPlaced = true;
 
-			const FBuildingDesc Ch = Plan.Buildings[CI];
-			const int32 TV = FMath::RoundToInt(5.0 * VoxPerM);
-			FBuildingDesc Tw;
-			Tw.Type = EBuildingType::Tower;
-			Tw.SizeXY = FIntPoint(TV, TV);
-			const int32 CxMid = Ch.MinXY.X + Ch.SizeXY.X / 2 - TV / 2;
-			const int32 CyMid = Ch.MinXY.Y + Ch.SizeXY.Y / 2 - TV / 2;
-			switch (Face)   // arriere = oppose de la porte
-			{
-			case 0:  Tw.MinXY = FIntPoint(Ch.MinXY.X + Ch.SizeXY.X - TV, CyMid); break;
-			case 1:  Tw.MinXY = FIntPoint(Ch.MinXY.X, CyMid); break;
-			case 2:  Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y + Ch.SizeXY.Y - TV); break;
-			default: Tw.MinXY = FIntPoint(CxMid, Ch.MinXY.Y); break;
-			}
-			Tw.BaseZ = Ch.BaseZ;
-			Tw.FoundationZ = Ch.FoundationZ;
-			Tw.Floors = 1;
-			Tw.FloorHeightVox = bTownLike ? 220 : 160;
-			AddBuildingDesc(Plan, Site, Tw);
+			const FBuildingDesc Ch = Plan.Buildings[CI];   // copie : AddBellTower agrandit Plan.Buildings
+			AddBellTower(Ch, Face);
 		}
 	}
 
@@ -2519,9 +3058,11 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 	{
 		const bool bWalled = Site.bFortified && bTownLike;
 		const float WallRCells = (Site.Type == ESettlementType::City ? 0.5f : 0.6f) * R.RC;
-		const int32 MinDist = bWalled
-			? FMath::RoundToInt(WallRCells * Cell) + 60             // juste apres la porte
-			: FMath::RoundToInt(Site.RadiusVox * 0.7f);             // en bout de village
+		const int32 MinDist = Map
+			? FMath::RoundToInt(MapRCells * Cell) + 60              // capitale : au-dela du bord de la carte
+			: (bWalled
+				? FMath::RoundToInt(WallRCells * Cell) + 60         // juste apres la porte
+				: FMath::RoundToInt(Site.RadiusVox * 0.7f));        // en bout de village
 		AddRoadLots(In, Site, MinDist, Plan);
 	}
 
@@ -2601,6 +3142,16 @@ void FSettlementGenerator::BuildSite(const FSettlementGenInput& In, const FSettl
 		Blocks.MaxDepth * (double)P.LotCellM, Blocks.Fields, Blocks.Enclosed,
 		PlotsBuilt, PlotsEmpty, Outbuildings, Passages,
 		(PlotsBuilt + PlotsEmpty) > 0 ? (double)PlotAreaCells * P.LotCellM * P.LotCellM / (PlotsBuilt + PlotsEmpty) : 0.0);
+	if (Map)
+	{
+		UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | site #%d capitale « %s » : %d cellules dessinees (%d dans la mer, ignorees), rayon %.0f m | routes : %d cellules d'ilot taillees, %d butent sur un monument ou un jardin | enceinte : %d cellules, %d portes (dont %d ouvertes par une route), %d tours, %s | %d eglises, %d halles, %d chateaux, %d monuments non rectangulaires, %d trop petits"),
+			Site.Id, *Map->Name, MapCells, MapSeaCells, MapRCells * P.LotCellM, MapRoadCells, MapRoadStops,
+			MapStats.WallCells, MapStats.Gates, MapStats.RoadGates, MapStats.Towers,
+			MapStats.WallCells == 0 ? TEXT("aucune (toute la carte compte comme le coeur)")
+				: (MapStats.InsideCells > 0 ? *FString::Printf(TEXT("fermee, %d cellules dans les murs"), MapStats.InsideCells)
+					: TEXT("OUVERTE (aucune cellule enclose : toute la carte compte comme le coeur)")),
+			MapStats.Churches, MapStats.Halls, MapStats.Castles, MapStats.NotRect, MapStats.TooSmall);
+	}
 	const int32 DumpId = CVarSettlementDumpSite.GetValueOnAnyThread();
 	if (DumpId == Site.Id || DumpId == -2)
 	{

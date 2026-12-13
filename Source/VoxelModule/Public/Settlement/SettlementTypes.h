@@ -50,7 +50,16 @@ enum class ETownForm : uint8
 	StreetVillage,  // village-rue : maisons des deux cotes de la route, parcelles en lanieres derriere, aucune autre rue
 	Castelnau,      // village au pied du chateau : rues en arcs autour de la butte, petite place devant la porte
 	Port,           // port de mer : quai le long du rivage, rues paralleles a l'eau, ruelles qui descendent au quai
-	CastleOnly      // chateau isole, sans village (son village naitra peut-etre de la croissance, phase 6)
+	CastleOnly,     // chateau isole, sans village (son village naitra peut-etre de la croissance, phase 6)
+	Capital         // option D, phase 6 : plan dessine a la main (carte texte, voir SettlementCapital.h)
+};
+
+// Option D, phase 6 : la capitale suit-elle le generateur procedural ou une carte texte dessinee a la main ?
+UENUM()
+enum class ESettlementCapitalMode : uint8
+{
+	Procedural,   // comme les autres villes
+	TextMap       // Content/Settlement/Capitals/<CapitalMap>.txt (repli procedural si la carte manque ou est invalide)
 };
 
 // Bits de FBuildingDesc::IdentityFlags.
@@ -488,6 +497,13 @@ struct VOXELMODULE_API FSettlementParams
 	UPROPERTY(EditAnywhere, Category = "Formes") float QuayWidthM = 8.f;
 	UPROPERTY(EditAnywhere, Category = "Formes") float PortBandM = 28.f;
 	UPROPERTY(EditAnywhere, Category = "Formes") int32 PortBands = 3;
+
+	// Capitale (option D, phase 6). Choisi a la generation : CapitalMode, ou la cvar Settlement.Capital qui le remplace.
+	// Le site est CapitalSiteId, ou (-1) la premiere cite, a defaut le premier bourg. La carte est lue dans
+	// Content/Settlement/Capitals/<CapitalMap>.txt, sur chaque machine : le fichier doit etre le meme partout.
+	UPROPERTY(EditAnywhere, Category = "Capitale") ESettlementCapitalMode CapitalMode = ESettlementCapitalMode::Procedural;
+	UPROPERTY(EditAnywhere, Category = "Capitale") FString CapitalMap = TEXT("Aurelle");
+	UPROPERTY(EditAnywhere, Category = "Capitale") int32 CapitalSiteId = -1;
 
 	// Identite des batiments (richesse, style, hauteur, echoppes...)
 	UPROPERTY(EditAnywhere, Category = "Settlement|Identite") FSettlementIdentityParams Identity;

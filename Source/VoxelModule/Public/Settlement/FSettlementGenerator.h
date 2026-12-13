@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Settlement/FSettlementPlan.h"
+#include "Settlement/SettlementCapital.h"
 #include "Structs/FTerrainGenerator.h"
 #include "Structs/FTerrainConfig.h"
 
@@ -26,6 +27,12 @@ public:
 
 private:
 	FTerrainGenerator Generator;
+
+	// Option D, phase 6 : carte de la capitale, lue a l'etape A (AssignForms) et posee a l'etape B (BuildSite) sur le
+	// site de forme Capital. Nulle : capitale procedurale (choix, carte manquante ou invalide).
+	TSharedPtr<const FCapitalMap, ESPMode::ThreadSafe> Capital;
+	// Choisit la capitale (mode, carte, site) avant la boucle des formes. Rend l'Id du site, INDEX_NONE si aucun.
+	int32 ResolveCapital(const FSettlementGenInput& In, const FSettlementPlan& Plan);
 
 	// Cellules interdites aux lots de croissance : routes et rivieres (grille de 16 vox = 1,6 m).
 	static constexpr int32 GrowthBlockCellVox = 16;

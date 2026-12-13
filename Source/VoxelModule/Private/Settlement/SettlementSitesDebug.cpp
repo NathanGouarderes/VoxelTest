@@ -64,6 +64,7 @@ namespace SettlementSitesDebug
 		case ETownForm::Castelnau:     return TEXT("castelnau");
 		case ETownForm::Port:          return TEXT("port");
 		case ETownForm::CastleOnly:    return TEXT("chateau seul");
+		case ETownForm::Capital:       return TEXT("capitale (carte)");
 		default:                       return TEXT("organique");
 		}
 	}

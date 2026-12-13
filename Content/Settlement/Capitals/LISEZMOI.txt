@@ -1,0 +1,58 @@
+CAPITALES DESSINEES A LA MAIN (villes, option D, phase 6)
+==========================================================
+
+Un fichier <nom>.txt de ce dossier = le plan d'une capitale. Un caractere = une cellule de 4 m (LotCellM) de la
+grille du generateur de villes.
+
+CHOIX A LA GENERATION
+  - Dans l'editeur : ChunckManager > Voxel | Villes > SettlementParams > Capitale
+      CapitalMode   = Procedural (comme les autres villes) ou TextMap (cette carte)
+      CapitalMap    = nom du fichier, sans .txt (Aurelle)
+      CapitalSiteId = Id du site (Settlement.Sites) ; -1 = la premiere cite, sinon le premier bourg
+  - Ou en ligne de commande, sans toucher a l'acteur (la cvar l'emporte) :
+      -dpcvars=Settlement.Capital=1,Settlement.CapitalMap=Aurelle,Settlement.CapitalSite=-1
+      Settlement.Capital=0 force le procedural.
+  Les villes sont generees au demarrage : changer ces valeurs en cours de partie n'a aucun effet.
+  Toutes les machines (serveur et clients) doivent avoir le meme fichier : le journal affiche son empreinte.
+
+FORMAT
+  En-tete (avant la ligne ---) : « cle = valeur », commentaires commencant par //
+    nom       = Aurelle            nom affiche dans le journal
+    cellule_m = 4                  doit etre egal a LotCellM, sinon la carte est refusee
+    angle     = auto               auto : l'orientation du site (sa route principale) ; sinon un angle en degres
+    centre    = 66,56              colonne,ligne posee sur le centre du site (defaut : le milieu de la carte)
+    ruelles   = oui                oui : le generateur recoupe les ilots trop profonds ou trop longs ; non : jamais
+    routes    = oui                oui : une route du monde taille sa rue dans les ilots (+) et ouvre une porte la ou
+                                   elle croise le mur ; non : elle s'arrete au bord du dessin (son revetement de
+                                   terrain passe alors sous ce qui est dessine). Jamais a travers E, H, C, g ou X.
+
+  Carte (apres ---) : colonne vers +X du plan du site, ligne vers +Y (premiere ligne = bord -Y, comme le PNG de
+  Settlement.DumpSite). Les lignes peuvent etre de longueurs differentes.
+
+    (espace)  hors de la carte : le generateur procedural y met faubourgs et champs
+    .         rue (4 m par caractere : deux . cote a cote = une rue de 8 m)
+    P         place
+    +         ilot : le generateur y trace les parcelles en lanieres et y pose les maisons
+    g         jardin, verger, cloitre, cimetiere : jamais bati
+    X         vide : ni rue ni maison
+    #         mur d'enceinte          O  tour sur le mur          G  porte (passage dans le mur)
+    E         eglise                  H  halle                    C  chateau
+
+  REGLES
+    - Une rue doit toucher un cote (pas seulement un coin) de la cellule suivante : en diagonale, dessinez un
+      escalier. Les PNJ ne passent pas d'un coin a l'autre.
+    - E, H et C voisins forment UN batiment, sur leur rectangle englobant : dessinez des rectangles pleins.
+      Eglise et halle : au moins 2 x 2. Chateau : au moins 3 x 3 (le bord devient son mur, l'interieur sa cour,
+      le donjon est au centre). La porte d'un monument donne sur le cote qui touche le plus de rue (une place compte
+      double) : entourez de jardins (g) les cotes qui ne doivent pas avoir de porte.
+    - L'enceinte (# O G) doit etre fermee : ce qu'elle entoure est le coeur de la ville (rues pavees, maisons
+      hautes). Un mur en diagonale doit lui aussi se toucher par les cotes. Une breche : le journal dit « OUVERTE ».
+    - Une porte G laisse passer la rue qui la traverse. Les routes du monde arrivent vers le centre du site : avec
+      « routes = oui », elles ouvrent leur propre porte si aucune G ne se trouve sur leur passage (journal :
+      « portes (dont N ouvertes par une route) »). Pour tout maitriser : routes = non, et des rues dessinees jusqu'aux portes.
+    - Une cellule dessinee sur la mer est ignoree.
+
+VERIFIER
+  Journal : « SETTLEMENT | site #N capitale ... » (cellules, portes, tours, monuments, enceinte fermee ou non).
+  Plan en image : -dpcvars=Settlement.DumpSite=N  ->  Saved/Settlement/Site_N.png
+  Sur place : Settlement.Goto N
