@@ -6,7 +6,10 @@
 #include "TownCrowd.generated.h"
 
 class AChunckManager;
+class ATownResidentActor;
 class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UTownCharacterSet;
 struct FSettlementPlan;
 
 // =====================================================================
@@ -21,6 +24,9 @@ struct FSettlementPlan;
 //   2) a chaque image : la position des actifs (arret dehors, ou point de l'itineraire), les MaxShown plus proches ;
 //   3) les itineraires par les rues, calcules a la demande dans un budget de temps par image, gardes en cache.
 //
+//  Les plus proches (TownLife.MaxAnimated, a moins de TownLife.AnimRadius) sont des personnages animes
+//  (ATownResidentActor) ; les autres restent des silhouettes.
+//
 //  Silhouettes : une ISM par metier et par corps (homme : cylindre, femme : cone), une ISM pour les tetes. Couleur
 //  par metier (materiau de base du moteur, parametre « Color »).
 // =====================================================================
@@ -30,6 +36,9 @@ struct FTownCrowdStats
 	int32 Candidates = 0;
 	int32 Active = 0;
 	int32 Shown = 0;
+	int32 Animated = 0;          // parmi les affiches : en personnage anime
+	float NearestM = -1.f;       // distance (m) de l'affiche le plus proche d'un joueur (-1 : personne)
+	double GameFrameMs = 0.0;    // duree d'une image du jeu (moyenne glissante, tout compris)
 	int32 Walking = 0;           // parmi les affiches
 	int32 WaitingRoute = 0;      // en chemin, caches en attendant leur itineraire
 	int32 LateWalkers = 0;       // encore en chemin apres l'heure d'arrivee prevue (itineraire plus long que prevu)
@@ -78,19 +87,40 @@ private:
 		double LastUsed = 0.0;    // secondes reelles : eviction du cache
 	};
 
+	// Le trajet qu'un habitant montre est en train de faire. Garde d'une image a l'autre pour les retardataires :
+	// s'il n'est pas arrive quand l'emploi du temps le fait repartir, il termine d'abord, puis repart de la.
+	struct FTrip
+	{
+		int32 From = INDEX_NONE;
+		int32 To = INDEX_NONE;
+		double PlannedStart = 0.0;   // depart et arrivee selon l'emploi du temps (secondes de jeu)
+		double PlannedEnd = 0.0;
+		double Start = 0.0;          // depart reel (plus tard s'il a fini en retard le trajet d'avant)
+		double Arrive = 0.0;         // arrivee reelle
+	};
+
 	struct FShown
 	{
 		int32 Resident = INDEX_NONE;
 		FVector Feet = FVector::ZeroVector;
 		float Yaw = 0.f;
-		float Roll = 0.f;
+		float Step = 0.f;       // phase du pas (radians) : rebond et balancement des silhouettes
+		float SpeedCmS = 0.f;   // vitesse au sol : cadence de l'animation
 		float Dist = 0.f;
 		bool bWalking = false;
 		bool bLate = false;    // marche encore apres l'heure d'arrivee prevue
+		bool bAnimated = false;
 	};
 
 	void EnsureComponents();
+	// Donne un personnage aux plus proches, reprend ceux des autres, et les place. Shown est marque.
+	void UpdateAnimated(const FTownPopulation& Pop);
+	void ReleaseAllAnimated();
+	ATownResidentActor* TakeActor(bool bFemale);
+	UMaterialInstanceDynamic* ClothFor(ETownTrade Trade);
 	void RefreshCandidates(const FTownPopulation& Pop, const AChunckManager& Manager, double GameSeconds, const TArray<FVector>& ViewersCm);
+	// Le point d'un itineraire a cette distance de son debut (bornee aux bouts), et le segment ou il tombe.
+	static FVector PointAlong(const FRoute& Route, float Along, int32& OutSegment);
 	FRoute* GetRoute(int32 FromPlace, int32 ToPlace, bool& bOutReversed);
 	void BuildRoute(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 PlaceA, int32 PlaceB);
 	bool StandingSpot(const FTownPopulation& Pop, const AChunckManager& Manager, int32 Resident, int32 Place, double GameSeconds, FVector& OutFeet, float& OutYaw);
@@ -102,6 +132,13 @@ private:
 
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Bodies;   // [metier * 2 + femme]
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Heads;
+	UPROPERTY() TObjectPtr<UTownCharacterSet> Characters;
+	UPROPERTY() TMap<int32, TObjectPtr<ATownResidentActor>> Animated;   // habitant -> son personnage
+	UPROPERTY() TArray<TObjectPtr<ATownResidentActor>> FreeMen;
+	UPROPERTY() TArray<TObjectPtr<ATownResidentActor>> FreeWomen;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Cloths;    // [metier]
+	bool bCharactersLoaded = false;
+	double LastFrameReal = 0.0;
 
 	TMap<uint64, FRoute> Routes;
 	TArray<int32> Candidates;
@@ -111,6 +148,7 @@ private:
 	int32 PlaceCellsBuiltFor = -1;               // nombre de lieux quand l'index a ete fait (-1 : a refaire)
 	TMap<int64, float> GroundCache;             // (habitant, lieu) -> sol (cm) au point ou il se tient
 	TArray<FShown> Shown;
+	TMap<int32, FTrip> Trips;    // habitant -> son trajet en cours
 	// Controle des sauts : position de chaque habitant montre a l'image precedente.
 	struct FSeen { FVector2D Pos; bool bWalking; };
 	TMap<int32, FSeen> LastSeen;
