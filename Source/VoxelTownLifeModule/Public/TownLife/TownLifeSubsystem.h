@@ -32,6 +32,14 @@ public:
 	const FSettlementPlan* GetPlan() const { return BuiltFrom.Get(); }
 	int32 GetVoxelSizeCm() const { return VoxelSizeCm; }
 
+	// Heure du monde (secondes de jeu, avec fraction), la meme sur toutes les machines. bOutReady = false tant que
+	// l'horloge n'est pas arrivee (client qui se connecte) : 0 est alors rendu.
+	double GetGameSeconds(bool* bOutReady = nullptr) const;
+
+	// Commandes de debug lancees avant que la population existe (-ExecCmds au demarrage) : executees des qu'elle
+	// existe, au lieu d'etre perdues.
+	void RunWhenReady(TFunction<void(UTownLifeSubsystem&)> Command);
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
@@ -45,4 +53,5 @@ private:
 	int32 VoxelSizeCm = 10;
 	double LastRebuildRealSeconds = -1.0e9;
 	double NextManagerSearchSeconds = 0.0;
+	TArray<TFunction<void(UTownLifeSubsystem&)>> PendingCommands;
 };

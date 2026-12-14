@@ -94,7 +94,7 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	FMemory::Memzero(TradeCount, sizeof(TradeCount));
 	Households = 0;
 
-	const int32 VoxPerM = FMath::Max(100 / FMath::Max(VoxelSizeCm, 1), 1);
+	VoxPerM = FMath::Max(100 / FMath::Max(VoxelSizeCm, 1), 1);
 	auto AddPlace = [&](const FIntVector& Spot, int32 BuildingId, int32 SiteId, bool bIndoor) -> int32
 	{
 		FTownPlace& P = Places.AddDefaulted_GetRef();

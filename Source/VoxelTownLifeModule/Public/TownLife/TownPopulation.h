@@ -73,6 +73,7 @@ struct VOXELTOWNLIFEMODULE_API FTownPopulation
 	int32 TradeCount[(int32)ETownTrade::Count] = {};
 	int32 Households = 0;
 	double BuildMs = 0.0;
+	int32 VoxPerM = 10;   // voxels par metre (taille de voxel du monde) : distances des trajets
 
 	// Reconstruit tout depuis le plan. Deterministe : meme plan, meme resultat, sur toutes les machines.
 	void Build(const FSettlementPlan& Plan, int32 VoxelSizeCm);
