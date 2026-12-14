@@ -6,6 +6,7 @@
 #include "TownLifeSubsystem.generated.h"
 
 class AChunckManager;
+class ATownCrowdActor;
 struct FSettlementPlan;
 
 // =====================================================================
@@ -40,12 +41,27 @@ public:
 	// existe, au lieu d'etre perdues.
 	void RunWhenReady(TFunction<void(UTownLifeSubsystem&)> Command);
 
+	// La foule visible de cette machine (nulle sur un serveur dedie, ou tant qu'il n'y a rien a montrer).
+	ATownCrowdActor* GetCrowd() const { return Crowd; }
+	// Points de vue des joueurs locaux (cm) : la ou il faut montrer la foule.
+	void GetLocalViewers(TArray<FVector>& OutCm) const;
+
+	// Debug : la camera du premier joueur local suit cet habitant (INDEX_NONE : arret). TownLife.Watch.
+	void SetWatched(int32 Resident) { WatchedResident = Resident; bWatchFlying = false; }
+	int32 GetWatched() const { return WatchedResident; }
+	// Un habitant en chemin pour encore au moins une minute reelle, le plus pres du centre du site (INDEX_NONE si
+	// personne) : TownLife.Watch auto.
+	int32 PickBusyWalker(int32 SiteId) const;
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
 private:
 	AChunckManager* FindManager();
 	void RebuildPopulation(const TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe>& Plan);
+	void TickPopulation();
+	void TickCrowd();
+	void TickWatch();
 
 	TWeakObjectPtr<AChunckManager> Manager;
 	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> BuiltFrom;   // garde la version lue en vie
@@ -54,4 +70,7 @@ private:
 	double LastRebuildRealSeconds = -1.0e9;
 	double NextManagerSearchSeconds = 0.0;
 	TArray<TFunction<void(UTownLifeSubsystem&)>> PendingCommands;
+	UPROPERTY() TObjectPtr<ATownCrowdActor> Crowd;
+	int32 WatchedResident = INDEX_NONE;
+	bool bWatchFlying = false;
 };

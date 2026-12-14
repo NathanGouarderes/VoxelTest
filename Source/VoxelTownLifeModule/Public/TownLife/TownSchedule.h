@@ -15,6 +15,11 @@
 //  ESTIMEE (distance a vol d'oiseau x detour des rues, a la vitesse de la marche) : on ne cherche l'itineraire exact
 //  que pour les habitants affiches (phase 3), qui reglent alors leur pas pour arriver a l'heure.
 //
+//  Le temps du monde va plus vite que le temps reel (24x par defaut : une journee dure une heure). Un passant qui
+//  marcherait a 1,4 m/s « de jeu » filerait a 34 m/s a l'ecran. On fait l'inverse, comme la plupart des jeux : il
+//  marche a 1,4 m/s REELS, et son trajet coute donc 24 fois plus de temps de jeu (200 m = 1 h 05 de jeu). Les
+//  journees en tiennent compte : on part plus tot, et les sorties lointaines (taverne, messe) sont abandonnees.
+//
 //  La semaine : 7 jours, le dernier est dimanche (jour % 7 == 6). Le calendrier du monde n'a pas encore de semaine ;
 //  cette convention est la seule ici, a changer le jour ou il en aura une.
 // =====================================================================
@@ -34,9 +39,11 @@ VOXELTOWNLIFEMODULE_API const TCHAR* ActivityName(ETownActivity Activity);
 namespace TownTime
 {
 	constexpr int32 Day = 24 * 3600;
-	constexpr double WalkSpeedMps = 1.3;     // pas d'un passant
-	constexpr double StreetDetour = 1.3;     // longueur par les rues / distance a vol d'oiseau (mesure D3 : x1,6 a x2 en ville)
-	constexpr int32 MinStaySeconds = 600;    // on reste au moins 10 minutes la ou l'on va
+	constexpr double WalkSpeedMps = 1.4;     // pas d'un passant, en metres par seconde REELLE
+	constexpr double MaxWalkSpeedMps = 2.5;  // a l'ecran, jamais plus vite : un itineraire plus long que prevu arrive en retard
+	constexpr double StreetDetour = 1.35;    // longueur par les rues / distance a vol d'oiseau, entre les deux rues d'acces
+	constexpr int32 MinStaySeconds = 600;    // on reste au moins 10 minutes (de jeu) la ou l'on va
+	constexpr int32 MaxOptionalTrip = 2 * 3600;   // sortie facultative (taverne, messe, dejeuner) : au plus 2 h de trajet
 }
 
 struct FTownStop
@@ -57,10 +64,10 @@ struct FTownWhere
 {
 	ETownActivity Activity = ETownActivity::Home;   // en chemin : l'activite qui l'attend a l'arrivee
 	int32 Place = INDEX_NONE;                       // lieu ou il est, ou vers lequel il va
-	int32 FromPlace = INDEX_NONE;                   // en chemin : d'ou il vient
+	int32 FromPlace = INDEX_NONE;                   // d'ou il vient (arrete : d'ou venait le dernier trajet ; aucun : INDEX_NONE)
 	bool bTraveling = false;
-	double TripStart = 0.0;                         // en chemin : depart et arrivee, en secondes de jeu (absolues)
-	double TripEnd = 0.0;
+	double TripStart = 0.0;                         // trajet en cours, ou le dernier : depart et arrivee prevus, en
+	double TripEnd = 0.0;                           // secondes de jeu absolues (l'affichage s'en sert pour les retards)
 };
 
 namespace TownSchedule

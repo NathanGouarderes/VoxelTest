@@ -55,16 +55,112 @@ namespace
 		return Plan.FindNearestStreet(FIntPoint(At.X, At.Y), MaxDistVox, Out) ? Out : At;
 	}
 
+	// Index spatial d'une categorie de lieux (cellules de 32 m) : trouver les lieux proches d'un habitant sans
+	// parcourir toute la ville (une cite a des milliers d'ateliers).
+	// Tableau dense sur la boite des lieux (pas de dictionnaire : une recherche par cellule doit couter un index).
+	struct FPlaceGrid
+	{
+		int32 CellVox = 320;
+		FIntPoint Min = FIntPoint::ZeroValue;   // premiere cellule
+		int32 W = 0, H = 0;
+		TArray<TArray<int32>> Cells;
+		int32 Num = 0;
+
+		FIntPoint CellOf(const FIntVector& At) const
+		{
+			return FIntPoint(FMath::DivideAndRoundDown(At.X, CellVox), FMath::DivideAndRoundDown(At.Y, CellVox));
+		}
+		void Build(const TArray<int32>& List, const TArray<FTownPlace>& Places)
+		{
+			Num = List.Num();
+			if (Num == 0) return;
+			FIntPoint Lo(MAX_int32, MAX_int32), Hi(MIN_int32, MIN_int32);
+			for (const int32 P : List)
+			{
+				const FIntPoint C = CellOf(Places[P].SpotVox);
+				Lo = FIntPoint(FMath::Min(Lo.X, C.X), FMath::Min(Lo.Y, C.Y));
+				Hi = FIntPoint(FMath::Max(Hi.X, C.X), FMath::Max(Hi.Y, C.Y));
+			}
+			Min = Lo;
+			W = Hi.X - Lo.X + 1;
+			H = Hi.Y - Lo.Y + 1;
+			Cells.SetNum(W * H);
+			for (const int32 P : List)
+			{
+				const FIntPoint C = CellOf(Places[P].SpotVox);
+				Cells[(C.X - Min.X) + (C.Y - Min.Y) * W].Add(P);
+			}
+		}
+		const TArray<int32>* Find(int32 CX, int32 CY) const
+		{
+			const int32 X = CX - Min.X, Y = CY - Min.Y;
+			return (X >= 0 && Y >= 0 && X < W && Y < H) ? &Cells[X + Y * W] : nullptr;
+		}
+	};
+
+	// Parmi des lieux trouves (distance au carre, lieu) : un de ceux a moins de (plus proche + Slack), tire par
+	// hachage. Pas toujours le plus proche : sinon tout un quartier irait dans le meme atelier.
+	int32 PickAmongClosest(const TArray<TPair<int64, int32>, TInlineAllocator<64>>& Found, int32 SlackVox, uint32 H)
+	{
+		if (Found.Num() == 0) return INDEX_NONE;
+		int64 Best2 = MAX_int64;
+		for (const TPair<int64, int32>& F : Found) Best2 = FMath::Min(Best2, F.Key);
+		const double Lim = FMath::Sqrt((double)Best2) + SlackVox;
+		const int64 Lim2 = (int64)(Lim * Lim);
+		TArray<int32, TInlineAllocator<64>> Close;
+		for (const TPair<int64, int32>& F : Found)
+		{
+			if (F.Key <= Lim2) Close.Add(F.Value);
+		}
+		return Close[H % (uint32)Close.Num()];
+	}
+
+	// Un lieu de la grille a moins de MaxVox de From (INDEX_NONE sinon). Recherche en anneaux de cellules autour de
+	// From, arretee des que les anneaux sont plus loin que le plus proche trouve + Slack.
+	int32 PickLocal(const FPlaceGrid& G, const TArray<FTownPlace>& Places, const FIntVector& From, int32 MaxVox, int32 SlackVox, uint32 H)
+	{
+		if (G.Num == 0) return INDEX_NONE;
+		const FIntPoint C = G.CellOf(From);
+		const int64 Max2 = (int64)MaxVox * MaxVox;
+		TArray<TPair<int64, int32>, TInlineAllocator<64>> Found;
+		int64 Best2 = MAX_int64;
+		const int32 MaxRing = MaxVox / G.CellVox + 1;
+		for (int32 Ring = 0; Ring <= MaxRing; ++Ring)
+		{
+			// Tout point d'un anneau est a au moins (Ring - 1) cellules de From.
+			const int64 RingMin = (int64)FMath::Max(Ring - 1, 0) * G.CellVox;
+			if (Best2 != MAX_int64 && RingMin > (int64)FMath::Sqrt((double)Best2) + SlackVox) break;
+			for (int32 dy = -Ring; dy <= Ring; ++dy)
+			{
+				for (int32 dx = -Ring; dx <= Ring; ++dx)
+				{
+					if (FMath::Max(FMath::Abs(dx), FMath::Abs(dy)) != Ring) continue;   // seulement le bord de l'anneau
+					const TArray<int32>* Cell = G.Find(C.X + dx, C.Y + dy);
+					if (!Cell) continue;
+					for (const int32 P : *Cell)
+					{
+						const int64 D2 = Dist2XY(Places[P].SpotVox, From);
+						if (D2 > Max2) continue;
+						Found.Add(TPair<int64, int32>(D2, P));
+						Best2 = FMath::Min(Best2, D2);
+					}
+				}
+			}
+		}
+		return PickAmongClosest(Found, SlackVox, H);
+	}
+
 	// Lieux d'un site, par usage : on y choisit le travail, la taverne, l'eglise de chaque habitant.
 	struct FSitePlaces
 	{
 		FIntPoint Center = FIntPoint::ZeroValue;
 		ESettlementType Type = ESettlementType::Village;
 		TArray<int32> Workshops;   // lieux interieurs : ateliers
-		TArray<int32> Stalls;      // lieux exterieurs : etals autour des halles
+		TArray<int32> Stalls;      // lieux exterieurs : etals autour des halles (peu nombreux : liste simple)
 		TArray<int32> Fields;      // lieux exterieurs : champs des fermes
 		TArray<int32> Taverns;     // lieux interieurs
-		TArray<int32> Churches;    // lieux interieurs
+		TArray<int32> Churches;    // lieux interieurs (peu nombreux : liste simple)
+		FPlaceGrid WorkshopGrid, FieldGrid, TavernGrid;
 	};
 
 	// Le plus proche de From parmi au plus K candidats tires par hachage (tous s'il y en a K ou moins). Pas le plus
@@ -109,6 +205,14 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	// cite de 3000 marchands les entassait tous autour de ses deux halles.
 	constexpr int32 StallsPerHall = 20;
 	constexpr int32 MerchantsPerStall = 2;
+	// On vit pres de son travail (au Moyen Age, et parce que le temps du jeu va 24 fois plus vite que la marche :
+	// voir TownTime). Plus loin que ces distances, l'artisan travaille chez lui (l'atelier au rez-de-chaussee), le
+	// paysan des villes devient artisan, le marchand aussi, et l'on ne va pas a la taverne.
+	const int32 MaxWorkshopVox = 150 * VoxPerM;
+	const int32 MaxFieldVox = 300 * VoxPerM;
+	const int32 MaxStallVox = 300 * VoxPerM;
+	const int32 MaxTavernVox = 200 * VoxPerM;
+	const int32 SlackVox = 40 * VoxPerM;   // choix parmi les lieux a moins de (plus proche + 40 m)
 	TMap<int32, FSitePlaces> Sites;
 	for (const FSettlementSite& S : Plan.Sites)
 	{
@@ -196,19 +300,30 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 		}
 	}
 
-	// Un etal libre (moins de MerchantsPerStall marchands), le plus proche parmi quelques-uns ; INDEX_NONE si le
-	// marche du site est plein. Le compte suit l'ordre des batiments : le meme partout.
+	// Index spatiaux des lieux de travail et des tavernes, site par site.
+	for (TPair<int32, FSitePlaces>& It : Sites)
+	{
+		FSitePlaces& SP = It.Value;
+		SP.WorkshopGrid.Build(SP.Workshops, Places);
+		SP.FieldGrid.Build(SP.Fields, Places);
+		SP.TavernGrid.Build(SP.Taverns, Places);
+	}
+
+	// Un etal libre (moins de MerchantsPerStall marchands) a moins de MaxStallVox ; INDEX_NONE si aucun. Le compte
+	// suit l'ordre des batiments : le meme sur toutes les machines.
 	TMap<int32, int32> StallUse;
 	auto TakeStall = [&](const FSitePlaces& SP, const FIntVector& From, uint32 H) -> int32
 	{
-		TArray<int32> Free;
+		const int64 Max2 = (int64)MaxStallVox * MaxStallVox;
+		TArray<TPair<int64, int32>, TInlineAllocator<64>> Found;
 		for (const int32 St : SP.Stalls)
 		{
-			if (StallUse.FindRef(St) < MerchantsPerStall) Free.Add(St);
+			if (StallUse.FindRef(St) >= MerchantsPerStall) continue;
+			const int64 D2 = Dist2XY(Places[St].SpotVox, From);
+			if (D2 <= Max2) Found.Add(TPair<int64, int32>(D2, St));
 		}
-		if (Free.Num() == 0) return INDEX_NONE;
-		const int32 Pick = PickNear(Free, Places, From, H);
-		++StallUse.FindOrAdd(Pick);
+		const int32 Pick = PickAmongClosest(Found, SlackVox, H);
+		if (Pick != INDEX_NONE) ++StallUse.FindOrAdd(Pick);
 		return Pick;
 	};
 
@@ -271,7 +386,7 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 				Work = Post[b];
 				break;
 			case EBuildingType::Workshop:
-				// Le premier tient l'atelier ; le second y travaille aussi, ou tient un etal a la halle s'il y en a une.
+				// Le premier tient l'atelier ; le second y travaille aussi, ou tient un etal proche de la halle.
 				if (a == 0 || SP.Stalls.Num() == 0 || (HA & 1u)) { Trade = ETownTrade::Artisan; Work = Home[b]; }
 				else { Trade = ETownTrade::Merchant; Work = TakeStall(SP, From, HA); }
 				if (Work == INDEX_NONE) { Trade = ETownTrade::Artisan; Work = Home[b]; }   // marche plein
@@ -298,26 +413,28 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 				}
 				const int32 Roll = (int32)(HA % 100u);
 				Trade = (Roll < WPeasant) ? ETownTrade::Peasant : (Roll < WPeasant + WArtisan ? ETownTrade::Artisan : ETownTrade::Merchant);
-				// Pas de halle : artisan ; pas d'atelier : paysan.
-				if (Trade == ETownTrade::Merchant && SP.Stalls.Num() == 0) Trade = ETownTrade::Artisan;
-				if (Trade == ETownTrade::Artisan && SP.Workshops.Num() == 0) Trade = ETownTrade::Peasant;
 				if (Trade == ETownTrade::Merchant)
 				{
 					Work = TakeStall(SP, From, HA);
-					if (Work == INDEX_NONE) Trade = ETownTrade::Artisan;   // marche plein
+					if (Work == INDEX_NONE) Trade = ETownTrade::Artisan;   // pas d'etal libre assez pres
 				}
-				if (Trade == ETownTrade::Artisan) Work = PickNear(SP.Workshops, Places, From, HA);
-				else
+				if (Trade == ETownTrade::Peasant)
 				{
-					Work = PickNear(SP.Fields, Places, From, HA);
-					if (Work == INDEX_NONE)
+					Work = PickLocal(SP.FieldGrid, Places, From, MaxFieldVox, SlackVox, HA);
+					if (Work == INDEX_NONE && !IsUrbanSettlement(SP.Type))
 					{
-						// Aucune ferme dans le site : un champ a la sortie, dans l'axe centre -> maison.
+						// Hameau ou village sans ferme assez pres : un champ a la sortie, dans l'axe centre -> maison.
 						FVector2D Out((double)From.X - SP.Center.X, (double)From.Y - SP.Center.Y);
 						Out = Out.IsNearlyZero() ? FVector2D(1.0, 0.0) : Out.GetSafeNormal();
 						const FIntVector Target(From.X + FMath::RoundToInt(Out.X * 40.0 * VoxPerM), From.Y + FMath::RoundToInt(Out.Y * 40.0 * VoxPerM), From.Z);
 						Work = AddPlace(StreetNear(Plan, Target, 24 * VoxPerM), 0, B.SettlementId, false);
 					}
+					if (Work == INDEX_NONE) Trade = ETownTrade::Artisan;   // en ville, loin des champs : un metier
+				}
+				if (Trade == ETownTrade::Artisan)
+				{
+					Work = PickLocal(SP.WorkshopGrid, Places, From, MaxWorkshopVox, SlackVox, HA);
+					if (Work == INDEX_NONE) Work = Home[b];   // pas d'atelier pres : il travaille chez lui
 				}
 				break;
 			}
@@ -325,7 +442,7 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 			FTownResident& R = AddResident(B, a, Trade, Home[b]);
 			R.Work = Work;
 			R.bNightShift = bNight;
-			R.Tavern = PickNear(SP.Taverns, Places, From, Hash3(R.Seed, 3u, 0u));
+			R.Tavern = PickLocal(SP.TavernGrid, Places, From, MaxTavernVox, SlackVox, Hash3(R.Seed, 3u, 0u));
 			R.Church = PickNear(SP.Churches, Places, From, Hash3(R.Seed, 4u, 0u));
 		}
 
@@ -346,13 +463,29 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 		}
 	}
 
-	// ---- 3) Qui peut se trouver ou ----
+	// ---- 3) L'acces de chaque lieu aux rues (estimation des trajets, TownSchedule::TravelSeconds) ----
+	for (FTownPlace& P : Places)
+	{
+		FIntVector S;
+		if (Plan.FindNearestStreet(FIntPoint(P.SpotVox.X, P.SpotVox.Y), 32 * VoxPerM, S))
+		{
+			P.StreetVox = S;
+			P.AccessVox = FMath::RoundToInt(FMath::Sqrt((double)Dist2XY(P.SpotVox, S)));
+		}
+		else
+		{
+			P.StreetVox = P.SpotVox;
+			P.AccessVox = 0;
+		}
+	}
+
+	// ---- 4) Qui peut se trouver ou ----
 	UsersOfPlace.SetNum(Places.Num());
 	for (int32 r = 0; r < Residents.Num(); ++r)
 	{
 		const FTownResident& R = Residents[r];
-		const int32 Ps[5] = { R.Home, R.Work, R.Tavern, R.Church, R.Play };
-		for (int32 k = 0; k < 5; ++k)
+		const int32 Ps[4] = { R.Home, R.Work, R.Tavern, R.Play };   // pas l'eglise : voir TownPopulation.h
+		for (int32 k = 0; k < 4; ++k)
 		{
 			if (Ps[k] == INDEX_NONE) continue;
 			TArray<int32>& U = UsersOfPlace[Ps[k]];
@@ -366,10 +499,10 @@ uint32 FTownPopulation::ComputeChecksum() const
 {
 	// Champ par champ (jamais la memoire brute d'une structure : ses octets de remplissage ne sont pas definis).
 	TArray<int32> Data;
-	Data.Reserve(Places.Num() * 6 + Residents.Num() * 10);
+	Data.Reserve(Places.Num() * 9 + Residents.Num() * 10);
 	for (const FTownPlace& P : Places)
 	{
-		Data.Append({ P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z, P.BuildingId, P.SiteId, P.bIndoor ? 1 : 0 });
+		Data.Append({ P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z, P.BuildingId, P.SiteId, P.bIndoor ? 1 : 0, P.StreetVox.X, P.StreetVox.Y, P.AccessVox });
 	}
 	for (const FTownResident& R : Residents)
 	{

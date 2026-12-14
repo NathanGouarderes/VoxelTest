@@ -43,6 +43,10 @@ struct FTownPlace
 	int32 BuildingId = 0;                         // FBuildingDesc::Id ; 0 : lieu de plein air sans batiment (champ)
 	int32 SiteId = INDEX_NONE;
 	bool bIndoor = true;                          // true : on entre et on n'est plus visible ; false : on reste dehors
+	// Acces aux rues (meme regle que FSettlementPlan::FindStreetRoute : rue la plus proche a 32 m au plus) : sert a
+	// estimer la longueur d'un trajet sans calculer l'itineraire. Sans rue proche : StreetVox = SpotVox, acces 0.
+	FIntVector StreetVox = FIntVector::ZeroValue;
+	int32 AccessVox = 0;                          // distance du lieu a sa rue, en voxels
 };
 
 struct FTownResident
@@ -65,8 +69,10 @@ struct VOXELTOWNLIFEMODULE_API FTownPopulation
 	TArray<FTownPlace> Places;
 	TArray<FTownResident> Residents;
 
-	// Pour chaque lieu, les habitants qui peuvent s'y trouver (foyer, travail, taverne, eglise, jeu). Sert a trouver
-	// vite qui est pres d'un joueur : on parcourt les lieux proches, pas toute la population.
+	// Pour chaque lieu, les habitants qui peuvent s'y trouver (foyer, travail, taverne, jeu). Sert a trouver vite qui
+	// est pres d'un joueur : on parcourt les lieux proches, pas toute la population. L'eglise n'y est PAS : toute la
+	// paroisse (des milliers d'habitants en ville) deviendrait candidate des qu'un joueur passe devant. Ceux qui y
+	// vont le dimanche habitent pres (trajet facultatif borne, voir TownTime) : leur foyer les rend deja candidats.
 	TArray<TArray<int32>> UsersOfPlace;
 
 	// Statistiques (journal et TownLife.Stats).
@@ -74,6 +80,9 @@ struct VOXELTOWNLIFEMODULE_API FTownPopulation
 	int32 Households = 0;
 	double BuildMs = 0.0;
 	int32 VoxPerM = 10;   // voxels par metre (taille de voxel du monde) : distances des trajets
+	// Secondes de jeu par seconde reelle (rythme de l'horloge du monde, replique : le meme partout). Mis a jour par
+	// le sous-systeme a chaque image ; sert a la duree des trajets (voir TownTime).
+	double TimeScale = 24.0;
 
 	// Reconstruit tout depuis le plan. Deterministe : meme plan, meme resultat, sur toutes les machines.
 	void Build(const FSettlementPlan& Plan, int32 VoxelSizeCm);
