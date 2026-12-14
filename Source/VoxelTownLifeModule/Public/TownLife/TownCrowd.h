@@ -36,6 +36,8 @@ struct FTownCrowdStats
 	int32 RoutesCached = 0;
 	int32 RoutesBuilt = 0;       // depuis le debut
 	int32 RoutesFailed = 0;      // sans chemin par les rues : ligne droite
+	int32 Jumps = 0;             // silhouettes deplacees plus vite qu'on ne marche, d'une image a l'autre (depuis le debut)
+	float JumpMaxCm = 0.f;
 	double RouteMsTotal = 0.0;
 	double RouteMsMax = 0.0;
 	double FrameMsAvg = 0.0;     // cout d'une image (moyenne glissante)
@@ -93,6 +95,8 @@ private:
 	void BuildRoute(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 PlaceA, int32 PlaceB);
 	bool StandingSpot(const FTownPopulation& Pop, const AChunckManager& Manager, int32 Resident, int32 Place, double GameSeconds, FVector& OutFeet, float& OutYaw);
 	void ApplyInstances(const FTownPopulation& Pop);
+	// Cet habitant se voit-il quand il est arrete a ce lieu ? (dehors, ou client en terrasse de taverne)
+	static bool IsSeenAt(const FTownPopulation& Pop, int32 Resident, int32 Place, int64 DayIndex);
 
 	static uint64 RouteKey(int32 A, int32 B) { return ((uint64)(uint32)FMath::Min(A, B) << 32) | (uint32)FMath::Max(A, B); }
 
@@ -107,6 +111,12 @@ private:
 	int32 PlaceCellsBuiltFor = -1;               // nombre de lieux quand l'index a ete fait (-1 : a refaire)
 	TMap<int64, float> GroundCache;             // (habitant, lieu) -> sol (cm) au point ou il se tient
 	TArray<FShown> Shown;
+	// Controle des sauts : position de chaque habitant montre a l'image precedente.
+	struct FSeen { FVector2D Pos; bool bWalking; };
+	TMap<int32, FSeen> LastSeen;
+	double LastSeenReal = 0.0;
+	double LastSeenGame = 0.0;
+	void CheckJumps(const FTownPopulation& Pop, double Now, double GameSeconds);
 	TArray<TArray<FTransform>> BodyXf;           // transformations par ISM, gardees d'une image a l'autre
 	TArray<FTransform> HeadXf;
 	double NextRefreshReal = 0.0;

@@ -130,6 +130,8 @@ void ATownCrowdActor::ForgetPopulation()
 	PlaceCells.Reset();
 	PlaceCellsBuiltFor = -1;
 	GroundCache.Reset();
+	LastSeen.Reset();
+	LastSeenReal = 0.0;
 	NextRefreshReal = 0.0;
 	HideAll();
 }
@@ -304,6 +306,14 @@ void ATownCrowdActor::BuildRoute(const FTownPopulation& Pop, const FSettlementPl
 	Stats.RouteMsMax = FMath::Max(Stats.RouteMsMax, Ms);
 }
 
+bool ATownCrowdActor::IsSeenAt(const FTownPopulation& Pop, int32 Resident, int32 Place, int64 DayIndex)
+{
+	if (!Pop.Places[Place].bIndoor) return true;
+	// A l'interieur : seuls les clients de leur taverne qui boivent dehors ce jour-la (pas l'aubergiste, qui y travaille).
+	const FTownResident& R = Pop.Residents[Resident];
+	return Place == R.Tavern && R.Trade != ETownTrade::Innkeeper && TownSchedule::DrinksOutside(Pop, Resident, DayIndex);
+}
+
 bool ATownCrowdActor::StandingSpot(const FTownPopulation& Pop, const AChunckManager& Manager, int32 Resident, int32 Place, double GameSeconds, FVector& OutFeet, float& OutYaw)
 {
 	const FTownResident& R = Pop.Residents[Resident];
@@ -422,19 +432,49 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 				// continue de le montrer en chemin apres l'heure prevue.
 				const double Elapsed = (GameSeconds - W.TripStart) / Scale;   // secondes reelles depuis son depart
 				const double Planned = FMath::Max(W.TripEnd - W.TripStart, 0.0) / Scale;
-				const double Needed = Route->Length / 100.0 / TownTime::MaxWalkSpeedMps;
+				// L'itineraire va d'un lieu a l'autre et sert a tous ceux qui font ce trajet. Chacun a en plus sa
+				// propre place a chaque bout (devant son etal, sa table) : il en part et il y arrive a pied, sinon il
+				// sauterait de la fin de l'itineraire a sa place.
+				const int64 TripDay = (int64)FMath::FloorToDouble(W.TripStart / TownTime::Day);
+				const FVector RouteStart = bReversed ? Route->Points.Last() : Route->Points[0];
+				const FVector RouteEnd = bReversed ? Route->Points[0] : Route->Points.Last();
+				FVector Start = RouteStart;
+				FVector End = RouteEnd;
+				float UnusedYaw = 0.f;
+				if (IsSeenAt(Pop, r, W.FromPlace, TripDay)) StandingSpot(Pop, Manager, r, W.FromPlace, W.TripStart, Start, UnusedYaw);
+				if (IsSeenAt(Pop, r, W.Place, TripDay)) StandingSpot(Pop, Manager, r, W.Place, GameSeconds, End, UnusedYaw);
+				const float LegIn = (float)FVector::Dist2D(Start, RouteStart);
+				const float LegOut = (float)FVector::Dist2D(RouteEnd, End);
+				const float Total = LegIn + Route->Length + LegOut;
+				const double Needed = Total / 100.0 / TownTime::MaxWalkSpeedMps;
 				const double Duration = FMath::Max(Planned, Needed);
 				if (Elapsed >= 0.0 && Elapsed < Duration)
 				{
-					const float Walked = (float)(Route->Length * (Elapsed / Duration));
-					const float Along = bReversed ? Route->Length - Walked : Walked;
-					int32 i = Algo::UpperBound(Route->Cum, Along) - 1;
-					i = FMath::Clamp(i, 0, Route->Points.Num() - 2);
-					const float Seg = Route->Cum[i + 1] - Route->Cum[i];
-					const float F = Seg > 0.f ? FMath::Clamp((Along - Route->Cum[i]) / Seg, 0.f, 1.f) : 0.f;
-					S.Feet = FMath::Lerp(Route->Points[i], Route->Points[i + 1], F);
-					FVector Dir = Route->Points[i + 1] - Route->Points[i];
-					if (bReversed) Dir = -Dir;
+					const float Walked = (float)(Total * (Elapsed / Duration));
+					FVector Dir;
+					if (Walked < LegIn)
+					{
+						S.Feet = FMath::Lerp(Start, RouteStart, Walked / LegIn);
+						Dir = RouteStart - Start;
+					}
+					else if (Walked < LegIn + Route->Length)
+					{
+						const float Done = Walked - LegIn;
+						const float Along = bReversed ? Route->Length - Done : Done;
+						int32 i = Algo::UpperBound(Route->Cum, Along) - 1;
+						i = FMath::Clamp(i, 0, Route->Points.Num() - 2);
+						const float Seg = Route->Cum[i + 1] - Route->Cum[i];
+						const float F = Seg > 0.f ? FMath::Clamp((Along - Route->Cum[i]) / Seg, 0.f, 1.f) : 0.f;
+						S.Feet = FMath::Lerp(Route->Points[i], Route->Points[i + 1], F);
+						Dir = Route->Points[i + 1] - Route->Points[i];
+						if (bReversed) Dir = -Dir;
+					}
+					else
+					{
+						const float F = LegOut > 0.f ? FMath::Clamp((Walked - LegIn - Route->Length) / LegOut, 0.f, 1.f) : 1.f;
+						S.Feet = FMath::Lerp(RouteEnd, End, F);
+						Dir = End - RouteEnd;
+					}
 					S.Yaw = Dir.IsNearlyZero() ? 0.f : (float)FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
 					// Le pas : un rebond et un balancement par pas de 70 cm.
 					const float Phase = Walked / 70.f * UE_PI;
@@ -442,7 +482,7 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 					S.Roll = 3.f * FMath::Sin(Phase);
 					S.bWalking = true;
 					bPlaced = true;
-					if (Duration > 0.0) Speeds.Add((float)(Route->Length / 100.0 / Duration));
+					if (Duration > 0.0) Speeds.Add((float)(Total / 100.0 / Duration));
 					S.bLate = !W.bTraveling;
 				}
 			}
@@ -460,6 +500,8 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 		if (S.Dist > Radius) continue;
 		Shown.Add(S);
 	}
+
+	CheckJumps(Pop, T0, GameSeconds);
 
 	// Les plus proches seulement.
 	const int32 MaxShown = FMath::Max(0, CVarTownLifeMaxShown.GetValueOnGameThread());
@@ -527,6 +569,36 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 		NextLogReal = T0 + 10.0;
 		Stats.FrameMsMax = 0.0;
 	}
+}
+
+void ATownCrowdActor::CheckJumps(const FTownPopulation& Pop, double Now, double GameSeconds)
+{
+	const double Dt = Now - LastSeenReal;
+	// Un saut d'horloge (Clock.Set, dormir) deplace tout le monde : ce n'est pas un defaut.
+	const bool bClockJumped = FMath::Abs((GameSeconds - LastSeenGame) - Dt * FMath::Max(Pop.TimeScale, 1.0)) > 5.0 * FMath::Max(Pop.TimeScale, 1.0);
+	if (!bClockJumped && LastSeenReal > 0.0)
+	{
+		const double Limit = 60.0 + 100.0 * TownTime::MaxWalkSpeedMps * Dt * 3.0;   // cm
+		for (const FShown& S : Shown)
+		{
+			const FSeen* P = LastSeen.Find(S.Resident);
+			if (!P) continue;
+			const double D = FVector2D::Distance(P->Pos, FVector2D(S.Feet.X, S.Feet.Y));
+			if (D <= Limit) continue;
+			if (Stats.Jumps < 8)
+			{
+				UE_LOG(LogTownLife, Log, TEXT("VIE DES VILLES | saut : habitant #%d (%s), %.1f m, %s -> %s"), S.Resident,
+					TradeName(Pop.Residents[S.Resident].Trade), D / 100.0,
+					P->bWalking ? TEXT("marche") : TEXT("arret"), S.bWalking ? TEXT("marche") : TEXT("arret"));
+			}
+			++Stats.Jumps;
+			Stats.JumpMaxCm = FMath::Max(Stats.JumpMaxCm, (float)D);
+		}
+	}
+	LastSeen.Reset();
+	for (const FShown& S : Shown) LastSeen.Add(S.Resident, { FVector2D(S.Feet.X, S.Feet.Y), S.bWalking });
+	LastSeenReal = Now;
+	LastSeenGame = GameSeconds;
 }
 
 void ATownCrowdActor::ApplyInstances(const FTownPopulation& Pop)
@@ -598,8 +670,8 @@ bool ATownCrowdActor::GetShown(int32 Resident, FVector& OutFeet, float& OutYaw) 
 FString ATownCrowdActor::DescribeStats() const
 {
 	const FTownCrowdStats& S = Stats;
-	return FString::Printf(TEXT("%d affiches (%d marchent dont %d en retard, %d attendent leur itineraire) | %d candidats, %d actifs (releve %.2f ms) | itineraires : %d en cache, %d calcules (%d sans rue), %.2f ms en moyenne, %.2f ms au pire | image %.3f ms en moyenne, %.3f ms au pire | vitesse a l'ecran %.2f / %.2f / %.2f m/s (min / moy / max)"),
+	return FString::Printf(TEXT("%d affiches (%d marchent dont %d en retard, %d attendent leur itineraire) | %d candidats, %d actifs (releve %.2f ms) | itineraires : %d en cache, %d calcules (%d sans rue), %.2f ms en moyenne, %.2f ms au pire | image %.3f ms en moyenne, %.3f ms au pire | vitesse a l'ecran %.2f / %.2f / %.2f m/s (min / moy / max) | sauts : %d (%.1f m au plus)"),
 		S.Shown, S.Walking, S.LateWalkers, S.WaitingRoute, S.Candidates, S.Active, S.RefreshMs,
 		S.RoutesCached, S.RoutesBuilt, S.RoutesFailed, S.RoutesBuilt > 0 ? S.RouteMsTotal / S.RoutesBuilt : 0.0, S.RouteMsMax,
-		S.FrameMsAvg, S.FrameMsMax, S.SpeedMin, S.SpeedAvg, S.SpeedMax);
+		S.FrameMsAvg, S.FrameMsMax, S.SpeedMin, S.SpeedAvg, S.SpeedMax, S.Jumps, S.JumpMaxCm / 100.f);
 }
