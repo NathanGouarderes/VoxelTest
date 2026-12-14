@@ -31,6 +31,7 @@ enum class ETownActivity : uint8
 	Tavern,
 	Church,
 	Play,      // enfants : dans la rue devant chez eux
+	Market,    // courses a un etal
 	Count
 };
 
@@ -72,6 +73,9 @@ struct FTownWhere
 
 namespace TownSchedule
 {
+	// Vrai si ce client de la taverne reste boire devant la porte (visible) au lieu d'entrer : environ un sur quatre.
+	// Fixe pour (habitant, jour) : tout le monde voit la meme terrasse.
+	VOXELTOWNLIFEMODULE_API bool DrinksOutside(const FTownPopulation& Pop, int32 Resident, int64 DayIndex);
 	// Duree estimee du trajet entre deux lieux, en secondes (0 si c'est le meme endroit).
 	VOXELTOWNLIFEMODULE_API int32 TravelSeconds(const FTownPopulation& Pop, int32 FromPlace, int32 ToPlace);
 	// Journee d'un habitant. DayIndex = secondes de jeu / 86 400, arrondi vers le bas.

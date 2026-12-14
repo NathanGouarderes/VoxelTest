@@ -444,6 +444,18 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 			R.bNightShift = bNight;
 			R.Tavern = PickLocal(SP.TavernGrid, Places, From, MaxTavernVox, SlackVox, Hash3(R.Seed, 3u, 0u));
 			R.Church = PickNear(SP.Churches, Places, From, Hash3(R.Seed, 4u, 0u));
+			if (Trade == ETownTrade::Artisan)
+			{
+				// Les courses : un etal assez pres (pas de limite de places : on passe, on ne s'installe pas).
+				const uint32 HM = Hash3(R.Seed, 5u, 0u);
+				TArray<TPair<int64, int32>, TInlineAllocator<64>> Found;
+				for (const int32 St : SP.Stalls)
+				{
+					const int64 D2 = Dist2XY(Places[St].SpotVox, From);
+					if (D2 <= (int64)MaxStallVox * MaxStallVox) Found.Add(TPair<int64, int32>(D2, St));
+				}
+				R.Market = PickAmongClosest(Found, SlackVox, HM);
+			}
 		}
 
 		if (Children > 0)
@@ -484,8 +496,8 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	for (int32 r = 0; r < Residents.Num(); ++r)
 	{
 		const FTownResident& R = Residents[r];
-		const int32 Ps[4] = { R.Home, R.Work, R.Tavern, R.Play };   // pas l'eglise : voir TownPopulation.h
-		for (int32 k = 0; k < 4; ++k)
+		const int32 Ps[5] = { R.Home, R.Work, R.Tavern, R.Play, R.Market };   // pas l'eglise : voir TownPopulation.h
+		for (int32 k = 0; k < 5; ++k)
 		{
 			if (Ps[k] == INDEX_NONE) continue;
 			TArray<int32>& U = UsersOfPlace[Ps[k]];
@@ -499,7 +511,7 @@ uint32 FTownPopulation::ComputeChecksum() const
 {
 	// Champ par champ (jamais la memoire brute d'une structure : ses octets de remplissage ne sont pas definis).
 	TArray<int32> Data;
-	Data.Reserve(Places.Num() * 9 + Residents.Num() * 10);
+	Data.Reserve(Places.Num() * 9 + Residents.Num() * 11);
 	for (const FTownPlace& P : Places)
 	{
 		Data.Append({ P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z, P.BuildingId, P.SiteId, P.bIndoor ? 1 : 0, P.StreetVox.X, P.StreetVox.Y, P.AccessVox });
@@ -507,7 +519,7 @@ uint32 FTownPopulation::ComputeChecksum() const
 	for (const FTownResident& R : Residents)
 	{
 		Data.Append({ (int32)R.Seed, R.SiteId, R.Home, R.Work, R.Tavern, R.Church, R.Play, (int32)R.Trade,
-			(R.bFemale ? 1 : 0) | (R.bNightShift ? 2 : 0), (int32)R.HeightCm });
+			(R.bFemale ? 1 : 0) | (R.bNightShift ? 2 : 0), (int32)R.HeightCm, R.Market });
 	}
 	return FCrc::MemCrc32(Data.GetData(), Data.Num() * sizeof(int32));
 }

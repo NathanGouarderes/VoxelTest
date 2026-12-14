@@ -11,6 +11,7 @@ const TCHAR* ActivityName(ETownActivity Activity)
 	case ETownActivity::Tavern: return TEXT("a la taverne");
 	case ETownActivity::Church: return TEXT("a l'eglise");
 	case ETownActivity::Play:   return TEXT("joue dehors");
+	case ETownActivity::Market: return TEXT("au marche");
 	default:                    return TEXT("?");
 	}
 }
@@ -190,6 +191,13 @@ void TownSchedule::BuildDay(const FTownPopulation& Pop, int32 Resident, int64 Da
 			B.Go(R.Home, ETownActivity::Home, H(12, 15), H(13, 15), true);
 			B.Go(R.Work, ETownActivity::Work, H(13, 30), WorkTo);
 		}
+		else if (R.Market != INDEX_NONE && Dice.Chance(17) < 0.3f)
+		{
+			// Courses a midi (environ un artisan sur trois les jours ou il ne rentre pas dejeuner).
+			B.Go(R.Work, ETownActivity::Work, WorkFrom, H(11, 30) + Dice.Jitter(18, 45));
+			B.Go(R.Market, ETownActivity::Market, H(12), H(13) + Dice.Jitter(19, 20), true);
+			B.Go(R.Work, ETownActivity::Work, H(13, 30), WorkTo);
+		}
 		else
 		{
 			B.Go(R.Work, ETownActivity::Work, WorkFrom, WorkTo);
@@ -245,6 +253,11 @@ FTownWhere TownSchedule::WhereAt(const FTownPopulation& Pop, int32 Resident, dou
 		}
 	}
 	return W;
+}
+
+bool TownSchedule::DrinksOutside(const FTownPopulation& Pop, int32 Resident, int64 DayIndex)
+{
+	return Pop.Residents.IsValidIndex(Resident) && Hash3(Pop.Residents[Resident].Seed, (uint32)DayIndex, 0x7E44u) % 4u == 0u;
 }
 
 FString TownSchedule::FormatClock(int32 SecondsOfDay)

@@ -58,6 +58,7 @@ struct FTownResident
 	int32 Tavern = INDEX_NONE;             // taverne habituelle ; INDEX_NONE : le site n'en a pas
 	int32 Church = INDEX_NONE;             // eglise de la paroisse ; INDEX_NONE : le site n'en a pas
 	int32 Play = INDEX_NONE;               // enfant : coin de rue devant chez lui
+	int32 Market = INDEX_NONE;             // artisan : l'etal ou il fait ses courses ; INDEX_NONE : pas de marche proche
 	ETownTrade Trade = ETownTrade::Child;
 	bool bFemale = false;
 	bool bNightShift = false;              // garde : de nuit (18 h - 6 h) au lieu de jour

@@ -228,7 +228,9 @@ void ATownCrowdActor::RefreshCandidates(const FTownPopulation& Pop, const AChunc
 				if (Leave <= To && LateEnd >= From) bActive = true;
 			}
 			// L'arret lui-meme, s'il est dehors.
-			if (Pop.Places.IsValidIndex(St.Place) && !Pop.Places[St.Place].bIndoor && St.Start <= To && St.End >= From) bActive = true;
+			const bool bSeen = Pop.Places.IsValidIndex(St.Place) && (!Pop.Places[St.Place].bIndoor
+				|| (St.Activity == ETownActivity::Tavern && TownSchedule::DrinksOutside(Pop, r, DayIndex)));
+			if (bSeen && St.Start <= To && St.End >= From) bActive = true;
 		}
 		if (bActive) Active.Add(r);
 	}
@@ -321,10 +323,20 @@ bool ATownCrowdActor::StandingSpot(const FTownPopulation& Pop, const AChunckMana
 	default: break;
 	}
 	const uint32 H = Hash3(R.Seed, (uint32)Place, 0x5717u);
+	double CenterX = P.SpotVox.X, CenterY = P.SpotVox.Y;
+	if (P.bIndoor)
+	{
+		// Terrasse de taverne (seul cas ou l'on est visible a un lieu interieur) : serree, 1,5 m devant la porte cote
+		// rue, pour ne pas se tenir dans le mur.
+		const FVector2D Out = FVector2D(P.StreetVox.X - P.SpotVox.X, P.StreetVox.Y - P.SpotVox.Y).GetSafeNormal();
+		CenterX += Out.X * 1.5 * VoxPerM;
+		CenterY += Out.Y * 1.5 * VoxPerM;
+		SpreadM = 1.3;
+	}
 	const double Ang = ToFloat01(H) * UE_DOUBLE_TWO_PI;
 	const double Rad = (0.3 + 0.7 * ToFloat01(Hash3(H, 1u, 0u))) * SpreadM * VoxPerM;
-	double X = P.SpotVox.X + FMath::Cos(Ang) * Rad;
-	double Y = P.SpotVox.Y + FMath::Sin(Ang) * Rad;
+	double X = CenterX + FMath::Cos(Ang) * Rad;
+	double Y = CenterY + FMath::Sin(Ang) * Rad;
 	OutYaw = ToFloat01(Hash3(H, 2u, 0u)) * 360.f - 180.f;
 
 	if (R.Trade == ETownTrade::Child)
@@ -438,7 +450,10 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 		if (!bPlaced)
 		{
 			if (W.bTraveling) continue;   // (ne devrait pas arriver : Elapsed < Planned <= Duration)
-			if (!Pop.Places.IsValidIndex(W.Place) || Pop.Places[W.Place].bIndoor) continue;   // dedans : invisible
+			// Dedans : invisible, sauf les clients qui boivent devant la taverne (pas l'aubergiste, qui y travaille).
+			if (!Pop.Places.IsValidIndex(W.Place)) continue;
+			if (Pop.Places[W.Place].bIndoor && !(W.Activity == ETownActivity::Tavern
+				&& TownSchedule::DrinksOutside(Pop, r, (int64)FMath::FloorToDouble(GameSeconds / TownTime::Day)))) continue;
 			StandingSpot(Pop, Manager, r, W.Place, GameSeconds, S.Feet, S.Yaw);
 		}
 		S.Dist = NearestViewer2D(FVector2D(S.Feet.X, S.Feet.Y), ViewersCm);

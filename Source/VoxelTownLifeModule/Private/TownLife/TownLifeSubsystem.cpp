@@ -362,10 +362,10 @@ namespace
 						++Count[(int32)W.Activity];
 						if (P.Places.IsValidIndex(W.Place) && !P.Places[W.Place].bIndoor) ++Outdoor;
 					}
-					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | %02d:00 site %s : %d habitants | %d chez eux, %d au travail, %d a la taverne, %d a l'eglise, %d jouent | %d en chemin, %d dehors a leur poste"),
+					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | %02d:00 site %s : %d habitants | %d chez eux, %d au travail, %d a la taverne, %d a l'eglise, %d jouent, %d au marche | %d en chemin, %d dehors a leur poste"),
 						HH, Site == INDEX_NONE ? TEXT("tous") : *FString::FromInt(Site), Total,
 						Count[(int32)ETownActivity::Home], Count[(int32)ETownActivity::Work], Count[(int32)ETownActivity::Tavern],
-						Count[(int32)ETownActivity::Church], Count[(int32)ETownActivity::Play], Walking, Outdoor);
+						Count[(int32)ETownActivity::Church], Count[(int32)ETownActivity::Play], Count[(int32)ETownActivity::Market], Walking, Outdoor);
 					if (OnlyHour != INDEX_NONE) break;
 				}
 				const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
