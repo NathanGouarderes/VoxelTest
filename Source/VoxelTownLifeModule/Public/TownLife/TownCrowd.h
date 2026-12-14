@@ -65,7 +65,7 @@ public:
 
 	// Une image : met a jour les silhouettes autour des points de vue (cm). Plan = celui d'ou vient la population.
 	void UpdateCrowd(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager,
-		double GameSeconds, const TArray<FVector>& ViewersCm);
+		double GameSeconds, const TArray<FVector>& ViewersCm, const TSet<uint32>& ClaimedSeeds);
 	// La population a change (nouveau plan) : les indices gardes ne veulent plus rien dire.
 	void ForgetPopulation();
 	// Plus rien a montrer (pas de joueur local, affichage coupe).
@@ -75,6 +75,10 @@ public:
 	FString DescribeStats() const;
 	// L'habitant affiche le plus proche de ce point (INDEX_NONE si aucun) : pour les commandes de debug.
 	int32 FindShownNear(const FVector& Cm) const;
+	// Le meme, enfants exclus : pour sortir un habitant de la foule et le frapper.
+	int32 FindShownAdultNear(const FTownPopulation& Pop, const FVector& Cm) const;
+	// La couleur de vetement d'un metier (silhouettes, personnages, habitant sorti de la foule).
+	static FLinearColor GetTradeColor(ETownTrade Trade);
 	// Ou est affiche cet habitant (faux s'il ne l'est pas) : pour suivre quelqu'un avec la camera.
 	bool GetShown(int32 Resident, FVector& OutFeet, float& OutYaw) const;
 

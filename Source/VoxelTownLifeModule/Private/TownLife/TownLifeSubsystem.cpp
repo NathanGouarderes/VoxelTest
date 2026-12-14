@@ -5,6 +5,11 @@
 #include "Settlement/FSettlementPlan.h"
 #include "TownLife/TownSchedule.h"
 #include "TownLife/TownCrowd.h"
+#include "TownLife/TownFighter.h"
+#include "Components/UVoxelBodyComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "Clock/WorldClock.h"
 #include "Camera/PlayerCameraManager.h"
@@ -22,6 +27,48 @@
 static TAutoConsoleVariable<int32> CVarTownLifeShow(
 	TEXT("TownLife.Show"), 1,
 	TEXT("Vie des villes : 1 = silhouettes affichees autour des joueurs de cette machine, 0 = rien (la population et les emplois du temps restent calcules)."));
+
+static TAutoConsoleVariable<int32> CVarTownLifeFighterAtStart(
+	TEXT("TownLife.FighterAtStart"), 1,
+	TEXT("Vie des villes : 1 = au debut de la partie, un habitant adulte est sorti de la foule a cote du premier joueur (a frapper), 0 = rien."));
+
+namespace
+{
+	constexpr float FighterReachCm = 6000.f;      // au-dela, on amene l'habitant au joueur plutot que l'inverse
+	constexpr float FighterGapCm = 180.f;         // distance entre le joueur et lui
+	constexpr float FighterMaxStepCm = 150.f;     // ecart de hauteur accepte entre leurs deux sols
+	constexpr int32 FighterAirSearchCm = 20000;   // joueur en vol : profondeur de recherche du sol sous lui
+	constexpr double FighterStartDelaySeconds = 3.0;
+
+	// Sol (cm) sous ou juste au-dessus de ce point, lu dans les voxels (pas besoin des collisions des chunks).
+	bool FindGround(const AChunckManager& Manager, const FVector& Cm, float& OutZ)
+	{
+		const int32 VoxCm = FMath::Max((int32)Manager.VoxelSize, 1);
+		return Manager.FindVoxelGroundZ(Cm, 200 / VoxCm, 600 / VoxCm, OutZ);
+	}
+
+	// Une place libre a FighterGapCm de Center, au sol, pour une capsule : d'abord du cote Toward, puis autour.
+	bool FindSpotAround(const UWorld& World, const AChunckManager& Manager, const FVector& CenterFeet, const FVector2D& Toward,
+		float Radius, float HalfHeight, const AActor* Ignored, FVector& OutFeet)
+	{
+		const float BaseYaw = FMath::RadiansToDegrees(FMath::Atan2(Toward.Y, Toward.X));
+		FCollisionQueryParams Params(FName(TEXT("TownFighterSpot")), false, Ignored);
+		for (const float Offset : { 0.f, 45.f, -45.f, 90.f, -90.f, 135.f, -135.f, 180.f })
+		{
+			FVector P = CenterFeet + FRotator(0.f, BaseYaw + Offset, 0.f).Vector() * FighterGapCm;
+			P.Z = CenterFeet.Z + 50.f;
+			float Ground = 0.f;
+			if (!FindGround(Manager, P, Ground) || FMath::Abs(Ground - CenterFeet.Z) > FighterMaxStepCm) continue;
+			P.Z = Ground;
+			const FVector Center = P + FVector(0.f, 0.f, HalfHeight + 10.f);
+			if (World.OverlapBlockingTestByProfile(Center, FQuat::Identity, FName(TEXT("Pawn")),
+				FCollisionShape::MakeCapsule(Radius, HalfHeight), Params)) continue;
+			OutFeet = P;
+			return true;
+		}
+		return false;
+	}
+}
 
 UTownLifeSubsystem* UTownLifeSubsystem::Get(const UWorld* World)
 {
@@ -86,6 +133,145 @@ void UTownLifeSubsystem::Tick(float DeltaTime)
 	TickPopulation();
 	TickCrowd();
 	TickWatch();
+	TickFighterAtStart();
+}
+
+void UTownLifeSubsystem::RemoveFighter()
+{
+	if (ATownFighter* F = Fighter.Get())
+	{
+		F->Destroy();   // EndPlay rend l'habitant a la foule, sur chaque machine
+	}
+	Fighter.Reset();
+}
+
+bool UTownLifeSubsystem::PromoteNearPlayer()
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | sortir un habitant de la foule : cote serveur seulement"));
+		return false;
+	}
+	AChunckManager* M = Manager.Get();
+	APlayerController* PC = World->GetFirstPlayerController();
+	ACharacter* Player = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+	if (!M || !Player || !HasPopulation())
+	{
+		UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | sortir un habitant : pas encore de joueur ou de population"));
+		return false;
+	}
+	RemoveFighter();
+
+	const float PlayerHalf = Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float PlayerRadius = Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const FVector PlayerCm = Player->GetActorLocation();
+	const FVector PlayerFeet = PlayerCm - FVector(0.f, 0.f, PlayerHalf);
+
+	// 1) Un adulte que la foule montre pres du joueur : il reste ou il est, le joueur vient a cote de lui.
+	int32 Resident = INDEX_NONE;
+	FVector Feet = FVector::ZeroVector;
+	bool bPlayerMoved = false;
+	if (Crowd)
+	{
+		const int32 Near = Crowd->FindShownAdultNear(Population, PlayerCm);
+		float Yaw = 0.f;
+		FVector ShownFeet;
+		float Ground = 0.f;
+		if (Near != INDEX_NONE && Crowd->GetShown(Near, ShownFeet, Yaw) && FVector::Dist2D(ShownFeet, PlayerCm) < FighterReachCm
+			&& FindGround(*M, ShownFeet + FVector(0.f, 0.f, 50.f), Ground))
+		{
+			ShownFeet.Z = Ground;
+			FVector2D Toward(PlayerCm - ShownFeet);
+			if (!Toward.Normalize()) Toward = FVector2D(1.0, 0.0);
+			FVector Spot;
+			if (FindSpotAround(*World, *M, ShownFeet, Toward, PlayerRadius, PlayerHalf, Player, Spot))
+			{
+				Resident = Near;
+				Feet = ShownFeet;
+				Player->SetActorLocation(Spot + FVector(0.f, 0.f, PlayerHalf + 5.f), false, nullptr, ETeleportType::TeleportPhysics);
+				M->NotifyPawnTeleported();   // ce saut n'est pas une vitesse (streaming du terrain)
+				bPlayerMoved = true;
+			}
+		}
+	}
+
+	// 2) Sinon (personne dehors a portee) : l'adulte qui habite le plus pres vient se poster devant le joueur.
+	if (Resident == INDEX_NONE)
+	{
+		double Best = TNumericLimits<double>::Max();
+		for (int32 r = 0; r < Population.Residents.Num(); ++r)
+		{
+			const FTownResident& R = Population.Residents[r];
+			if (R.Trade == ETownTrade::Child || !Population.Places.IsValidIndex(R.Home)) continue;
+			const FIntVector& Spot = Population.Places[R.Home].SpotVox;
+			const double D = FVector2D::DistSquared(FVector2D(Spot.X, Spot.Y) * VoxelSizeCm, FVector2D(PlayerCm));
+			if (D < Best) { Best = D; Resident = r; }
+		}
+		if (Resident == INDEX_NONE) return false;
+		const FVector2D Forward(FRotator(0.f, Player->GetControlRotation().Yaw, 0.f).Vector());
+		const float HalfHeight = Population.Residents[Resident].HeightCm * 0.5f;
+		// Joueur en l'air (vol) : on travaille au sol sous lui, et on l'y repose a cote de l'habitant.
+		FVector Center = PlayerFeet;
+		float Under = 0.f;
+		const int32 VoxCm = FMath::Max((int32)M->VoxelSize, 1);
+		const bool bInAir = M->FindVoxelGroundZ(PlayerCm, 0, FighterAirSearchCm / VoxCm, Under) && PlayerFeet.Z - Under > FighterMaxStepCm;
+		if (bInAir) Center.Z = Under;
+		if (!FindSpotAround(*World, *M, Center, Forward, PlayerRadius, HalfHeight, Player, Feet))
+		{
+			UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | sortir un habitant : pas de place libre autour du joueur"));
+			return false;
+		}
+		if (bInAir)
+		{
+			Player->SetActorLocation(Center + FVector(0.f, 0.f, PlayerHalf + 5.f), false, nullptr, ETeleportType::TeleportPhysics);
+			M->NotifyPawnTeleported();
+		}
+	}
+
+	// Face a face.
+	const FVector PlayerNow = Player->GetActorLocation();
+	const float YawToPlayer = (float)FMath::RadiansToDegrees(FMath::Atan2(PlayerNow.Y - Feet.Y, PlayerNow.X - Feet.X));
+	const FRotator PlayerFacing(0.f, YawToPlayer + 180.f, 0.f);
+	Player->SetActorRotation(PlayerFacing);
+	PC->ClientSetRotation(PlayerFacing);   // la camera d'un client distant suit aussi
+
+	const FTownResident& R = Population.Residents[Resident];
+	const float HalfHeight = R.HeightCm * 0.5f;
+	const FTransform At(FRotator(0.f, YawToPlayer, 0.f), Feet + FVector(0.f, 0.f, HalfHeight + 2.f));
+	ATownFighter* F = World->SpawnActorDeferred<ATownFighter>(ATownFighter::StaticClass(), At, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!F) return false;
+	F->InitResident(R);
+	F->FinishSpawning(At);
+	Fighter = F;
+	UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | sorti de la foule : %s | %s | %d cubes, a %.1f m du joueur"),
+		*Population.Describe(Resident), bPlayerMoved ? TEXT("le joueur est venu a lui") : TEXT("il est venu au joueur"),
+		F->CountCubes(), FVector::Dist2D(Player->GetActorLocation(), F->GetActorLocation()) / 100.0);
+	return true;
+}
+
+void UTownLifeSubsystem::TickFighterAtStart()
+{
+	if (bFighterAtStartDone || CVarTownLifeFighterAtStart.GetValueOnGameThread() == 0) return;
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client) return;
+	const APlayerController* PC = World->GetFirstPlayerController();
+	const ACharacter* Player = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+	bool bClockReady = false;
+	GetGameSeconds(&bClockReady);
+	// AChunckManager::TrySafeSpawn immobilise le pawn tant que le terrain n'est pas definitif, puis le pose : on
+	// attend qu'il marche au sol depuis quelques secondes (le temps aussi que la foule se remplisse autour de lui).
+	if (!Player || !HasPopulation() || !bClockReady || !Player->GetCharacterMovement()->IsMovingOnGround())
+	{
+		PawnReadySince = -1.0;
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	if (PawnReadySince < 0.0) PawnReadySince = Now;
+	if (Now - PawnReadySince < FighterStartDelaySeconds) return;
+	bFighterAtStartDone = true;   // une seule fois, reussi ou non : ensuite, TownLife.Fighter
+	PromoteNearPlayer();
 }
 
 int32 UTownLifeSubsystem::PickBusyWalker(int32 SiteId) const
@@ -221,7 +407,7 @@ void UTownLifeSubsystem::TickCrowd()
 		Crowd = World->SpawnActor<ATownCrowdActor>(ATownCrowdActor::StaticClass(), FTransform::Identity, Params);
 		if (!Crowd) return;
 	}
-	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers);
+	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers, ClaimedSeeds);
 }
 
 void UTownLifeSubsystem::RebuildPopulation(const TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe>& Plan)
@@ -435,6 +621,76 @@ namespace
 				}
 				return false;   // une seule fois
 			}), Delay);
+		}));
+
+	// TownLife.Fighter [off|status|hit|bones 0/1] : l'habitant sorti de la foule.
+	FAutoConsoleCommandWithWorldAndArgs GTownLifeFighter(
+		TEXT("TownLife.Fighter"),
+		TEXT("Vie des villes : TownLife.Fighter (en sortir un pres de toi) | off | status | hit [energie] (debug : un coup dans le torse, 2000 = ton coup de poing) | bones 0/1 (os recalcules quand le maillage est cache)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UTownLifeSubsystem* Sub = UTownLifeSubsystem::Get(World);
+			if (!Sub) return;
+			if (Args.Num() == 0)
+			{
+				Sub->RunWhenReady([](UTownLifeSubsystem& S) { S.PromoteNearPlayer(); });
+				return;
+			}
+			if (Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+			{
+				Sub->RemoveFighter();
+				return;
+			}
+			ATownFighter* F = Sub->GetFighter();
+			if (!F)
+			{
+				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | personne n'est sorti de la foule (TownLife.Fighter)"));
+				return;
+			}
+			USkeletalMeshComponent* Mesh = F->GetMesh();
+			if (Args[0].Equals(TEXT("bones"), ESearchCase::IgnoreCase) && Args.Num() > 1)
+			{
+				F->SetRefreshBonesWhenHidden(FCString::Atoi(*Args[1]) != 0);
+				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | os recalcules quand le maillage est cache : %s"),
+					FCString::Atoi(*Args[1]) != 0 ? TEXT("oui") : TEXT("non (les cubes se figent)"));
+				return;
+			}
+			if (Args[0].Equals(TEXT("status"), ESearchCase::IgnoreCase))
+			{
+				// La position de la tete, relative a l'acteur : elle change d'un releve a l'autre si les os vivent.
+				const FVector Head = F->GetActorTransform().InverseTransformPosition(Mesh->GetSocketLocation(TEXT("head")));
+				FVector HeadCube = FVector::ZeroVector;
+				TInlineComponentArray<UInstancedStaticMeshComponent*> Cubes(F);
+				for (const UInstancedStaticMeshComponent* Cube : Cubes)
+				{
+					if (Cube->GetAttachSocketName() == TEXT("head"))
+					{
+						HeadCube = F->GetActorTransform().InverseTransformPosition(Cube->GetComponentLocation());
+					}
+				}
+				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | habitant : %d cubes, maillage %s, os %s | tete (os) %s | tete (cubes) %s"),
+					F->CountCubes(), Mesh->IsVisible() ? TEXT("visible") : TEXT("cache"),
+					Mesh->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones ? TEXT("recalcules") : TEXT("figes si cache"),
+					*Head.ToString(), *HeadCube.ToString());
+				return;
+			}
+			if (Args[0].Equals(TEXT("hit"), ESearchCase::IgnoreCase))
+			{
+				// Les memes appels que UMeleeComponent, avec ses valeurs par defaut, sur un segment qui traverse le torse.
+				UVoxelBodyComponent* Body = F->GetVoxelBody();
+				const FVector Chest = Mesh->GetSocketLocation(TEXT("spine_03"));
+				const FVector A = Chest + F->GetActorForwardVector() * 40.f;
+				const FVector B = Chest - F->GetActorForwardVector() * 5.f;
+				FVoxelBodyEditEntry Entry;
+				const int32 Energy = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 2000;
+				Body->BeginStrikeEntry(Entry, 6.f, 5000, Energy);
+				const int32 Added = Body->DecideStrikeSegment(A, B, 6.f, 0, Entry);
+				int32 Removed = 0, EnergyOut = Energy;   // SubmitStrike lit l'energie disponible dans OutEnergy
+				bool bBlocked = false;
+				if (Added > 0) Removed = Body->SubmitStrike(Entry, EnergyOut, bBlocked);
+				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | coup de test : %d segment(s), %d cellules retirees, energie restante %d"),
+					Added, Removed, EnergyOut);
+			}
 		}));
 
 	// TownLife.Watch <index|auto [site]|off> : la camera suit un habitant (auto : un passant pres du centre du site).

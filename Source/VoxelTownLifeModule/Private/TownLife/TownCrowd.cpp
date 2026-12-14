@@ -405,7 +405,7 @@ bool ATownCrowdActor::StandingSpot(const FTownPopulation& Pop, const AChunckMana
 }
 
 void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager,
-	double GameSeconds, const TArray<FVector>& ViewersCm)
+	double GameSeconds, const TArray<FVector>& ViewersCm, const TSet<uint32>& ClaimedSeeds)
 {
 	const double T0 = FPlatformTime::Seconds();
 	EnsureComponents();
@@ -434,6 +434,8 @@ void ATownCrowdActor::UpdateCrowd(const FTownPopulation& Pop, const FSettlementP
 
 	for (const int32 r : Active)
 	{
+		// Sorti de la foule : c'est un vrai acteur (ATownFighter) qui le montre.
+		if (ClaimedSeeds.Contains(Pop.Residents[r].Seed)) continue;
 		const FTownWhere W = TownSchedule::WhereAt(Pop, r, GameSeconds);
 		FShown S;
 		S.Resident = r;
@@ -680,7 +682,7 @@ void ATownCrowdActor::UpdateAnimated(const FTownPopulation& Pop)
 	if (!bCharactersLoaded)
 	{
 		bCharactersLoaded = true;
-		Characters = LoadObject<UTownCharacterSet>(nullptr, CharacterSetPath);
+		Characters = UTownCharacterSet::LoadDefault();
 		if (!Characters || !Characters->Male.Mesh || !Characters->Female.Mesh)
 		{
 			UE_LOG(LogTownLife, Warning, TEXT("VIE DES VILLES | %s absent ou incomplet : silhouettes seulement"), CharacterSetPath);
@@ -832,6 +834,24 @@ int32 ATownCrowdActor::FindShownNear(const FVector& Cm) const
 		if (D < BestD) { BestD = D; Best = S.Resident; }
 	}
 	return Best;
+}
+
+int32 ATownCrowdActor::FindShownAdultNear(const FTownPopulation& Pop, const FVector& Cm) const
+{
+	int32 Best = INDEX_NONE;
+	double BestD = TNumericLimits<double>::Max();
+	for (const FShown& S : Shown)
+	{
+		if (!Pop.Residents.IsValidIndex(S.Resident) || Pop.Residents[S.Resident].Trade == ETownTrade::Child) continue;
+		const double D = FVector::DistSquared(S.Feet, Cm);
+		if (D < BestD) { BestD = D; Best = S.Resident; }
+	}
+	return Best;
+}
+
+FLinearColor ATownCrowdActor::GetTradeColor(ETownTrade Trade)
+{
+	return TradeColor(Trade);
 }
 
 bool ATownCrowdActor::GetShown(int32 Resident, FVector& OutFeet, float& OutYaw) const

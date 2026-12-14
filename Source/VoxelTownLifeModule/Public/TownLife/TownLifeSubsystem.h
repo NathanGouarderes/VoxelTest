@@ -7,6 +7,7 @@
 
 class AChunckManager;
 class ATownCrowdActor;
+class ATownFighter;
 struct FSettlementPlan;
 
 // =====================================================================
@@ -53,6 +54,15 @@ public:
 	// personne) : TownLife.Watch auto.
 	int32 PickBusyWalker(int32 SiteId) const;
 
+	// Habitants sortis de la foule (ATownFighter, sur chaque machine) : la foule ne les montre plus.
+	void ClaimResident(uint32 Seed) { ClaimedSeeds.Add(Seed); }
+	void ReleaseResident(uint32 Seed) { ClaimedSeeds.Remove(Seed); }
+	// Serveur : sort un adulte de la foule a cote du premier joueur (et met le joueur pres de lui s'il est a moins
+	// de 60 m). Remplace le precedent. Faux sur un client, ou tant que le joueur ou la population manquent.
+	bool PromoteNearPlayer();
+	void RemoveFighter();
+	ATownFighter* GetFighter() const { return Fighter.Get(); }
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
@@ -62,6 +72,8 @@ private:
 	void TickPopulation();
 	void TickCrowd();
 	void TickWatch();
+	// Une fois par partie, quand le joueur a ete pose sur le terrain : PromoteNearPlayer (TownLife.FighterAtStart).
+	void TickFighterAtStart();
 
 	TWeakObjectPtr<AChunckManager> Manager;
 	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> BuiltFrom;   // garde la version lue en vie
@@ -73,4 +85,8 @@ private:
 	UPROPERTY() TObjectPtr<ATownCrowdActor> Crowd;
 	int32 WatchedResident = INDEX_NONE;
 	bool bWatchFlying = false;
+	TSet<uint32> ClaimedSeeds;
+	TWeakObjectPtr<ATownFighter> Fighter;
+	double PawnReadySince = -1.0;
+	bool bFighterAtStartDone = false;
 };
