@@ -293,10 +293,14 @@ FRecipeIndex FindRunnableRecipe(const FSimWorld& World, const FNpcRecord& Record
 	if (!World.Catalog.IsValid()) { return FRecipeIndex(); }
 	const FSimJobDef* Job = FindJob(World, Record.State.Job);
 	if (!Job || !Job->CatalogJobIndex.IsValid()) { return FRecipeIndex(); }
-	OutWorkplace = FindWorkplace(World, Record.State.Job);
+	OutWorkplace = FindWorkplaceOf(World, Record);
 	if (!OutWorkplace.IsValid() || FreePlaces(World, OutWorkplace) <= 0) { return FRecipeIndex(); }
+	const FSimParcel* Parcel = Job->bWorksLand ? FindParcel(World, OutWorkplace) : nullptr;
 	for (const FRecipeIndex R : World.Catalog->Job(Job->CatalogJobIndex).Recipes)   // ordre du fichier : deterministe
 	{
+		// Cultiver une terre qui a deja recu tout son travail du jour ne rapporterait rien : l'action n'existe pas.
+		const FSimRecipeDef& Recipe = World.Catalog->Recipe(R);
+		if (Parcel && Recipe.bExtraction && !HasParcelWork(World, *Parcel, Recipe.DurationMinutes)) { continue; }
 		if (CanRunRecipe(World, OutWorkplace, R)) { return R; }
 	}
 	return FRecipeIndex();
@@ -389,10 +393,15 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		if (Loc && A.RecipeIndex.IsValid() && World.Catalog.IsValid())
 		{
 			const FSimRecipeDef& Recipe = World.Catalog->Recipe(A.RecipeIndex);
+			// Sur une parcelle, ce qu'on tire du sol depend de la TERRE, du travail et de la saison (SimLand.h), pas du catalogue.
+			// Partout ailleurs, la recette donne ses quantites.
+			const bool bFromLand = Recipe.bExtraction && FindParcel(World, A.Location) != nullptr;
+			const int32 Harvest = bFromLand ? HarvestParcel(World, A.Location, (int32)((A.End - A.Arrive) / DLMinute)) : 0;
 			for (const FSimQuantity& Out : Recipe.Outputs)
 			{
-				DLAddStock(World, *Loc, Out.Good, Out.Quantity);
-				if (FSimGoodLedger* L = DLLedger(World, Out.Good)) { L->Produced += Out.Quantity; }
+				const int32 Quantity = bFromLand ? Harvest : Out.Quantity;
+				DLAddStock(World, *Loc, Out.Good, Quantity);
+				if (FSimGoodLedger* L = DLLedger(World, Out.Good)) { L->Produced += Quantity; }
 			}
 			// Outils uses, PAS consommes. Use jusqu'a zero : casse (compte comme "detruit").
 			for (const FSimToolNeed& Tool : Recipe.Tools)
@@ -714,7 +723,10 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 		}
 	}
 
-	// 5) La file ne designe que des dossiers existants.
+	// 5) Une terre par foyer, aucune cellule a deux foyers.
+	if (!ValidateParcels(World, OutError)) { return false; }
+
+	// 6) La file ne designe que des dossiers existants.
 	for (const FSimEvent& E : World.EventHeap)
 	{
 		if ((E.Primary.IsValid() && !World.FindNpc(E.Primary)) || (E.Secondary.IsValid() && !World.FindNpc(E.Secondary)))

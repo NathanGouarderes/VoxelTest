@@ -8,6 +8,7 @@
 #include "Sim/SimPlaces.h"
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimPlayers.h"
+#include "Sim/SimLand.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -32,6 +33,9 @@ struct FSimWorldConfig
 	// Catalogue compile (LoadDefaultSimCatalog). Nul = pas d'economie : ni stocks ni recettes,
 	// la vie quotidienne se limite a manger/dormir/attendre (c'est le cas des anciens tests).
 	TSharedPtr<const FSimCatalog> Catalog;
+	FLandRules         LandRules;
+	// Grille de terres (SimLand.h). Nulle = chaque parcelle vaut LandRules.ReferencePerMille.
+	TSharedPtr<FSimLandMap> Land;
 };
 
 struct FSimWorld
@@ -44,6 +48,8 @@ struct FSimWorld
 	TArray<FSimJobDef>   Jobs = MakeDefaultJobs();
 	FDailyLifeRules      DailyLife;
 	TSharedPtr<const FSimCatalog> Catalog;   // fige, partage : a reinjecter AVANT un chargement, comme le reste
+	FLandRules           LandRules;
+	TSharedPtr<FSimLandMap> Land;            // recalculee depuis le terrain, jamais sauvegardee ; peut servir a plusieurs villages
 
 	// ---------- Etat : sauvegarde ----------
 	uint64   WorldSeed = 0;
@@ -66,6 +72,8 @@ struct FSimWorld
 	int64    InitialMoneyTotal = 0;                 // argent total au depart : sans marche, il ne bouge pas
 	uint64   CatalogFingerprint = 0;                // empreinte du catalogue a la creation (compare au chargement)
 	bool     bStocksSeeded = false;                 // stocks de depart deja poses
+	TArray<FSimParcel>           Parcels;           // la terre de chaque foyer paysan
+	TArray<FSimLandDamage>       LandDamage;        // cellules creusees, triees par (Y, X) : ce que le terrain de base ignore
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -77,6 +85,7 @@ struct FSimWorld
 	FGoodIndex                   FoodGood;          // "Pain" resolu une fois : on ne cherche jamais un nom pendant le tick
 	FGoodIndex                   DrinkGood;         // "Biere"
 	FLocationId                  RelaxLocation;     // la taverne (premier lieu de type "Tavern")
+	TArray<int32>                ParcelByLocation;  // position d'un lieu (maison OU champ) -> position dans Parcels, INDEX_NONE sinon
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui

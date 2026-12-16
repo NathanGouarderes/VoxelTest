@@ -3,11 +3,13 @@
 #include "Catalog/SimCatalog.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimDailyLife.h"
+#include "Sim/SimNpcSheet.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Serialization/MemoryWriter.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimBench, Log, All);
 
@@ -53,6 +55,9 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("out="), OutDir);
 	const bool bUtility = FParse::Param(*Params, TEXT("utility"));
 	const bool bJournal = !FParse::Param(*Params, TEXT("nojournal"));
+	// Terrain invente : -land=none (aucune grille, comme avant), plain (plaine) ou slope (30 % de pente).
+	FString LandKind = TEXT("plain");
+	FParse::Value(*Params, TEXT("land="), LandKind);
 
 	// --- 0.3 : compiler le catalogue, loguer effectifs et duree ---
 	FSimCatalogSource Source;
@@ -82,6 +87,16 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	FSimWorldConfig Config;
 	Config.Catalog = Catalog;
 	Config.DailyLife.bUseUtility = bUtility;
+	if (LandKind != TEXT("none"))
+	{
+		FSimUniformLand Terrain;
+		Terrain.BaseAltitudeCm = 100000;
+		Terrain.RiseEastPerMille = LandKind == TEXT("slope") ? 300 : 0;
+		Config.Land = MakeShared<FSimLandMap>();
+		const double LandStart = FPlatformTime::Seconds();
+		const int32 Tiles = BuildLandAround(*Config.Land, Terrain, Config.LandRules, FIntPoint(160, 100), Config.LandRules.MaxParcelDistanceM + SimLand::TileMeters);
+		UE_LOG(LogSimBench, Display, TEXT("Grille de terres (%s) : %d tuiles en %.2f ms"), *LandKind, Tiles, (FPlatformTime::Seconds() - LandStart) * 1000.0);
+	}
 
 	FSimWorld World;
 	const double CreateStart = FPlatformTime::Seconds();
@@ -96,6 +111,8 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	const SIZE_T PopulationBytes = World.Population.GetAllocatedSize();
 	UE_LOG(LogSimBench, Display, TEXT("Graine %llu : %d habitants vivants, sizeof(FNpcRecord) = %d octets, tableau %llu octets (%.0f par personnage)"),
 		Seed, Alive, (int32)sizeof(FNpcRecord), (uint64)PopulationBytes, Alive > 0 ? double(PopulationBytes) / Alive : 0.0);
+	UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLand(World));
+	UE_LOG(LogSimBench, Display, TEXT("sizeof : parcelle %d, lieu %d, cellule %d octets ; lieux %d"), (int32)sizeof(FSimParcel), (int32)sizeof(FSimLocation), (int32)sizeof(FSimLandCell), World.Locations.Num());
 
 	const FString SeedDir = FPaths::Combine(OutDir, FString::Printf(TEXT("seed_%llu"), Seed));
 	IFileManager::Get().MakeDirectory(*FPaths::Combine(SeedDir, TEXT("journal")), /*Tree*/ true);
@@ -151,6 +168,14 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 				Journal.Reset();
 			}
 		}
+	}
+
+	{
+		TArray<uint8> SaveBytes;
+		FMemoryWriter Writer(SaveBytes, /*bIsPersistent*/ true);
+		SerializeSimWorld(Writer, World);
+		UE_LOG(LogSimBench, Display, TEXT("Sauvegarde : %d octets. %s"), SaveBytes.Num(), *DescribeLand(World));
+		UE_LOG(LogSimBench, Display, TEXT("Fiche d'un PNJ :\n%s"), *BuildNpcSheet(World, FindSheetSubject(World)));
 	}
 
 	const double DaysPerSecond = SimSeconds > 0.0 ? Days / SimSeconds : 0.0;

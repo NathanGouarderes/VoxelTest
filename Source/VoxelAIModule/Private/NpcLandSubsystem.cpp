@@ -1,0 +1,501 @@
+#include "NpcLandSubsystem.h"
+#include "VoxelAIModule.h"
+#include "ChunckManager.h"
+#include "Clock/WorldClockSubsystem.h"
+#include "Settlement/FSettlementPlan.h"
+#include "Structs/FTerrainGenerator.h"
+#include "Sim/SimNpcSheet.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Tasks/Task.h"
+
+// =====================================================================
+//  Reglages
+// =====================================================================
+static TAutoConsoleVariable<int32> CVarNpcVillage(TEXT("VoxelAI.VillageSite"), -1,
+	TEXT("Site dont les habitants sont simules un par un (a regler avant la partie). -1 : le premier village. -2 : aucun."));
+static TAutoConsoleVariable<float> CVarNpcVillageBudgetMs(TEXT("VoxelAI.VillageBudgetMs"), 0.5f,
+	TEXT("Temps maximal par frame pour faire vivre le village simule, en ms."));
+
+namespace
+{
+	// Noms prefixes "NpcLand" : uniques dans le build unity.
+	constexpr int32 NpcLandMinHouses = 10;                   // en dessous, ce n'est pas un village
+	constexpr FSimTime NpcLandStepSeconds = 10 * 60;         // une tranche de simulation : 10 minutes de jeu
+
+	int32 NpcLandToMeters(int64 Vox, int32 VoxCm) { return (int32)FMath::FloorToInt64((double)Vox * VoxCm / 100.0); }
+
+	ELandSoil NpcLandSoil(const FTerrainColumnGeology& G)
+	{
+		// Pas de sol meuble, ou un climat ou rien ne se cultive sans eau ni chaleur : la roche et le sable le disent.
+		const EWorldMapRock Rock = (EWorldMapRock)G.Rock;
+		if (Rock == EWorldMapRock::None) { return ELandSoil::Unknown; }   // ancien generateur, sans carte du monde
+		if (G.SoilVox == 0) { return ELandSoil::Rock; }
+		switch ((EWorldMapClimate)G.Zone)
+		{
+		case EWorldMapClimate::IceCap:     return ELandSoil::Rock;
+		case EWorldMapClimate::HotDesert:
+		case EWorldMapClimate::ColdDesert: return ELandSoil::Sand;
+		default: break;
+		}
+		switch (Rock)
+		{
+		case EWorldMapRock::Alluvium:  return ELandSoil::Loam;
+		case EWorldMapRock::Shale:
+		case EWorldMapRock::Basalt:                          // sol volcanique : riche et argileux
+		case EWorldMapRock::Mud:       return ELandSoil::Clay;
+		case EWorldMapRock::Limestone: return ELandSoil::Chalk;
+		case EWorldMapRock::Sandstone:
+		case EWorldMapRock::Sand:      return ELandSoil::Sand;
+		default:                       return ELandSoil::Stony;
+		}
+	}
+
+	// Le terrain voxel, vu par la simulation. Copie tout ce qu'il lui faut sur le thread principal, puis ne touche plus
+	// au jeu : la configuration du terrain et le plan des villes sont immuables une fois publies.
+	class FNpcVoxelLand : public ISimLandSource
+	{
+	public:
+		int32 VoxCm = 10;
+		FTerrainGenerator Generator;                         // instance privee : aucun partage, donc aucun verrou
+		TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> Plan;
+		TArray<FSimWaterPoint> Water;                        // rivieres proches
+		TMap<FIntPoint, ELandUse> Uses;                      // cellules prises par une maison ou une route (recherche seulement)
+
+		// Rivieres a moins de ReachM du centre, un point tous les 20 m au plus.
+		void CopyRivers(const TArray<FRiverTrace>& Rivers, const FIntPoint& CenterM, int32 ReachM)
+		{
+			const double VoxPerM = 100.0 / VoxCm;
+			for (const FRiverTrace& R : Rivers)
+			{
+				for (int32 i = 0; i + 1 < R.Points.Num(); ++i)
+				{
+					const FTerrainZonePoint& A = R.Points[i];
+					const FTerrainZonePoint& B = R.Points[i + 1];
+					const FVector2D AM(A.X / VoxPerM, A.Y / VoxPerM), BM(B.X / VoxPerM, B.Y / VoxPerM);
+					const FVector2D C(CenterM.X, CenterM.Y);
+					const double Length = FVector2D::Distance(AM, BM);
+					if (FMath::Min(FVector2D::Distance(AM, C), FVector2D::Distance(BM, C)) > ReachM + Length) { continue; }
+					const double DepthVox = R.WaterDepthM.IsValidIndex(i) ? R.WaterDepthM[i] * VoxPerM : 0.0;
+					const double WidthM = R.WidthM.IsValidIndex(i) ? R.WidthM[i] : 4.0;
+					const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / SimLand::CellMeters));
+					for (int32 s = 0; s < Steps; ++s)
+					{
+						const double T = (double)s / Steps;
+						const FVector2D P = FMath::Lerp(AM, BM, T);
+						FSimWaterPoint& W = Water.AddDefaulted_GetRef();
+						W.X = FMath::RoundToInt(P.X);
+						W.Y = FMath::RoundToInt(P.Y);
+						W.SurfaceCm = FMath::RoundToInt((FMath::Lerp((double)A.Z, (double)B.Z, T) + DepthVox) * VoxCm);   // Z = fond du lit
+						W.HalfWidthM = FMath::CeilToInt(WidthM * 0.5);
+					}
+				}
+			}
+		}
+
+		// Ce qui est bati ou roule. A lancer sur le thread de calcul : un grand plan a des milliers de maisons.
+		void MarkUses(const FIntPoint& CenterM, int32 ReachM)
+		{
+			const double VoxPerM = 100.0 / VoxCm;
+			const FVector2D C(CenterM.X * VoxPerM, CenterM.Y * VoxPerM);
+			const double Reach = ReachM * VoxPerM;
+			auto Mark = [this](double X, double Y, ELandUse Use)
+			{
+				const FIntPoint Cell = SimLand::CellOfMeters(NpcLandToMeters((int64)FMath::FloorToDouble(X), VoxCm), NpcLandToMeters((int64)FMath::FloorToDouble(Y), VoxCm));
+				ELandUse& U = Uses.FindOrAdd(Cell, ELandUse::Free);
+				if (U != ELandUse::Building) { U = Use; }        // une maison l'emporte sur la route qui la borde
+			};
+			const double Half = SimLand::CellMeters * VoxPerM * 0.5;
+			for (const FRoadPath& Road : Plan->Roads)
+			{
+				for (int32 i = 0; i + 1 < Road.PointsXY.Num(); ++i)
+				{
+					const FVector2D A(Road.PointsXY[i].X, Road.PointsXY[i].Y), B(Road.PointsXY[i + 1].X, Road.PointsXY[i + 1].Y);
+					const double Length = FVector2D::Distance(A, B);
+					if (FVector2D::Distance(A, C) > Reach + Length) { continue; }
+					const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / Half));
+					for (int32 s = 0; s <= Steps; ++s) { const FVector2D P = FMath::Lerp(A, B, (double)s / Steps); Mark(P.X, P.Y, ELandUse::Road); }
+				}
+			}
+			for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Grid : Plan->StreetGrids)
+			{
+				if (!Grid.IsValid() || Grid->WorldMin.X > C.X + Reach || Grid->WorldMax.X < C.X - Reach
+					|| Grid->WorldMin.Y > C.Y + Reach || Grid->WorldMax.Y < C.Y - Reach) { continue; }
+				for (int32 Y = 0; Y < Grid->G; ++Y)
+				{
+					for (int32 X = 0; X < Grid->G; ++X)
+					{
+						if (!Grid->IsWalkable(X, Y)) { continue; }
+						const FIntPoint P = Grid->CellCenter(X, Y);
+						Mark(P.X, P.Y, ELandUse::Road);
+					}
+				}
+			}
+			for (const FBuildingDesc& B : Plan->Buildings)
+			{
+				FIntPoint Min, Max;
+				BuildingBoundsXY(B, Min, Max);
+				if (Min.X > C.X + Reach || Max.X < C.X - Reach || Min.Y > C.Y + Reach || Max.Y < C.Y - Reach) { continue; }
+				// Toutes les cellules que sa boite coupe : un champ ne mord jamais sur une maison.
+				for (double Y = Min.Y; ; Y = FMath::Min(Y + Half, (double)Max.Y))
+				{
+					for (double X = Min.X; ; X = FMath::Min(X + Half, (double)Max.X))
+					{
+						Mark(X, Y, ELandUse::Building);
+						if (X >= Max.X) { break; }
+					}
+					if (Y >= Max.Y) { break; }
+				}
+			}
+		}
+
+		virtual void SampleTile(const FIntPoint& Tile, TArray<FSimLandSample>& Out) const override
+		{
+			using namespace SimLand;
+			const double VoxPerM = 100.0 / VoxCm;
+			Out.SetNum(SampleSide * SampleSide);
+			for (int32 Y = 0; Y < SampleSide; ++Y)
+			{
+				for (int32 X = 0; X < SampleSide; ++X)
+				{
+					const FIntPoint Cell(Tile.X * TileCells + X - 1, Tile.Y * TileCells + Y - 1);
+					const float VX = (float)((Cell.X * CellMeters + CellMeters / 2) * VoxPerM);
+					const float VY = (float)((Cell.Y * CellMeters + CellMeters / 2) * VoxPerM);
+					FSimLandSample& S = Out[X + Y * SampleSide];
+					// Arrondi au centimetre tout de suite : apres cette ligne, la simulation ne voit plus aucun flottant.
+					S.AltitudeCm = FMath::RoundToInt(Generator.ComputeHeight(VX, VY) * VoxCm);
+					const FTerrainColumnGeology G = Generator.ComputeColumnGeology(VX, VY);
+					S.Soil = NpcLandSoil(G);
+					S.SoilDepthDm = S.Soil == ELandSoil::Unknown ? 6 : (uint8)FMath::Min(G.SoilVox * VoxCm / 10, 255);
+					const ELandUse* Use = Uses.Find(Cell);
+					S.Use = Use ? *Use : ELandUse::Free;
+				}
+			}
+		}
+
+		virtual void GatherWater(const FIntPoint& Tile, int32 ReachM, TArray<FSimWaterPoint>& Out) const override
+		{
+			const int32 MinX = Tile.X * SimLand::TileMeters - ReachM, MaxX = (Tile.X + 1) * SimLand::TileMeters + ReachM;
+			const int32 MinY = Tile.Y * SimLand::TileMeters - ReachM, MaxY = (Tile.Y + 1) * SimLand::TileMeters + ReachM;
+			for (const FSimWaterPoint& W : Water)
+			{
+				if (W.X >= MinX && W.X <= MaxX && W.Y >= MinY && W.Y <= MaxY) { Out.Add(W); }
+			}
+		}
+	};
+}
+
+// =====================================================================
+//  Cycle de vie
+// =====================================================================
+UNpcLandSubsystem* UNpcLandSubsystem::Get(const UWorld* World)
+{
+	return World ? World->GetSubsystem<UNpcLandSubsystem>() : nullptr;
+}
+
+bool UNpcLandSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TStatId UNpcLandSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UNpcLandSubsystem, STATGROUP_Tickables);
+}
+
+void UNpcLandSubsystem::Deinitialize()
+{
+	if (AChunckManager* M = Manager.Get()) { M->OnBrushOpCommitted.Remove(BrushHandle); }
+	Building.Reset();                                        // le thread garde sa propre reference : il finit sans nous
+	Village.Reset();
+	Super::Deinitialize();
+}
+
+void UNpcLandSubsystem::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	const UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client) { return; }   // le serveur seul simule
+
+	if (Village.IsValid())
+	{
+		AdvanceVillage();
+	}
+	else if (Building.IsValid())
+	{
+		if (Building->bDone) { FinishBuild(); }
+	}
+	else if (!bGivenUp)
+	{
+		// Une fois par seconde : le plan des villes et l'horloge arrivent pendant le chargement.
+		const double Now = FPlatformTime::Seconds();
+		if (Now >= NextSearchSeconds)
+		{
+			NextSearchSeconds = Now + 1.0;
+			TryStartBuild();
+		}
+	}
+}
+
+// =====================================================================
+//  Creation du village
+// =====================================================================
+bool UNpcLandSubsystem::TryStartBuild()
+{
+	const int32 Wanted = CVarNpcVillage.GetValueOnGameThread();
+	if (Wanted == -2) { bGivenUp = true; return false; }
+
+	AChunckManager* M = Manager.Get();
+	if (!M)
+	{
+		for (TActorIterator<AChunckManager> It(GetWorld()); It; ++It) { M = *It; break; }
+		Manager = M;
+	}
+	const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld());
+	if (!M || !M->TerrainConfig.IsValid() || !M->SettlementPlan.IsValid() || M->SettlementPlan->Buildings.Num() == 0 || !Clock || !Clock->IsReady())
+	{
+		return false;                                        // pas encore pret
+	}
+	const TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> Plan = M->SettlementPlan;
+	const int32 VoxCm = FMath::Max(1, (int32)M->VoxelSize);
+
+	// Le village : celui qu'on demande, sinon le premier du plan (meme ordre a chaque partie).
+	const FSettlementSite* Site = Plan->Sites.FindByPredicate([Wanted](const FSettlementSite& S)
+		{ return Wanted >= 0 ? S.Id == Wanted : S.Type == ESettlementType::Village; });
+	TArray<FIntVector> Houses;
+	if (Site)
+	{
+		for (const FBuildingDesc& B : Plan->Buildings)
+		{
+			if (B.SettlementId != Site->Id || (B.Type != EBuildingType::House && B.Type != EBuildingType::Farm)) { continue; }
+			const FIntPoint C = BuildingCenterXY(B);
+			Houses.Emplace(NpcLandToMeters(C.X, VoxCm), NpcLandToMeters(C.Y, VoxCm), NpcLandToMeters(B.BaseZ, VoxCm));
+		}
+	}
+	if (Houses.Num() < NpcLandMinHouses)
+	{
+		UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | aucun village utilisable (site demande %d, %d maisons) : pas de simulation individuelle"), Wanted, Houses.Num());
+		bGivenUp = true;
+		return false;
+	}
+	SiteId = Site->Id;
+
+	FPopulationGenParams Params;
+	Params.WorldSeed = (uint64)(uint32)M->MasterWorldSeed;
+	Params.TownId = (uint32)Site->Id + 1;                    // la ville 0 est interdite (Id 0 = "aucun")
+	Params.Culture.Value = 1;
+	Params.Now = FMath::Max<FSimTime>(0, Clock->GetSimTime());
+
+	FSimWorldConfig Config;
+	Config.DailyLife.bUseUtility = true;
+	Config.Town.OriginMeters = FIntVector(NpcLandToMeters(Site->CenterVox.X, VoxCm), NpcLandToMeters(Site->CenterVox.Y, VoxCm), NpcLandToMeters(Site->GroundZ, VoxCm));
+	Config.Town.HousePositionsMeters = Houses;
+
+	const FIntPoint CenterM(Config.Town.OriginMeters.X, Config.Town.OriginMeters.Y);
+	const int32 LandRadiusM = Config.LandRules.MaxParcelDistanceM + SimLand::TileMeters;   // un peu plus : le centre des maisons n'est pas celui du site
+	const int32 ReachM = LandRadiusM + SimLand::TileMeters + FMath::Max(Config.LandRules.FarWaterM, Config.LandRules.FloodReachM);
+	TSharedRef<FNpcVoxelLand, ESPMode::ThreadSafe> Source = MakeShared<FNpcVoxelLand, ESPMode::ThreadSafe>();
+	Source->VoxCm = VoxCm;
+	Source->Plan = Plan;
+	Source->Generator.SetConfig(M->TerrainConfig);
+	Source->CopyRivers(M->GetGeneratedRivers(), CenterM, ReachM);
+	const int32 SeaLevelM = NpcLandToMeters(FMath::FloorToInt((float)M->TerrainConfig->Global.SeaLevel), VoxCm);
+	const uint32 Households = (uint32)FMath::Min<int32>(Houses.Num(), NpcIdLayout::MaxHouseholds / 2);   // l'autre moitie sert aux enfants a naitre
+
+	Building = MakeShared<FBuildResult, ESPMode::ThreadSafe>();
+	UE::Tasks::Launch(UE_SOURCE_LOCATION, [Result = Building, Source, Config, Params, CenterM, LandRadiusM, SeaLevelM, Households]() mutable
+	{
+		const double T0 = FPlatformTime::Seconds();
+		Source->MarkUses(CenterM, LandRadiusM + SimLand::TileMeters);
+		Config.Land = MakeShared<FSimLandMap>();
+		Config.Land->SeaLevelM = SeaLevelM;
+		BuildLandAround(*Config.Land, *Source, Config.LandRules, CenterM, LandRadiusM);
+		const double T1 = FPlatformTime::Seconds();
+		Config.Catalog = LoadDefaultSimCatalog();
+		TUniquePtr<FSimWorld> NewVillage = MakeUnique<FSimWorld>();
+		CreateSimWorld(*NewVillage, Params, FSimRules(), Households, Config);
+		EnableDailyLife(*NewVillage);
+		Result->Village = MoveTemp(NewVillage);
+		Result->LandMs = (T1 - T0) * 1000.0;
+		Result->PeopleMs = (FPlatformTime::Seconds() - T1) * 1000.0;
+		Result->bDone = true;                                // en DERNIER : le thread principal ne lit rien avant
+	}, UE::Tasks::ETaskPriority::BackgroundNormal);
+	return true;
+}
+
+void UNpcLandSubsystem::FinishBuild()
+{
+	Village = MoveTemp(Building->Village);
+	LandMs = Building->LandMs;
+	PeopleMs = Building->PeopleMs;
+	Building.Reset();
+	AChunckManager* M = Manager.Get();
+	if (!Village.IsValid() || !M) { bGivenUp = true; Village.Reset(); return; }
+	if (!Village->Catalog.IsValid())
+	{
+		UE_LOG(LogVoxelAI, Warning, TEXT("VILLAGE SIMULE | catalogue introuvable (Content/SimCatalog) : les habitants vivent, mais ne produisent rien"));
+	}
+
+	// Les trous deja dans le journal du monde : sauvegarde rechargee, ou creuses pendant le calcul. Rejouer deux fois le
+	// meme trou ne change rien, donc aucun risque a tout relire.
+	BrushHandle = M->OnBrushOpCommitted.AddUObject(this, &UNpcLandSubsystem::HandleBrushOp);
+	int32 Touched = 0;
+	for (const FVoxelEditEntry& Entry : M->EditJournal.Items) { Touched += ApplyOp(Entry.Op); }
+
+	UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeVillage());
+	if (Touched > 0) { UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d trous du journal relus, %d cellules abimees"), M->EditJournal.Items.Num(), Touched); }
+
+	TArray<TFunction<void(UNpcLandSubsystem&)>> Commands = MoveTemp(Pending);
+	Pending.Reset();
+	for (TFunction<void(UNpcLandSubsystem&)>& C : Commands) { C(*this); }
+}
+
+// =====================================================================
+//  La vie du village
+// =====================================================================
+void UNpcLandSubsystem::AdvanceVillage()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Npc_AdvanceVillage);
+	const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld());
+	if (!Clock || !Clock->IsReady()) { return; }
+	const FSimTime Target = Clock->GetSimTime();
+	if (Target <= Village->Now) { return; }                  // horloge reculee a la main : le village attend qu'elle le rejoigne
+
+	// Par tranches de 10 minutes de jeu, jusqu'au budget. Un saut de l'horloge (commande) se rattrape sur plusieurs frames.
+	const double Start = FPlatformTime::Seconds();
+	const double BudgetS = FMath::Max(0.05f, CVarNpcVillageBudgetMs.GetValueOnGameThread()) / 1000.0;
+	do
+	{
+		EventCount += AdvanceSimTo(*Village, FMath::Min(Target, Village->Now + NpcLandStepSeconds));
+	}
+	while (Village->Now < Target && FPlatformTime::Seconds() - Start < BudgetS);
+
+	const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
+	TickTotalMs += Ms;
+	TickWorstMs = FMath::Max(TickWorstMs, Ms);
+	++TickCount;
+}
+
+int32 UNpcLandSubsystem::ApplyOp(const FVoxelBrushOp& Op)
+{
+	if (Op.MaterialId != 0) { return 0; }                    // on ajoute de la matiere : ce n'est pas un trou
+	const AChunckManager* M = Manager.Get();
+	const int32 VoxCm = M ? FMath::Max(1, (int32)M->VoxelSize) : 10;
+	return ApplyCrater(*Village, FInt64Vector((int64)Op.CenterVoxel.X * VoxCm, (int64)Op.CenterVoxel.Y * VoxCm, (int64)Op.CenterVoxel.Z * VoxCm), Op.RadiusVoxels * VoxCm);
+}
+
+void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
+{
+	if (!Village.IsValid()) { return; }
+	const int32 Touched = ApplyOp(Op);
+	if (Touched > 0)
+	{
+		UE_LOG(LogVoxelAI, Verbose, TEXT("VILLAGE SIMULE | trou de %d voxels : %d cellules de terre touchees"), Op.RadiusVoxels, Touched);
+	}
+}
+
+// =====================================================================
+//  Debug
+// =====================================================================
+void UNpcLandSubsystem::RunWhenReady(TFunction<void(UNpcLandSubsystem&)> Command)
+{
+	if (IsReady()) { Command(*this); return; }
+	UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %s"), bGivenUp ? TEXT("aucun village simule dans cette partie")
+		: TEXT("pas encore pret : la commande s'executera des qu'il le sera"));
+	if (!bGivenUp) { Pending.Add(MoveTemp(Command)); }
+}
+
+bool UNpcLandSubsystem::GetPlayerMeters(FIntPoint& OutMeters) const
+{
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APawn* Pawn = It->Get() ? It->Get()->GetPawn() : nullptr;
+		if (!Pawn) { continue; }
+		const FVector P = Pawn->GetActorLocation() / 100.0;
+		OutMeters = FIntPoint(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y));
+		return true;
+	}
+	return false;
+}
+
+FString UNpcLandSubsystem::DescribeVillage() const
+{
+	if (!Village.IsValid()) { return TEXT("VILLAGE SIMULE | pas pret"); }
+	int32 Alive = 0;
+	for (const FNpcRecord& R : Village->Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
+	const FIntVector& O = Village->Town.OriginMeters;
+	const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld());
+	const double LateMinutes = Clock && Clock->IsReady() ? FMath::Max<FSimTime>(0, Clock->GetSimTime() - Village->Now) / 60.0 : 0.0;
+	return FString::Printf(TEXT("VILLAGE SIMULE | site %d en (%d m, %d m) : %d habitants, %d maisons | %s | retard %.0f min de jeu\n%s\n")
+		TEXT("calcul (hors thread principal) : terre %.0f ms, habitants %.0f ms | par frame : %.3f ms en moyenne, %.2f ms au pire, %lld evenements"),
+		SiteId, O.X, O.Y, Alive, Village->Town.HousePositionsMeters.Num(), *SimCalendar::FormatDate(Village->Now), LateMinutes, *DescribeLand(*Village),
+		LandMs, PeopleMs, TickCount > 0 ? TickTotalMs / TickCount : 0.0, TickWorstMs, EventCount);
+}
+
+namespace
+{
+	void NpcLandRun(UWorld* World, TFunction<void(UNpcLandSubsystem&)> Command)
+	{
+		UNpcLandSubsystem* Land = UNpcLandSubsystem::Get(World);
+		if (!Land || World->GetNetMode() == NM_Client)
+		{
+			UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | commande du serveur seulement"));
+			return;
+		}
+		Land->RunWhenReady(MoveTemp(Command));
+	}
+
+	void NpcLandSheetCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			FNpcId Id;
+			if (Args.Num() > 0) { Id.Value = (uint32)FCString::Strtoui64(*Args[0], nullptr, 10); }
+			else { Id = FindSheetSubject(Village); }
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *BuildNpcSheet(Village, Id));
+		});
+	}
+
+	void NpcLandCellCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			const FSimWorld& Village = *Land.GetVillage();
+			FIntPoint Meters;
+			if (Args.Num() >= 2) { Meters = FIntPoint(FCString::Atoi(*Args[0]), FCString::Atoi(*Args[1])); }
+			else if (!Land.GetPlayerMeters(Meters)) { UE_LOG(LogVoxelAI, Display, TEXT("VoxelAI.Land : pas de joueur, donne x et y en metres")); return; }
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *FormatLandCell(Village.LandRules, *Village.Land, SimLand::CellOfMeters(Meters.X, Meters.Y)));
+		});
+	}
+
+	void NpcLandFieldsCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			UE_LOG(LogVoxelAI, Display, TEXT("Parcelles, de la meilleure a la pire :\n%s"),
+				*DescribeParcels(*Land.GetVillage(), Args.Num() > 0 ? FMath::Max(1, FCString::Atoi(*Args[0])) : 30));
+		});
+	}
+
+	void NpcLandVillageCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *Land.DescribeVillage()); });
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GNpcSheetCommand(TEXT("VoxelAI.NpcSheet"),
+		TEXT("Fiche d'un habitant du village simule (serveur). Usage : VoxelAI.NpcSheet [id]. Sans id : un paysan."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandSheetCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcLandCommand(TEXT("VoxelAI.Land"),
+		TEXT("La terre sous le joueur : pente, sol, eau, soleil, crue, fertilite (serveur). Usage : VoxelAI.Land [x y] en metres."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandCellCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcFieldsCommand(TEXT("VoxelAI.Fields"),
+		TEXT("Les parcelles du village simule, de la meilleure a la pire (serveur). Usage : VoxelAI.Fields [nombre]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandFieldsCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcVillageCommand(TEXT("VoxelAI.Village"),
+		TEXT("Resume du village simule : habitants, terres, temps de calcul (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandVillageCommand));
+}

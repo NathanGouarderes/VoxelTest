@@ -122,7 +122,8 @@ VOXELAISIMULATIONMODULE_API int32 StockQuantity(const FSimWorld& World, FLocatio
 VOXELAISIMULATIONMODULE_API bool CanRunRecipe(const FSimWorld& World, FLocationId Location, FRecipeIndex Recipe);
 /** Capacite restante d'un lieu (INT32_MAX si illimite). */
 VOXELAISIMULATIONMODULE_API int32 FreePlaces(const FSimWorld& World, FLocationId Location);
-/** Premiere recette du metier faisable maintenant a son lieu de travail (entrees, outils, place). Invalide sinon. */
+/** Premiere recette du metier faisable maintenant a son lieu de travail (entrees, outils, place, et pour un champ du
+ *  travail encore utile aujourd'hui). Invalide sinon. */
 VOXELAISIMULATIONMODULE_API FRecipeIndex FindRunnableRecipe(const FSimWorld& World, const FNpcRecord& Record, FLocationId& OutWorkplace);
 /** La regle bete de la phase 0 : travaille si possible, sinon mange s'il a faim, dort s'il est fatigue, attend une heure. */
 VOXELAISIMULATIONMODULE_API FSimActivityChoice ChooseActivityDumb(const FSimWorld& World, const FNpcRecord& Record);

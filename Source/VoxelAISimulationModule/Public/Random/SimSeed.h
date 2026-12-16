@@ -41,7 +41,7 @@ enum class ESeedDomain : uint64
 	Household = 2,
 	Member    = 3,
 	Purpose   = 4,
-	Event = 5,   // graine d'un evenement, derivee de son Seq
+	Event = 5,   // graine d'un evenement, derivee de ce qu'il EST (type, personnes, date), jamais de son numero
 	Newborn = 6,   // graine d'un enfant ne pendant la simulation, derivee de son Id
 	InitSchedule = 7,   // programmation initiale de la vie d'un habitant genere
 	JobAssignment = 8,   // attribution initiale des metiers (Phase A)

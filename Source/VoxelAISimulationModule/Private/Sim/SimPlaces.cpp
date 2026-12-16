@@ -36,6 +36,7 @@ namespace
 	// Position de la N-ieme maison : une grille, rangee par rangee.
 	FIntVector PlacesHousePosition(const FSimTownLayout& Town, int32 Ordinal)
 	{
+		if (Town.HousePositionsMeters.IsValidIndex(Ordinal)) { return Town.HousePositionsMeters[Ordinal]; }   // une vraie maison du village
 		const int32 Columns = FMath::Max(1, Town.HouseColumns);
 		return Town.OriginMeters + FIntVector(
 			(Ordinal % Columns) * Town.HouseSpacingMeters,
@@ -89,6 +90,7 @@ TArray<FSimJobDef> MakeDefaultJobs()
 		};
 	// ORDRE FIGE : les Id sont sauvegardes dans les dossiers. Ajouter a la FIN uniquement.
 	AddJob(TEXT("Farmer"), 30, TEXT("Farmer"), TEXT("Farm"));
+	Jobs.Last().bWorksLand = true;
 	AddJob(TEXT("Woodcutter"), 8, TEXT("Woodcutter"), TEXT("WoodCamp"));
 	AddJob(TEXT("Smith"), 4, TEXT("Smith"), TEXT("Forge"));
 	AddJob(TEXT("Merchant"), 6, NAME_None, TEXT("Market"));
@@ -139,6 +141,15 @@ FLocationId FindWorkplace(const FSimWorld& World, FJobId Job)
 	return FLocationId();
 }
 
+FLocationId FindWorkplaceOf(const FSimWorld& World, const FNpcRecord& Record)
+{
+	const FSimJobDef* Job = FindJob(World, Record.State.Job);
+	if (Job == nullptr) { return FLocationId(); }
+	if (!Job->bWorksLand) { return FindWorkplace(World, Job->Id); }
+	const FSimParcel* Parcel = FindParcel(World, Record.State.Home);
+	return Parcel ? Parcel->Place : FLocationId();
+}
+
 // =====================================================================
 //  Construction
 // =====================================================================
@@ -151,10 +162,11 @@ void BuildPlaces(FSimWorld& World)
 	}
 	const FSimTownLayout& Town = World.Town;
 
-	// 1) Un lieu de travail par metier, dans l'ordre des metiers.
+	// 1) Un lieu de travail par metier, dans l'ordre des metiers. Les paysans n'en ont pas : AssignParcels leur donne un champ par foyer.
 	//    Crees AVANT les maisons : leurs Id ne dependent donc pas de la taille de la population.
 	for (int32 JobIndex = 0; JobIndex < World.Jobs.Num(); ++JobIndex)
 	{
+		if (World.Jobs[JobIndex].bWorksLand) { continue; }
 		const FIntVector Position = Town.OriginMeters
 			+ FIntVector(JobIndex * Town.WorkplaceSpacingMeters, Town.WorkplaceRowOffsetMeters, 0);
 		const FLocationId Workplace = PlacesAddLocation(World, ELocationKind::Workplace, Position, World.Jobs[JobIndex].Id);
@@ -229,7 +241,9 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	}
 
 	// 2) Embauches, dans l'ordre du TABLEAU. Chacun tire au hasard parmi les metiers
-	//    qui ont une place ET qui acceptent son age. Aucun tirage si la liste est vide.
+	//    qui ont une place ET qui acceptent son age. Un flux par PERSONNE, derive de son Id :
+	//    un habitant de plus ne change pas les tirages des autres.
+	const uint64 HiringSeed = Rng.Next64();
 	TArray<int32> Open;
 	Open.Reserve(NumJobs);
 	for (FNpcRecord& Record : World.Population)
@@ -251,7 +265,8 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 		{
 			continue;
 		}
-		const int32 Picked = Open[(int32)Rng.RangeInt(0, Open.Num() - 1)];
+		FSimRandom PersonRng(SimSeed::Combine(HiringSeed, Record.Identity.Id.Value));
+		const int32 Picked = Open[(int32)PersonRng.RangeInt(0, Open.Num() - 1)];
 		Record.State.Job = World.Jobs[Picked].Id;
 		++Workers[Picked];
 	}
@@ -312,7 +327,7 @@ bool ValidatePlaces(const FSimWorld& World, FString& OutError)
 			}
 		}
 	}
-	return true;
+	return ValidateParcels(World, OutError);
 }
 
 FString DescribePlaces(const FSimWorld& World)

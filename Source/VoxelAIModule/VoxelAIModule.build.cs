@@ -18,7 +18,7 @@ public class VoxelAIModule : ModuleRules
 
         // PRIVEES : utilisees seulement dans nos .cpp.
         PrivateDependencyModuleNames.AddRange(
-            new string[] { "NavigationSystem" }
+            new string[] { "NavigationSystem", "VoxelWeatherModule" }   // VoxelWeatherModule : l'heure du monde (horloge)
         );
     }
 }

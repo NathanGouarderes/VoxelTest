@@ -24,6 +24,7 @@ namespace
 		SimWorldSocial = 1,                                   // + Opinions, Memories
 		SimWorldPlaces = 2,                                   // + Locations
 		SimWorldDailyLife = 3,                                // + vie quotidienne, joueurs, types de lieux, stocks, compteurs
+		SimWorldLand = 4,                                     // + parcelles des foyers, cellules creusees
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -32,9 +33,15 @@ namespace
 	constexpr uint32 SimWorldMagic = 0x53494D57;                   // "SIMW"
 
 	// --- Outils ---
-	FSimRandom EventStream(const FSimWorld& W, uint64 Seq)        // tout le hasard d'un evenement vient d'ICI
+	// Tout le hasard d'un evenement vient d'ICI. La cle dit ce que l'evenement EST : son type, ses personnes, sa date.
+	// Jamais son Seq : c'est un compteur commun a tout le village, donc une seule naissance de plus changeait le sort de tous.
+	// Seq ne sert plus qu'a departager deux evenements a la meme seconde et a reconnaitre un evenement perime.
+	FSimRandom EventStream(const FSimWorld& W, const FSimEvent& E)
 	{
-		return FSimRandom(SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::Event), Seq));
+		uint64 Key = SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::Event), (uint64)E.Type);
+		Key = SimSeed::Combine(Key, E.Primary.Value);
+		Key = SimSeed::Combine(Key, E.Secondary.Value);
+		return FSimRandom(SimSeed::Combine(Key, (uint64)E.Time));
 	}
 
 	FSimRandom InitStream(const FSimWorld& W, FNpcId Id)          // programmation initiale d'un habitant genere
@@ -313,6 +320,7 @@ namespace
 	{
 		CompactSocial(W);
 		AssignJobs(W, Rng);
+		AssignParcels(W);                                          // un nouveau paysan a besoin d'une terre
 		ScheduleEvent(W, W.Now + SimTime::Year, ESimEventType::Housekeeping, FNpcId());
 	}
 }
@@ -366,6 +374,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Jobs = Config.Jobs;
 	World.DailyLife = Config.DailyLife;
 	World.Catalog = Config.Catalog;
+	World.LandRules = Config.LandRules;
+	World.Land = Config.Land;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 
@@ -381,6 +391,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 		FSimRandom JobRng(SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::JobAssignment), 0));
 		AssignJobs(World, JobRng);
 	}
+	RebuildLandDerived(World);
+	AssignParcels(World);                                          // apres les metiers : seuls les foyers de paysans ont un champ
 
 	// Economie (si un catalogue est fourni) : indices resolus, puis stocks de depart et compteurs.
 	RebuildDailyLifeDerived(World);
@@ -442,7 +454,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		check(Event.Time >= World.Now);
 		World.Now = Event.Time;                                    // l'horloge saute a l'evenement
 
-		FSimRandom Rng = EventStream(World, Event.Seq);
+		FSimRandom Rng = EventStream(World, Event);
 		switch (Event.Type)
 		{
 		case ESimEventType::Death:           ExecuteDeath(World, Event);                break;
@@ -548,6 +560,18 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.bStocksSeeded = false;
 	}
 
+	// --- Version 4 : la terre. La grille elle-meme n'est PAS ici : elle se recalcule depuis le terrain. ---
+	if (Version >= SimWorldLand)
+	{
+		Ar << World.Parcels;
+		Ar << World.LandDamage;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Parcels.Empty();
+		World.LandDamage.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -569,6 +593,13 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 			}
 		}
 		RebuildPlayerIndex(World);
+		RebuildLandDerived(World);
+		if (Version < SimWorldLand)
+		{
+			// Ancienne sauvegarde : les paysans partageaient une seule ferme. Le premier foyer la garde avec ses outils,
+			// les autres recoivent une terre nue : on n'invente pas de faux, la conservation des biens l'interdit.
+			AssignParcels(World);
+		}
 		RebuildDailyLifeDerived(World);
 		// Le catalogue a-t-il change depuis la sauvegarde ? (tuto 0.6, etape 6 : un avertissement clair suffit pour l'instant)
 		if (World.Catalog.IsValid() && World.CatalogFingerprint != 0 && World.CatalogFingerprint != World.Catalog->Fingerprint)

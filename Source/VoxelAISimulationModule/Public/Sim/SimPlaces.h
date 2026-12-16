@@ -64,6 +64,7 @@ struct FSimJobDef
 	int32   MaxAgeYears = 60;                       // au-dela : retraite au menage annuel suivant
 	FName   CatalogJob;                             // ligne de la table Jobs du catalogue (recettes). None = pas de recette.
 	FName   PlaceType;                              // type du lieu de travail cree pour ce metier
+	bool    bWorksLand = false;                     // paysan : pas d'atelier commun, chaque FOYER a son champ (SimLand.h)
 	// PAS d'heures de debut et de fin : l'heure de travail est un CALCUL (tuto Phase 0, "definition / etat / calcul").
 	// En phase 0, la regle bete fait travailler quand c'est possible ; en phase B, l'utilite decide.
 
@@ -80,6 +81,7 @@ struct FSimTownLayout
 	int32 HouseSpacingMeters = 20;                  // distance entre deux maisons
 	int32 WorkplaceRowOffsetMeters = -60;           // rangee des lieux de travail, devant les maisons
 	int32 WorkplaceSpacingMeters = 40;
+	TArray<FIntVector> HousePositionsMeters;        // vraies maisons du village, si le jeu les donne ; la grille sert pour les suivantes
 };
 
 // ---------- Configuration ----------
@@ -88,7 +90,9 @@ VOXELAISIMULATIONMODULE_API TArray<FSimJobDef> MakeDefaultJobs();
 // ---------- Recherche (O(1) : Id = position + 1) ----------
 VOXELAISIMULATIONMODULE_API const FSimLocation* FindLocation(const FSimWorld& World, FLocationId Id);
 VOXELAISIMULATIONMODULE_API const FSimJobDef*   FindJob(const FSimWorld& World, FJobId Id);
-VOXELAISIMULATIONMODULE_API FLocationId         FindWorkplace(const FSimWorld& World, FJobId Job);
+VOXELAISIMULATIONMODULE_API FLocationId         FindWorkplace(const FSimWorld& World, FJobId Job);   // le premier lieu de ce metier
+// Ou CETTE personne travaille : le champ de son foyer pour un paysan, sinon l'atelier de son metier. Invalide : un paysan sans terre.
+VOXELAISIMULATIONMODULE_API FLocationId         FindWorkplaceOf(const FSimWorld& World, const FNpcRecord& Record);
 
 // ---------- Construction et mise a jour ----------
 // Cree les lieux de travail puis une maison par foyer, et attribue Home + CurrentLocation.
