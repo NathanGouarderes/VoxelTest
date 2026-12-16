@@ -75,22 +75,27 @@ namespace
 TArray<FSimJobDef> MakeDefaultJobs()
 {
 	TArray<FSimJobDef> Jobs;
-	auto AddJob = [&Jobs](const TCHAR* Name, int32 WorkersPerHundred, int32 StartHour, int32 EndHour)
+	// CatalogJob : la ligne du catalogue (Content/SimCatalog/Jobs.json) qui donne les recettes.
+	// NAME_None : metier sans recette pour l'instant (le marchand attend la phase C, le garde la phase F).
+	auto AddJob = [&Jobs](const TCHAR* Name, int32 WorkersPerHundred, FName CatalogJob, FName PlaceType)
 		{
 			FSimJobDef Job;
 			Job.Id = PlacesJobIdFromIndex(Jobs.Num());   // Id = position + 1
 			Job.Name = Name;
 			Job.WorkersPerHundred = WorkersPerHundred;
-			Job.StartHour = StartHour;
-			Job.EndHour = EndHour;
+			Job.CatalogJob = CatalogJob;
+			Job.PlaceType = PlaceType;
 			Jobs.Add(Job);
 		};
 	// ORDRE FIGE : les Id sont sauvegardes dans les dossiers. Ajouter a la FIN uniquement.
-	AddJob(TEXT("Farmer"), 30, 6, 18);
-	AddJob(TEXT("Woodcutter"), 8, 7, 17);
-	AddJob(TEXT("Smith"), 4, 8, 18);
-	AddJob(TEXT("Merchant"), 6, 9, 19);
-	AddJob(TEXT("Guard"), 5, 20, 6);       // de nuit : traverse minuit
+	AddJob(TEXT("Farmer"), 30, TEXT("Farmer"), TEXT("Farm"));
+	AddJob(TEXT("Woodcutter"), 8, TEXT("Woodcutter"), TEXT("WoodCamp"));
+	AddJob(TEXT("Smith"), 4, TEXT("Smith"), TEXT("Forge"));
+	AddJob(TEXT("Merchant"), 6, NAME_None, TEXT("Market"));
+	AddJob(TEXT("Guard"), 5, NAME_None, TEXT("Barracks"));
+	// Ajoutes pour le catalogue de la phase 0 (a la FIN : les Id 1 a 5 ne bougent pas).
+	AddJob(TEXT("Miner"), 6, TEXT("Miner"), TEXT("Mine"));
+	AddJob(TEXT("Innkeeper"), 3, TEXT("Innkeeper"), TEXT("Tavern"));
 	return Jobs;
 }
 
@@ -152,7 +157,8 @@ void BuildPlaces(FSimWorld& World)
 	{
 		const FIntVector Position = Town.OriginMeters
 			+ FIntVector(JobIndex * Town.WorkplaceSpacingMeters, Town.WorkplaceRowOffsetMeters, 0);
-		PlacesAddLocation(World, ELocationKind::Workplace, Position, World.Jobs[JobIndex].Id);
+		const FLocationId Workplace = PlacesAddLocation(World, ELocationKind::Workplace, Position, World.Jobs[JobIndex].Id);
+		World.Locations[(int32)Workplace.Value - 1].PlaceType = World.Jobs[JobIndex].PlaceType;
 	}
 
 	// 2) Les maisons, dans l'ordre du TABLEAU (deterministe).
@@ -162,7 +168,7 @@ void BuildPlaces(FSimWorld& World)
 	for (int32 Index = 0; Index < World.Population.Num(); ++Index)
 	{
 		FNpcRecord& Record = World.Population[Index];  // aucun Add dans Population ici : reference sure
-		if (!Record.State.bAlive || Record.State.Home.IsValid())
+		if (!Record.State.bAlive || Record.State.Home.IsValid() || Record.Identity.Kind != ENpcKind::Npc)
 		{
 			continue;
 		}
@@ -170,6 +176,7 @@ void BuildPlaces(FSimWorld& World)
 		if (!Home.IsValid())
 		{
 			Home = PlacesAddLocation(World, ELocationKind::House, PlacesHousePosition(Town, HouseOrdinal), FJobId());
+			World.Locations[(int32)Home.Value - 1].PlaceType = TEXT("House");
 			++HouseOrdinal;
 		}
 		Record.State.Home = Home;
@@ -190,7 +197,7 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	int32 Inhabitants = 0;
 	for (const FNpcRecord& Record : World.Population)
 	{
-		if (Record.State.bAlive)
+		if (Record.State.bAlive && Record.Identity.Kind == ENpcKind::Npc)   // un joueur ne prend pas de poste
 		{
 			++Inhabitants;
 		}
@@ -227,7 +234,7 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	Open.Reserve(NumJobs);
 	for (FNpcRecord& Record : World.Population)
 	{
-		if (!Record.State.bAlive || Record.State.Job.IsValid())
+		if (!Record.State.bAlive || Record.State.Job.IsValid() || Record.Identity.Kind != ENpcKind::Npc)
 		{
 			continue;
 		}
@@ -272,7 +279,7 @@ bool ValidatePlaces(const FSimWorld& World, FString& OutError)
 
 	for (const FNpcRecord& Record : World.Population)
 	{
-		if (!Record.State.bAlive)
+		if (!Record.State.bAlive || Record.Identity.Kind != ENpcKind::Npc)   // un joueur n'a pas de maison simulee
 		{
 			continue;
 		}
@@ -375,5 +382,14 @@ FArchive& operator<<(FArchive& Ar, FSimLocation& Location)
 	SimArchive::SerializeEnum(Ar, Location.Kind);
 	Ar << Location.PositionMeters;
 	Ar << Location.Job;
+	return Ar;
+}
+
+FArchive& operator<<(FArchive& Ar, FSimStockLine& Line)
+{
+	// L'IDENTIFIANT du catalogue, jamais l'indice (QS3.1) : ajouter "Acier" ne decale rien dans les sauvegardes.
+	SimArchive::SerializeName(Ar, Line.Good);
+	Ar << Line.Quantity;
+	Ar << Line.Durability;
 	return Ar;
 }

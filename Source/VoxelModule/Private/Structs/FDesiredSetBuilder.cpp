@@ -219,8 +219,17 @@ void FDesiredSetBuilder::Compute(const FDesiredRequest& Req, FDesiredResult& Out
 
                     // Au-dessus de la surface : de l'air, sauf edition, ou pinceau qui AJOUTE de la matiere
                     // (creuser de l'air ne change rien : inutile de generer ces chunks).
+
+                    // Un batiment (tour, toit, cave) traverse-t-il ce chunk ? Calcule seulement si un test en a besoin.
+                    auto HasBuilding = [&Req, &Coord]()
+                    {
+                        if (!Req.SettlementPlan.IsValid()) return false;
+                        const FIntVector CMin = Coord * Req.ChunkSize;
+                        return Req.SettlementPlan->IntersectsBox(CMin, CMin + FIntVector(Req.ChunkSize - 1));
+                    };
+
                     if (!Req.Edited.Contains(Coord) && (float)(Coord.Z * Req.ChunkSize) >= Bounds.MaxH
-                        && !DesiredChunkHasAdditiveBrush(Req, Coord))
+                        && !DesiredChunkHasAdditiveBrush(Req, Coord) && !HasBuilding())
                     {
                         ++Out.CulledAir;
                         continue;
@@ -231,7 +240,8 @@ void FDesiredSetBuilder::Compute(const FDesiredRequest& Req, FDesiredResult& Out
                     if (bCullSolid
                         && (double)(((int64)CZ + 1) * Req.ChunkSize) < (double)Bounds.MinH
                         && !EditedNear.Contains(Coord)
-                        && !DesiredChunkHasAnyBrushPadded(Req, Coord))
+                        && !DesiredChunkHasAnyBrushPadded(Req, Coord)
+                        && !HasBuilding())   // meme regle que IsChunkGuaranteedSolid : un batiment enterre n'est pas de la roche
                     {
                         if (const bool* bFree = Box0CaveFree.Find(Coord))
                         {

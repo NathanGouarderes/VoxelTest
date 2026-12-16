@@ -18,10 +18,12 @@ namespace
 
 	enum ENpcSaveVersion : int32
 	{
-		Initial = 0,                                             // version 0 : format actuel
+		Initial = 0,                                             // version 0 : activite (From, Arrive...), Kind, bPresent
+		NpcActivityRecipe = 1,                                   // + FNpcActivity::Recipe (nom de la recette en cours)
 		// AjoutXxx,                                             // une ligne par evolution du format, toujours AVANT LatestPlusOne
+		// (avant : "NpcPlayersAndActivity" etait place APRES LatestPlusOne, donc jamais pris en compte ;
+		//  ses champs etaient deja ecrits sans condition en version 0. Ligne retiree.)
 		LatestPlusOne,
-		NpcPlayersAndActivity,
 		Latest = LatestPlusOne - 1                               // se met a jour tout seul
 	};
 
@@ -187,6 +189,24 @@ FArchive& operator<<(FArchive& Ar, FNpcActivity& Activity)
 	Ar << Activity.End;
 	Ar << Activity.Partner;
 	Ar << Activity.EndEventSeq;
+	if (Ar.CustomVer(NpcSaveGuid) >= ENpcSaveVersion::NpcActivityRecipe)
+	{
+		// Le NOM de la recette, jamais son indice (QS3.1). L'indice se recalcule au chargement.
+		FString Recipe = Activity.Recipe.IsNone() ? FString() : Activity.Recipe.ToString();
+		Ar << Recipe;
+		if (Ar.IsLoading())
+		{
+			Activity.Recipe = Recipe.IsEmpty() ? FName() : FName(*Recipe);
+		}
+	}
+	else if (Ar.IsLoading())
+	{
+		Activity.Recipe = FName();
+	}
+	if (Ar.IsLoading())
+	{
+		Activity.RecipeIndex = FRecipeIndex();
+	}
 	return Ar;
 }
 

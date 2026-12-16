@@ -1,4 +1,6 @@
 ﻿#include "ChunckManager.h"
+#include "Settlement/FSettlementGenerator.h"
+#include "Settlement/SettlementZones.h"
 #include "Settlement/SettlementSpawn.h"
 #include "FChunckDataStructure.h"
 #include "GameFramework/GameModeBase.h"  
@@ -62,6 +64,7 @@ AChunckManager::AChunckManager() :
     EditJournal.LocalChunkManager = this; // le journal saura quel manager prevenir a la reception
     ZoneJournal.OnChanged.BindUObject(this, &AChunckManager::OnZoneJournalChanged);   // zones : meme principe
     BrushIndex = MakeShared<FVoxelBrushIndex, ESPMode::ThreadSafe>();   // source de verite des pinceaux
+    SettlementJournal.Owner = this;
 }
 
 // Called when the game starts or when spawned
@@ -69,6 +72,7 @@ void AChunckManager::BeginPlay()
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_BeginPlay);
     Super::BeginPlay();
+    SettlementJournal.Owner = this;
     GetWorld()->GetTimerManager().SetTimer(SafeSpawnTimer, this, &AChunckManager::TrySafeSpawn, 0.2f, true);
     {
         TArray<AActor*> Mgrs;
@@ -236,7 +240,14 @@ void AChunckManager::BeginPlay()
                         Manager->GeneratedZones = MoveTemp(Zones);
                         Manager->bRiversGenerated = true;   // TrySafeSpawn attendait ce moment (les villes suivent ici meme)
                         Manager->BuildRiverWater();
-                        Manager->bZoneJournalDirty = true;   // le Tick appliquera GeneratedZones + journal
+                        if (Manager->bGenerateSettlements)
+                        {
+                            Manager->GenerateSettlements();   // applique lui-meme rivieres + routes (voir point 3)
+                        }
+                        else
+                        {
+                            Manager->bZoneJournalDirty = true;   // le Tick appliquera GeneratedZones + journal
+                        }
                     });
             });
     }
@@ -261,6 +272,13 @@ void AChunckManager::BeginPlay()
         Workers.Add(Worker);
         WorkerThreads.Add(Thread);
     }
+    // Sans rivieres, rien n'attend : les villes sont generees tout de suite (toutes les machines).
+    // Avec rivieres, GenerateSettlements est appele au retour de leur calcul (plus haut).
+    if (bGenerateSettlements && !bGenerateRivers)
+    {
+        GenerateSettlements();
+    }
+    LoadWorldJournals();   // rejoue les villes si le plan existe deja, sinon a la fin de GenerateSettlements
 
     //UE_LOG(LogTemp, Display, TEXT("BUDGETS | clusters=%d | mesh LOD0=%d | workers=%d | gen/frame=%d"),      MaxClusterMeshJob, MaxMeshJob, NumGenWorkers, MaxGenPerFrame);
 }
@@ -268,6 +286,7 @@ void AChunckManager::BeginPlay()
 void AChunckManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_EndPlay);
+    ShutdownWorldJournals();   // derniere sauvegarde, synchrone
 
     bIsShuttingDown = true;
     for (ChunckGenWorker* Worker : Workers)
@@ -296,6 +315,7 @@ void AChunckManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
     Workers.Empty();
     WorkerThreads.Empty();
     Super::EndPlay(EndPlayReason);
+
 
 }
 
@@ -328,6 +348,10 @@ void AChunckManager::Tick(float DeltaTime)
         UpdateClipmapDesiredDebug();
     }
     ResolveVoxelWorldIfNeeded();
+    if (PendingVoxelJournal.IsValid() && IsValid(VoxelWorld))
+    {
+        ApplyPendingVoxelJournal();   // VoxelWorld n'etait pas connu dans BeginPlay
+    }
     FlushReplicatedBrushOps();
     if (bZoneJournalDirty && TerrainConfig.IsValid())
     {
@@ -1525,6 +1549,8 @@ void AChunckManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
     DOREPLIFETIME(AChunckManager, ServerWorldMapChecksum);  // somme de la carte du monde, comparee par chaque client
     DOREPLIFETIME(AChunckManager, EditJournal);             // le journal est envoye a tous les clients
     DOREPLIFETIME(AChunckManager, ZoneJournal);             // zones d'influence nees en jeu
+    DOREPLIFETIME(AChunckManager, SettlementJournal);
+    DOREPLIFETIME(AChunckManager, ServerSettlementChecksum);
 }
 
 void AChunckManager::CarveSphereAt(const FVector& WorldCenter, float RadiusMeters)
@@ -2445,10 +2471,20 @@ while (UnloadedThisFrame < MaxUnloadPerFrame)
 
 bool AChunckManager::IsChunkGuaranteedEmpty(const FIntVector& Coord) const
 {
-    // Bas du chunk en voxels-monde. Marge d'un chunk pour absorber tout dépassement de bruit/octaves.
-    const int32 ChunkMinZVoxel = Coord.Z * ChunkSize;
     const int32 MaxSurfaceVoxel = FMath::CeilToInt(TerrainGenerator.GetMaxPossibleHeight()) + ChunkSize;
-    return Coord.Z * ChunkSize >= MaxSurfaceVoxel;   // tout le chunk est au-dessus de toute surface possible
+    if (Coord.Z * ChunkSize < MaxSurfaceVoxel)
+    {
+        return false;   // sous la surface possible : pas de preuve, inutile de regarder les batiments
+    }
+    if (SettlementPlan.IsValid())
+    {
+        const FIntVector CMin = Coord * ChunkSize;
+        if (SettlementPlan->IntersectsBox(CMin, CMin + FIntVector(ChunkSize - 1)))
+        {
+            return false;   // une tour traverse ce chunk
+        }
+    }
+    return true;
 }
 
 bool AChunckManager::IsChunkGuaranteedSolid(const FIntVector& Coord, const FColumnBounds& Bounds) const
@@ -2462,7 +2498,14 @@ bool AChunckManager::IsChunkGuaranteedSolid(const FIntVector& Coord, const FColu
     float Half = (ChunkSize - 1) * 0.5;
     FVector Center = FVector(Coord * ChunkSize) + Half;
     float Radius = (Half + 1) * FMath::Sqrt(3.0f);
-    return TerrainGenerator.CaveNoiseAt(Center.X, Center.Y, Center.Z) + CaveLipschitz * Radius <= TerrainGenerator.GetCaveThreshold();
+    const bool bSolid = TerrainGenerator.CaveNoiseAt(Center.X, Center.Y, Center.Z) + CaveLipschitz * Radius
+        <= TerrainGenerator.GetCaveThreshold();
+    if (!bSolid || !SettlementPlan.IsValid())
+    {
+        return bSolid;
+    }
+    const FIntVector CMin = Coord * ChunkSize;
+    return !SettlementPlan->IntersectsBox(CMin, CMin + FIntVector(ChunkSize - 1));   // un batiment enterre (fondations, cave) n'est pas de la roche pleine
 }
 
 void AChunckManager::ProcessLODCommits()
@@ -2751,7 +2794,17 @@ bool AChunckManager::SetVoxelAtNoLock(const FIntVector& VoxelGlobal,
 
     const float Height = TerrainGenerator.ComputeHeight((float)VoxelGlobal.X, (float)VoxelGlobal.Y);
     const FTerrainColumnGeology Geology = TerrainGenerator.ComputeColumnGeology((float)VoxelGlobal.X, (float)VoxelGlobal.Y);
-    const uint8 BaseId = TerrainGenerator.MaterialIdAt(Geology, Height, VoxelGlobal.X, VoxelGlobal.Y, VoxelGlobal.Z, LOD);
+    uint8 BaseId = TerrainGenerator.MaterialIdAt(Geology, Height, VoxelGlobal.X, VoxelGlobal.Y, VoxelGlobal.Z, LOD);
+    if (SettlementPlan.IsValid())
+    {
+        // La valeur generee inclut les batiments : sinon une edition dans un mur serait comparee au terrain nu
+        // (gardee ou supprimee a tort, et le mur reapparait ou disparait au rechargement).
+        uint8 BuildingMat = 0;
+        if (SettlementPlan->MaterialAt(VoxelGlobal, 0, BuildingMat))
+        {
+            BaseId = BuildingMat;
+        }
+    }
     if (NewValue.Material.Id == BaseId)
     {
         // Retour a l'etat d'origine : on SUPPRIME l'exception au lieu d'en
@@ -2827,9 +2880,14 @@ bool AChunckManager::LaunchDesiredRebuild()
     Req.ChunkSize = ChunkSize;
     Req.VoxelSize = VoxelSize;
     Req.LODDistances = LODDistances;
-    Req.MaxLOD = MaxLOD;
     Req.MaxSurfaceVoxel = FMath::CeilToInt(TerrainGenerator.GetMaxPossibleHeight()) + ChunkSize;
+    Req.SettlementPlan = SettlementPlan;   // AJOUT : copie du pointeur sur le game thread (compteur atomique +1)
+    if (SettlementPlan.IsValid())
+    {
+        Req.MaxSurfaceVoxel = FMath::Max(Req.MaxSurfaceVoxel, SettlementPlan->MaxTopZ + 1);   // AJOUT : les tours depassent le relief
+    }
     Req.Config = TerrainConfig;
+    Req.MaxLOD = MaxLOD;
     Req.SortCenter = Req.Players[0].Center;
     Req.bClipmapBox0 = bClipmapReplaceClusters;   // boite du niveau 0 de la clipmap, tout en LOD0
     Req.ClipRadius = ClipMapRadius;
@@ -2854,6 +2912,7 @@ bool AChunckManager::LaunchDesiredRebuild()
             Builder->Compute(Req, Res);
             Queue->Enqueue(MoveTemp(Res));
         });
+
     return true;
 }
 
@@ -3155,6 +3214,24 @@ void AChunckManager::TelemetryReportAndClear(const FIntVector& Coord, int32 LOD)
         */
 }
 
+// Retire les arbres dont le tronc tombe dans l'emprise d'un batiment (marge d'1 m : pas de branches dans les murs).
+// Positions en cm (unites monde), comme les rend FTreeScatterer::EnumerateInBounds.
+static void RemoveTreesInBuildings(const TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe>& Plan, float VoxelSizeCm, TArray<FVector>& Positions)
+{
+    if (!Plan.IsValid() || Plan->Buildings.Num() == 0 || VoxelSizeCm <= 0.f)
+    {
+        return;
+    }
+    const int32 MarginVox = FMath::Max(1, FMath::CeilToInt(100.f / VoxelSizeCm));
+    Positions.RemoveAll([&Plan, VoxelSizeCm, MarginVox](const FVector& Pos)
+    {
+        const int32 VX = FMath::FloorToInt(Pos.X / VoxelSizeCm);
+        const int32 VY = FMath::FloorToInt(Pos.Y / VoxelSizeCm);
+        // Ni au milieu d'une rue ou d'une place (option D, phase 3) : le tronc seul suffit, sans marge.
+        return !Plan->IsFootprintFree(FIntPoint(VX, VY), FIntPoint(1, 1), MarginVox) || Plan->StreetCellAt(VX, VY) != 0;
+    });
+}
+
 void AChunckManager::MeshTrees(float Radius)
 {
     UWorld* World = GetWorld();
@@ -3202,6 +3279,7 @@ void AChunckManager::MeshTrees(float Radius)
         
     TArray<FVector> Positions;
     Scatterer.EnumerateInBounds(Bounds, Positions, TerrainGenerator);
+    RemoveTreesInBuildings(SettlementPlan, VoxelSize, Positions);   // pas de chene au milieu d'un salon
 
     const FTransform CompToWorld = TreeISM->GetComponentTransform();
     TArray<FTransform> Transforms;
@@ -3265,6 +3343,7 @@ void AChunckManager::TreeDebugScatter(float RadiusMeters)
 
     TArray<FVector> Positions;
     Scatterer.EnumerateInBounds(Bounds, Positions, TerrainGenerator);
+    RemoveTreesInBuildings(SettlementPlan, VoxelSize, Positions);   // pas de chene au milieu d'un salon
 
     // ETAPE 2 : Z fixe, a hauteur du joueur. Rien a voir avec le sol :
     // c'est la repartition XY qu'on valide ici, rien d'autre.
@@ -3378,6 +3457,7 @@ void AChunckManager::PopulateChunkTree(FIntVector Coord)
 
     TArray<FVector> Positions;
     Scatterer.EnumerateInBounds(Bounds, Positions, TerrainGenerator);
+    RemoveTreesInBuildings(SettlementPlan, VoxelSize, Positions);   // pas de chene au milieu d'un salon
 
     const FTransform CompToWorld = TreeISM->GetComponentTransform();
     TArray<FTransform> Transforms;
@@ -3440,7 +3520,7 @@ bool AChunckManager::IsSolidWorld(const FIntVector& VoxelGlobal, uint8& OutMater
     // Une colonne d'un seul voxel : exactement le code du sol analytique, donc aucune divergence possible.
     FVoxelColumnMaterials Mats;
     ComputeColumnMaterials(VoxelGlobal.X, VoxelGlobal.Y, VoxelGlobal.Z, VoxelGlobal.Z, Mats, nullptr);
-    OutMaterialId = (Mats.Num() > 0) ? Mats[0] : 0;
+    OutMaterialId = (Mats.Num() > 0) ? Mats[0] : 0;   // villes comprises (ComputeColumnMaterials, etape 1b)
     return OutMaterialId != 0;
 }
 
@@ -4217,6 +4297,7 @@ bool AChunckManager::LaunchClipmapBuild(const FIntVector& P0, int32 NumLevels, i
     Req.FinestLevel = ClipmapFinestLevel;
     Req.bFinestFullBox = bClipmapFinestFullBox;
     Req.BrushIndex = BrushIndex;   // pinceaux : l'index (instantane), plus la liste des chunks edites
+    Req.SettlementPlan = SettlementPlan;   // les toits et les tours depassent le relief : pas de l'air
     Req.bCaveAware = bClipmapCaveAware;
     Req.CaveViewVoxels = (double)ClipmapCaveViewDistance * 100.0 / (double)FMath::Max(VoxelSize, 1);   // m -> voxels
     Req.CaveSkinChunks = ClipmapCaveSurfaceChunks;
@@ -4640,6 +4721,10 @@ void AChunckManager::DispatchClipmapJobs()
         Job.ChunkSize = ChunkSize;
         Job.VoxelSizeCm = (float)VoxelSize;
         Job.Config = TerrainConfig;
+        if (Key.Level <= FClipmapChunkJob::MaxSettlementLevel)
+        {
+            Job.SettlementPlan = SettlementPlan;   // copie du pointeur : le job garde SA version du plan
+        }
         Job.SealMask = ComputeClipmapSealMask(Key);
         Job.bPackedQuads = IsClipmapBatched(Key.Level);
         if (BrushIndex.IsValid() && BrushIndex->Num() > 0)
@@ -5290,6 +5375,11 @@ void AChunckManager::UpdateClipmapFinestLevel(double Now, int32 NumLevels)
                 break;
             }
         }
+        const bool bSlow = V < (double)ClipmapMinCoarsenSpeed;
+        if (bSlow)
+        {
+            Target = MinL;   // a pied : la boite LOD0 reste, quoi que dise l'estimation de debit
+        }
 
         int32 Current = FMath::Clamp(ClipmapFinestLevel, MinL, MaxL);
         if (Target > Current)
@@ -5301,7 +5391,7 @@ void AChunckManager::UpdateClipmapFinestLevel(double Now, int32 NumLevels)
         else if (Target < Current)
         {
             // Affiner : un niveau a la fois, avec marge et delai (hysteresis anti-oscillation).
-            if (V <= ComputeClipmapVMax(Current - 1) * (double)ClipmapRefineMargin)
+            if (bSlow || V <= ComputeClipmapVMax(Current - 1) * (double)ClipmapRefineMargin)
             {
                 if (ClipmapRefineSince <= 0.0)
                 {
@@ -6110,6 +6200,20 @@ void AChunckManager::ComputeColumnMaterials(int32 X, int32 Y, int32 ZMin, int32 
         OutMaterials[i] = TerrainGenerator.MaterialIdAt(Geology, Height, X, Y, ZMin + i, 0);
     }
 
+    // 1b) Batiments : MEME place que dans le worker (apres le terrain, AVANT les pinceaux et les editions),
+    //     sinon un trou creuse dans un mur serait « mur » pour la collision et les PNJ.
+    if (SettlementPlan.IsValid() && SettlementPlan->IntersectsBox(FIntVector(X, Y, ZMin), FIntVector(X, Y, ZMax)))
+    {
+        for (int32 i = 0; i < Count; ++i)
+        {
+            uint8 BuildingMat = 0;
+            if (SettlementPlan->MaterialAt(FIntVector(X, Y, ZMin + i), 0, BuildingMat))
+            {
+                OutMaterials[i] = BuildingMat;
+            }
+        }
+    }
+
     // 2) Pinceaux qui touchent la colonne, en ordre de Seq : le dernier gagne (comme le worker).
     if (BrushIndex.IsValid() && BrushIndex->Num() > 0)
     {
@@ -6735,6 +6839,366 @@ static void VoxelZoneCommand(const TArray<FString>& Args, UWorld* World, int32 K
         return;
     }
     UE_LOG(LogTemp, Warning, TEXT("ZONES | aucun AChunckManager dans ce monde"));
+}
+
+void AChunckManager::GenerateSettlements()
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_Generate);
+    if (!TerrainConfig.IsValid())
+    {
+        return;
+    }
+    const double T0 = FPlatformTime::Seconds();
+
+    // Config de GENERATION : base + zones generees seulement. Le journal (plateaux des joueurs) n'y entre JAMAIS,
+    // sinon un client arrive en cours de partie ne calcule pas le meme plan que le serveur.
+    auto MakeGenConfig = [this]() -> TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe>
+        {
+            TSharedPtr<FTerrainConfig, ESPMode::ThreadSafe> Cfg = MakeShared<FTerrainConfig, ESPMode::ThreadSafe>(*TerrainConfig);
+            int32 Rejected = 0;
+            TSharedPtr<const FTerrainZoneSet, ESPMode::ThreadSafe> Set = FTerrainZoneSet::Build(GeneratedZones, &Rejected);
+            Cfg->Zones = (Set.IsValid() && Set->Num() > 0) ? Set : nullptr;   // meme regle que ApplyTerrainZoneList
+            return Cfg;
+        };
+
+    FSettlementGenInput In;
+    In.Config = MakeGenConfig();
+    In.Params = SettlementParams;
+    In.Materials = SettlementMaterials;
+    In.VoxelSizeCm = (int32)VoxelSize;
+    In.SeaLevelVox = FMath::FloorToInt((float)TerrainConfig->Global.SeaLevel);   // marche que SeaLevel soit int ou float
+    for (const FRiverTrace& River : GeneratedRivers)
+    {
+        TArray<FVector2D>& L = In.RiversXYVox.AddDefaulted_GetRef();
+        L.Reserve(River.Points.Num());
+        for (const auto& Pt : River.Points)
+        {
+            L.Add(FVector2D(Pt.X, Pt.Y));
+        }
+    }
+
+    FSettlementPlan Plan;
+    FSettlementGenerator Gen;
+    if (!Gen.GenerateSitesAndRoads(In, Plan))
+    {
+        bZoneJournalDirty = true;   // pas de villes, mais les rivieres doivent quand meme etre appliquees
+        return;
+    }
+
+    // Ids NEGATIFS, sous ceux des rivieres : jamais en collision avec le journal (Ids positifs, NextZoneId).
+    int32 NextId = -1;
+    for (const FTerrainZone& Z : GeneratedZones)
+    {
+        NextId = FMath::Min(NextId, Z.Id - 1);
+    }
+    TArray<FTerrainZone> RoadZones;
+    MakeRoadZones(Plan.Roads, NextId, 100.0 / VoxelSize, RoadZones);
+    GeneratedZones.Append(RoadZones);
+
+    // Rendu : rivieres + routes + journal, avec la regeneration ciblee des chunks deja charges (ApplyTerrainZoneList).
+    RebuildZonesFromJournal();
+    bZoneJournalDirty = false;      // on vient de tout appliquer : evite une 2e reconstruction (ZoneVersion++ inutile)
+    In.Config = MakeGenConfig();    // generation : la NOUVELLE config, routes comprises, toujours sans journal
+
+    Gen.GenerateLayouts(In, Plan);
+
+    SettlementGrowth = FSettlementGrowthSim();
+    SettlementGrowth.Init(Plan, SettlementParams.Growth);
+    SettlementGrowth.RunHistory(Plan);
+
+    SettlementPlan = MakeShared<FSettlementPlan, ESPMode::ThreadSafe>(MoveTemp(Plan));
+
+    UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | plan publie : %d sites, %d batiments, somme %08x, %.1f ms (game thread)"),
+        SettlementPlan->Sites.Num(), SettlementPlan->Buildings.Num(), SettlementPlan->ComputeChecksum(),
+        (FPlatformTime::Seconds() - T0) * 1000.0);
+
+    // Plan de BASE (phases 1 a 6, avant toute modification en jeu) : la sauvegarde ne rejoue son journal que sur lui.
+    // Puis le journal sauvegarde, s'il attendait ce plan. Les deux AVANT la regeneration ci-dessous,
+    // qui verra donc directement le plan final.
+    SettlementBaselineChecksum = SettlementPlan->ComputeChecksum();
+    if (HasAuthority())
+    {
+        ServerSettlementChecksum = SettlementBaselineChecksum;   // repliquee : chaque client compare
+    }
+    else
+    {
+        CheckSettlementChecksum();   // la valeur du serveur est peut-etre deja arrivee
+    }
+    ApplyPendingSettlementSave();   // serveur seulement ; sans effet s'il n'y a rien en attente
+
+    // Avec rivieres, des chunks sont charges AVANT le plan : ils n'ont aucun batiment. On les regenere.
+    if (IsValid(VoxelWorld))
+    {
+        FScopeLock Lock(&VoxelWorld->ChunckMutex);
+        for (const TPair<FIntVector, FChunckDataStructure>& Pair : VoxelWorld->Chuncks)
+        {
+            const FIntVector CMin = Pair.Key * ChunkSize;
+            // Les rues aussi (option D, phase 3) : un chunk de chaussee entre deux maisons ne touche aucun batiment.
+            if (SettlementPlan->IntersectsBox(CMin, CMin + FIntVector(ChunkSize - 1))
+                || SettlementPlan->IntersectsStreets(CMin, CMin + FIntVector(ChunkSize - 1)))
+            {
+                ZoneRegenPending.Add(Pair.Key);
+            }
+        }
+    }
+    bDesiredRequested = true;   // les chunks d'air elimines au-dessus du relief peuvent maintenant contenir une tour
+
+    FlushPendingSettlementEdits();
+}
+
+
+void AChunckManager::OnRep_ServerSettlementChecksum()
+{
+    CheckSettlementChecksum();   // le plan local n'existe peut-etre pas encore : GenerateSettlements refera le test
+}
+
+void AChunckManager::CheckSettlementChecksum() const
+{
+    if (HasAuthority() || ServerSettlementChecksum == 0u || !SettlementPlan.IsValid())
+    {
+        return;   // il faut les deux valeurs
+    }
+    if (ServerSettlementChecksum == SettlementBaselineChecksum)
+    {
+        UE_LOG(LogTemp, Display, TEXT("SETTLEMENT | plan de base identique au serveur (%08x)"), SettlementBaselineChecksum);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Error, TEXT("SETTLEMENT | DESYNCHRONISATION : plan de base %08x ici, %08x sur le serveur. ")
+            TEXT("Generation non deterministe (TMap non triee, FMath::Rand, flottants, reglages differents ?)"),
+            SettlementBaselineChecksum, ServerSettlementChecksum);
+    }
+}
+
+int32 AChunckManager::ServerAddSettlementBuilding(FBuildingDesc Desc)
+{
+    if (!HasAuthority() || !SettlementPlan.IsValid())
+    {
+        return 0;
+    }
+    // Garde-fous : ce point d'entree sera appele par l'IA, jamais confiance aveugle.
+    if (Desc.SizeXY.X < 20 || Desc.SizeXY.Y < 20 || Desc.SizeXY.X > 600 || Desc.SizeXY.Y > 600
+        || Desc.Floors < 1 || Desc.Floors > 8 || Desc.FloorHeightVox < 20 || Desc.FloorHeightVox > 250
+        || Desc.FoundationZ > Desc.BaseZ)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | batiment refuse : dimensions invalides"));
+        return 0;
+    }
+    if (!SettlementPlan->IsFootprintFree(Desc, 0))   // emprise tournee ou non (Yaw, option D phase 5)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | batiment refuse : emprise occupee"));
+        return 0;
+    }
+
+    Desc.Id = SettlementPlan->NextBuildingId;   // l'Id voyage avec l'entree : identique partout
+
+    // NOUVEAU : le serveur calcule l'identite (richesse, etages, style...) UNE fois.
+    // Elle part dans le journal avec le reste : les clients n'ont rien a recalculer,
+    // et la boite de regeneration (ApplySettlementEdit) a la bonne hauteur.
+    SettlementPlan->AssignIdentity(Desc);
+
+    FSettlementEditEntry& E = SettlementJournal.Items.AddDefaulted_GetRef();
+    E.Seq = NextSettlementSeq++;
+    E.Op = ESettlementEditOp::AddBuilding;
+    E.Building = Desc;
+    E.BuildingId = Desc.Id;
+    SettlementJournal.MarkItemDirty(E);
+    const FSettlementEditEntry Copy = E;
+    ApplySettlementEdit(Copy);
+    NextSettlementApplySeq = NextSettlementSeq;
+    return Desc.Id;
+}
+
+
+bool AChunckManager::ServerUpdateSettlementBuilding(FBuildingDesc Desc)
+{
+    if (!HasAuthority() || !SettlementPlan.IsValid())
+    {
+        return false;
+    }
+    const FBuildingDesc* Old = SettlementPlan->Buildings.FindByPredicate([&Desc](const FBuildingDesc& B) { return B.Id == Desc.Id; });
+    if (!Old)
+    {
+        return false;
+    }
+    // Garde-fous : une mise a jour ne deplace pas un batiment et ne change pas sa nature.
+    if (Old->MinXY != Desc.MinXY || Old->SizeXY != Desc.SizeXY || !SameBuildingFrame(*Old, Desc) || Old->Type != Desc.Type
+        || Desc.Floors < 1 || Desc.Floors > 8 || Desc.FloorHeightVox < 20 || Desc.FloorHeightVox > 250)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("SETTLEMENT | mise a jour refusee pour le batiment %d"), Desc.Id);
+        return false;
+    }
+
+    FSettlementEditEntry& E = SettlementJournal.Items.AddDefaulted_GetRef();
+    E.Seq = NextSettlementSeq++;
+    E.Op = ESettlementEditOp::UpdateBuilding;
+    E.Building = Desc;
+    E.BuildingId = Desc.Id;
+    SettlementJournal.MarkItemDirty(E);
+    const FSettlementEditEntry Copy = E;
+    ApplySettlementEdit(Copy);
+    NextSettlementApplySeq = NextSettlementSeq;
+    return true;
+}
+
+bool AChunckManager::ServerRemoveSettlementBuilding(int32 BuildingId)
+{
+    if (!HasAuthority() || !SettlementPlan.IsValid())
+    {
+        return false;
+    }
+    if (!SettlementPlan->Buildings.ContainsByPredicate([BuildingId](const FBuildingDesc& B) { return B.Id == BuildingId; }))
+    {
+        return false;
+    }
+    FSettlementEditEntry& E = SettlementJournal.Items.AddDefaulted_GetRef();
+    E.Seq = NextSettlementSeq++;
+    E.Op = ESettlementEditOp::RemoveBuilding;
+    E.BuildingId = BuildingId;
+    SettlementJournal.MarkItemDirty(E);
+    const FSettlementEditEntry Copy = E;
+    ApplySettlementEdit(Copy);
+    NextSettlementApplySeq = NextSettlementSeq;
+    return true;
+}
+
+void AChunckManager::OnSettlementEditReceived(const FSettlementEditEntry& Entry)
+{
+    if (HasAuthority())
+    {
+        return;   // le serveur a deja applique
+    }
+    PendingSettlementEdits.Add(Entry.Seq, Entry);
+    FlushPendingSettlementEdits();
+}
+
+void AChunckManager::FlushPendingSettlementEdits()
+{
+    if (!SettlementPlan.IsValid())
+    {
+        return;   // pas encore de plan de base : on attend GenerateSettlements
+    }
+    // Application dans l'ordre STRICT des Seq, meme si le reseau les livre dans le desordre.
+    while (const FSettlementEditEntry* Next = PendingSettlementEdits.Find(NextSettlementApplySeq))
+    {
+        const FSettlementEditEntry Copy = *Next;
+        PendingSettlementEdits.Remove(NextSettlementApplySeq);
+        ++NextSettlementApplySeq;
+        ApplySettlementEdit(Copy);
+    }
+}
+
+void AChunckManager::ApplySettlementEdit(const FSettlementEditEntry& E)
+{
+    if (!SettlementPlan.IsValid())
+    {
+        return;
+    }
+    // Copie a l'ecriture : les jobs en vol gardent l'ancienne version, aucun verrou.
+    // Les details (interieurs) sont des TSharedPtr : la copie ne recopie que des pointeurs.
+    TSharedRef<FSettlementPlan, ESPMode::ThreadSafe> NewPlan = MakeShared<FSettlementPlan, ESPMode::ThreadSafe>(*SettlementPlan);
+
+    FIntVector BoxMin, BoxMax;
+    bool bHasBox = false;
+    auto BoxOf = [&](const FBuildingDesc& B)
+        {
+            FIntPoint WMin, WMax;
+            BuildingBoundsXY(B, WMin, WMax);   // boite monde de l'emprise (tournee : un peu plus large)
+            BoxMin = FIntVector(WMin.X, WMin.Y, B.FoundationZ);
+            BoxMax = FIntVector(WMax.X, WMax.Y, FSettlementPlan::GetTopZ(B));
+            bHasBox = true;
+        };
+
+    if (E.Op == ESettlementEditOp::AddBuilding)
+    {
+        NewPlan->AddBuilding(E.Building);
+        BoxOf(E.Building);
+    }
+    else if (E.Op == ESettlementEditOp::UpdateBuilding)
+    {
+        // [PNJ] Etape de chantier ou surelevation : on regenere l'union de l'ancienne et de la nouvelle boite
+        // (une surelevation monte le toit, une etape de chantier fait apparaitre des murs).
+        if (const FBuildingDesc* Old = NewPlan->Buildings.FindByPredicate([&E](const FBuildingDesc& B) { return B.Id == E.Building.Id; }))
+        {
+            BoxOf(*Old);
+            const FIntVector OldMin = BoxMin, OldMax = BoxMax;
+            BoxOf(E.Building);
+            BoxMin = FIntVector(FMath::Min(BoxMin.X, OldMin.X), FMath::Min(BoxMin.Y, OldMin.Y), FMath::Min(BoxMin.Z, OldMin.Z));
+            BoxMax = FIntVector(FMath::Max(BoxMax.X, OldMax.X), FMath::Max(BoxMax.Y, OldMax.Y), FMath::Max(BoxMax.Z, OldMax.Z));
+            NewPlan->UpdateBuilding(E.Building);
+        }
+    }
+    else if (const FBuildingDesc* Old = NewPlan->Buildings.FindByPredicate([&E](const FBuildingDesc& B) { return B.Id == E.BuildingId; }))
+    {
+        BoxOf(*Old);
+        NewPlan->RemoveBuilding(E.BuildingId);
+    }
+
+    SettlementPlan = NewPlan;
+    if (bHasBox)
+    {
+        RegenerateVoxelBox(BoxMin, BoxMax);
+    }
+}
+
+void AChunckManager::PublishBrushOpToNetJournal(const FVoxelBrushOp& Op)
+{
+    FVoxelEditEntry& Item = EditJournal.Items.AddDefaulted_GetRef();
+    Item.Op = Op;
+    EditJournal.MarkItemDirty(Item);
+}
+
+
+void AChunckManager::RegenerateVoxelBox(const FIntVector& MinVox, const FIntVector& MaxVox)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_RegenerateVoxelBox);
+
+    const FIntVector CMin(FloorDivInt(MinVox.X, ChunkSize), FloorDivInt(MinVox.Y, ChunkSize), FloorDivInt(MinVox.Z, ChunkSize));
+    const FIntVector CMax(FloorDivInt(MaxVox.X, ChunkSize), FloorDivInt(MaxVox.Y, ChunkSize), FloorDivInt(MaxVox.Z, ChunkSize));
+
+    bool bAnyMissing = false;
+    if (IsValid(VoxelWorld))
+    {
+        FScopeLock Lock(&VoxelWorld->ChunckMutex);   // Chuncks est lu par les workers
+        for (int32 CZ = CMin.Z; CZ <= CMax.Z; ++CZ)
+            for (int32 CY = CMin.Y; CY <= CMax.Y; ++CY)
+                for (int32 CX = CMin.X; CX <= CMax.X; ++CX)
+                {
+                    const FIntVector C(CX, CY, CZ);
+                    if (VoxelWorld->Chuncks.Contains(C))
+                    {
+                        ZoneRegenPending.Add(C);   // meme chemin qu'une zone changee : l'ancien mesh reste affiche
+                    }
+                    else
+                    {
+                        bAnyMissing = true;        // elimine comme air (ou hors de vue) : l'ensemble desire doit le revoir
+                    }
+                }
+    }
+    if (bAnyMissing)
+    {
+        bDesiredRequested = true;   // asynchrone, au plus un en vol, demandes fusionnees
+    }
+}
+
+void AChunckManager::SettlementDebug(float RadiusMeters)
+{
+    if (!SettlementPlan.IsValid() || !GetWorld()) return;
+    const APawn* Pawn = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr;
+    const FVector Center = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
+    SettlementPlan->DrawDebug(GetWorld(), Center, RadiusMeters * 100.0, (int32)VoxelSize);
+}
+
+void AChunckManager::SettlementGoto(int32 SiteIndex)
+{
+    if (!SettlementPlan.IsValid() || !SettlementPlan->Sites.IsValidIndex(SiteIndex) || !GetWorld()) return;
+    APawn* Pawn = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr;
+    if (!Pawn) return;
+    const FSettlementSite& S = SettlementPlan->Sites[SiteIndex];
+    SafeSpawnedPawns.Add(Pawn);
+    Pawn->SetActorLocation(FVector(S.CenterVox.X * VoxelSize, S.CenterVox.Y * VoxelSize, (S.GroundZ + 300) * VoxelSize),
+        false, nullptr, ETeleportType::TeleportPhysics);   // 30 m au-dessus : on ne tombe pas dans un toit
+    NotifyPawnTeleported();
 }
 
 static FAutoConsoleCommandWithWorldAndArgs GZonePlateauCommand(TEXT("Voxel.Zone.Plateau"),

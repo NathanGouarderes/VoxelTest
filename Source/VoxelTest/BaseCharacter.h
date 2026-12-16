@@ -13,6 +13,7 @@
 #include "../VoxelModule/Public/Components/UVoxelBodyComponent.h"
 #include "MeleeComponent.h"
 #include "../VoxelHydroModule/Public/UWaterCanonComponent.h"
+#include "Components/KiComponent.h"
 
 #include "BaseCharacter.generated.h"
 
@@ -54,6 +55,10 @@ public:
 	void OnFireKiWebLeft();
 	void OnReleaseKiWebLeft();
 	void OnReleaseKiWebRight();
+	void OnChargeKi();
+	void OnReleaseChargeKi();
+	/** Espace : lache la toile si on se balance, sinon saute. */
+	void OnJumpPressed();
 	void OnPunch();
 	void OnReel(const FInputActionValue& Value);
 	void OnWaterCanonPressed();
@@ -76,6 +81,10 @@ public:
 
 	UFUNCTION(Exec)
 	void GotoPeak();
+	UFUNCTION(Exec) 
+	void SettlementDebug(float RadiusMeters);
+	UFUNCTION(Exec) 
+	void SettlementGoto(int32 SiteIndex);
 
 
 
@@ -85,11 +94,14 @@ protected:
 	TObjectPtr<UKiWebComponent> WebComponent;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Magic|Water|Canon")
 	TObjectPtr<UWaterCanonComponent> WaterCanonComponent;
-
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Melee")
 	TObjectPtr<UMeleeComponent> MeleeComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Voxel")
 	TObjectPtr<UVoxelBodyComponent> VoxelBodyComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Voxel")
+	TObjectPtr<UKiComponent> KiComponent;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -98,6 +110,9 @@ protected:
 	TObjectPtr<UInputMappingContext> KiWebMappingContext;
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> MeleeMappingContext;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Ki")
+	TObjectPtr<UInputMappingContext> KiMappingContext;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> MagicMappingContext;
@@ -109,6 +124,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Ki")
+	TObjectPtr<UInputAction> ChargeKiActionAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Ki")
 	TObjectPtr<UInputAction> FireKiWebLeftArmAction;

@@ -427,6 +427,14 @@ uint32 ChunckGenWorker::Run()
 					}
 				}
 
+				// Rues des villes (option D, phase 3) : paves ou terre battue, par le meme canal que les chemins.
+				// HORS du cache : le plan peut etre publie apres la mise en cache de cette colonne. Sans risque de
+				// repetition : la fonction n'ecrit que les colonnes de rue, toujours avec la meme valeur.
+				if (Job.SettlementPlan.IsValid())
+				{
+					Job.SettlementPlan->FillStreetSurfaces(OX, OY, Step, SubSize, ColSurfaces.GetData());
+				}
+
 				// Bornes de la colonne : classent le chunk par rapport a la surface.
 				float MinH = TNumericLimits<float>::Max();
 				float MaxH = TNumericLimits<float>::Lowest();
@@ -464,7 +472,10 @@ uint32 ChunckGenWorker::Run()
 						}
 					}
 				}
-
+				if (Job.SettlementPlan.IsValid())
+				{
+					Job.SettlementPlan->ApplyToChunk(LocalVoxel, Job.Coord, Job.RenderLOD, ChunckSize);
+				}
 				// --- 2) Pinceaux, tries par Seq (le dernier gagne). ---
 				if (Job.BrushOps.Num() > 0)
 				{

@@ -6,6 +6,7 @@
 #include "FChunckDataStructure.h"
 #include "EChunkVariant.h"
 #include "../../VoxelModule/Public/Structs/FChunkEditLayer.h"
+#include "Settlement/FSettlementPlan.h"
 #include "../../VoxelModule/Public/Structs/FTerrainConfig.h"
 class AChunckManager;
 
@@ -26,6 +27,8 @@ struct FChunkGenJob
 	int32 ChunkSize = 32; // Valeur par défaut de sécurité
 	TMap<int32, FVoxelDataStructure> Edits;
 	TArray<FVoxelBrushOp> BrushOps;
+
+	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> SettlementPlan;
 
 	TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe> SharedFTerrainConfig;
 

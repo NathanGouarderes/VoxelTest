@@ -25,6 +25,11 @@
 #include "Structs/FVoxelBrushIndex.h"
 #include "Structs/FTerrainZoneJournal.h"
 #include "Structs/FRiverGenerator.h"
+#include "Settlement/FSettlementPlan.h"
+#include "Settlement/SettlementJournal.h"
+#include "Settlement/SettlementGrowth.h"
+#include "Persistence/WorldJournalSave.h"
+#include "Async/Future.h"
 #include "ChunckManager.generated.h"
 
 class ChunckGenWorker;
@@ -204,6 +209,14 @@ public:
 	void ProcessTransitionQueue();
 	bool UpdatePlayerChunkState();
 
+	bool SaveWorldJournals(bool bSynchronous);
+	void LogWorldSaveInfo() const;
+	FString GetWorldSavePath() const;
+	void LoadWorldJournals();      // fin de BeginPlay
+	void ShutdownWorldJournals();  // debut de EndPlay
+	void PublishBrushOpToNetJournal(const FVoxelBrushOp& Op);
+
+
 
 	bool IsChunkGuaranteedEmpty(const FIntVector& Coord) const;
 	bool IsChunkGuaranteedSolid(const FIntVector& Coord, const FColumnBounds& Bounds) const;
@@ -304,6 +317,14 @@ public:
 	TMap<FIntPoint, FColumnBounds> ColumnBoundsCache;
 	const TArray<FRiverTrace>& GetGeneratedRivers() const { return GeneratedRivers; }
 
+	void GenerateSettlements();
+	int32 ServerAddSettlementBuilding(FBuildingDesc Desc);   // phase 7 : point d'entree des PNJ
+	bool ServerUpdateSettlementBuilding(FBuildingDesc Desc);  // [PNJ] etape de chantier, surelevation
+	bool ServerRemoveSettlementBuilding(int32 BuildingId);
+	void OnSettlementEditReceived(const FSettlementEditEntry& Entry);
+	void SettlementDebug(float RadiusMeters);
+	void SettlementGoto(int32 SiteIndex);
+
 	/** Outils de debug des rivieres (definis dans ChunckManagerRivers.cpp). */
 	void DebugRiverProbe() const;
 	void DebugRiverTrace(bool bApply);
@@ -322,6 +343,42 @@ public:
 
 	UFUNCTION(Exec)
 	void GotoPeak();
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Villes")
+	bool bGenerateSettlements = false;
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Sauvegarde")
+	FString WorldSaveSlot = TEXT("World");
+
+	// Periode de la sauvegarde automatique, en secondes. 0 = seulement a l'arret et sur Voxel.Save.
+	UPROPERTY(EditAnywhere, Category = "Voxel | Sauvegarde", meta = (ClampMin = "0"))
+	float JournalAutosaveSeconds = 300.f;
+
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Villes")
+	FSettlementParams SettlementParams;
+
+	UPROPERTY(EditAnywhere, Category = "Voxel | Villes")
+	FSettlementMaterials SettlementMaterials;
+
+	// Immuable une fois publie : les workers le lisent sans verrou.
+	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> SettlementPlan;
+
+	UPROPERTY(Replicated)
+	FSettlementEditArray SettlementJournal;
+
+	// Somme du plan de BASE calculee par le serveur. Chaque client la compare a la sienne :
+	// un ecart = generation non deterministe (mur chez l'un, air chez l'autre).
+	UPROPERTY(ReplicatedUsing = OnRep_ServerSettlementChecksum)
+	uint32 ServerSettlementChecksum = 0;
+
+	UFUNCTION()
+	void OnRep_ServerSettlementChecksum();
+	void CheckSettlementChecksum() const;
+
+	// [PNJ] Croissance par les habitants. Phase 6 jouee dans GenerateSettlements (toutes machines),
+	// phase 7 avancee par USettlementGrowthSubsystem (serveur). Pas d'UPROPERTY : jamais replique, recalcule.
+	FSettlementGrowthSim SettlementGrowth;
 
 	// --- Eau des rivieres (rubans de surface) ---
 	UPROPERTY(EditAnywhere, Category = "Voxel | Rivieres")
@@ -388,6 +445,8 @@ public:
 	 */
 	void LoadWorldMapBlocking();
 	void TerrainInfo();                    // commande Terrain.Info
+	/** Identite du terrain de base pour les sauvegardes (Persistence/ChunckManagerPersistence.cpp). */
+	void GatherTerrainIdentity(FSavedTerrainIdentity& Out) const;
 	void TerrainBench(int32 Columns);      // commande Terrain.Bench
 
 	/** Amplification locale de la carte (relief sous 250 m, materiaux) : copiee dans TerrainConfig->MapDetail. */
@@ -483,6 +542,13 @@ public:
 	/** A appeler apres toute teleportation (transmission instantanee...) : le saut ne compte pas comme une vitesse. */
 	UFUNCTION(BlueprintCallable, Category = "Voxel | Clipmap")
 	void NotifyPawnTeleported();
+
+	/** En dessous de cette vitesse (m/s), la boite LOD0 n'est JAMAIS remplacee par un niveau grossier :
+	 *  marcher, courir, sprinter et se balancer a la toile de ki (SwingMaxSpeed = 60 m/s) gardent les voxels
+	 *  de 10 cm : sans eux, la toile ne touche plus le relief et le traverse. Seul le vol rapide degrade.
+	 *  Sans ce seuil, v_max(L1) tombait a 1-14 m/s (FPS bas, villes) et la simple marche passait en L3/L4. */
+	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.0"))
+	float ClipmapMinCoarsenSpeed = 60.0f;
 
 	/** On passe au niveau plus grossier des que v > v_max * cette marge. */
 	UPROPERTY(EditAnywhere, Category = "Voxel | Clipmap | Vitesse", meta = (ClampMin = "0.1", ClampMax = "1.0"))
@@ -1018,8 +1084,31 @@ int32 LastClusterBudget = 0;
 FOnBrushOpCommitted OnBrushOpCommitted;
 
 private:
+	void FlushPendingSettlementEdits();
+	void ApplySettlementEdit(const FSettlementEditEntry& Entry);
+	void RegenerateVoxelBox(const FIntVector& MinVox, const FIntVector& MaxVox);
 	void FlushReplicatedBrushOps();	//CIENT : Applique dans l'ordre des Seq ce qui est prêt et est appélé chaque Tick
+	void ApplyLoadedSettlements(const FSavedSettlementBlock& Block, const FString& LoadedPath);
+	void ApplyPendingVoxelJournal();
+	void GatherWorldJournals(FWorldJournalSaveData& Out);
+	void StartJournalAutosave();
+	void AutosaveWorldJournals();
+
+	TUniquePtr<FWorldJournalSaveData> PendingVoxelJournal;   // voxels lus, en attente de VoxelWorld
+	TUniquePtr<FSavedSettlementBlock> PendingSettlementSave; // villes lues, en attente du plan de base (GenerateSettlements)
+	FString LoadedSavePath;                                  // fichier reellement lu (principal ou .bak)
+	void ApplyPendingSettlementSave();                       // fin de GenerateSettlements (serveur)
+	TFuture<bool> JournalSaveFuture;                         // ecriture en tache de fond en cours
+	FTimerHandle JournalAutosaveTimer;
+	uint32 SettlementBaselineChecksum = 0;   // somme du plan de villes AVANT la phase 7
+	uint32 LastSavedBodyCrc = 0;             // pour sauter une sauvegarde identique
+	uint32 InFlightBodyCrc = 0;
+	bool bJournalLoadDone = false;           // aucune sauvegarde avant la fin du chargement
+	bool bJournalSaveBlocked = false;        // fichier illisible au demarrage : on n'ecrase rien
 	TMap<int32, FVoxelBrushOp> PendingReplicatedOps; //CLIENT : Opérations reçues mais pas encore appliquées
 	int32 NextSeqToApply = 0; //Client Prochaine Seq à appliquer. DOIT valoir la vaneul initiale de NextBrushSeq sur le serveur donc si dans le header de FVoxelBrushOp NextBrushSeq = 0 ici NextSeqToApply = 0;
+	int32 NextSettlementSeq = 1;
+	int32 NextSettlementApplySeq = 1;
+	TMap<int32, FSettlementEditEntry> PendingSettlementEdits;
 };
 

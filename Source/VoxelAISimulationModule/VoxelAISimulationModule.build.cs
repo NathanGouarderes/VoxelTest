@@ -10,6 +10,7 @@ public class VoxelAISimulationModule : ModuleRules
             new string[]
             {
                 "Core",                  // ← OBLIGATOIRE pour Misc/PlatformMisc.h
+                "Json",                  // lecture du catalogue (Content/SimCatalog/*.json). Pas d'Engine : le module reste hors moteur.
             }
         );
 

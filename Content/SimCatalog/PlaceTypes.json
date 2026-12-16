@@ -1,0 +1,10 @@
+[
+	{ "Name": "Barracks", "Capacity": 10, "Equipment": [],                                                "Activities": ["Activite.Garde"] },
+	{ "Name": "Farm",     "Capacity": 10, "Equipment": ["Equipement.Champ", "Equipement.Four"],           "Activities": ["Activite.Travailler"] },
+	{ "Name": "Forge",    "Capacity": 3,  "Equipment": ["Equipement.Enclume", "Equipement.Foyer"],        "Activities": ["Activite.Travailler"] },
+	{ "Name": "House",    "Capacity": 0,  "Equipment": [],                                                "Activities": ["Activite.Dormir", "Activite.Manger"] },
+	{ "Name": "Market",   "Capacity": 20, "Equipment": [],                                                "Activities": ["Activite.Commercer"] },
+	{ "Name": "Mine",     "Capacity": 8,  "Equipment": ["Equipement.Filon"],                              "Activities": ["Activite.Travailler"] },
+	{ "Name": "Tavern",   "Capacity": 12, "Equipment": ["Equipement.Cuve"],                               "Activities": ["Activite.Travailler", "Activite.Detente"] },
+	{ "Name": "WoodCamp", "Capacity": 8,  "Equipment": ["Equipement.Foret", "Equipement.Charbonniere"],   "Activities": ["Activite.Travailler"] }
+]

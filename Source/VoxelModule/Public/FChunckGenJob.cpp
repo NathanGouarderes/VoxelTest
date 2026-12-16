@@ -7,5 +7,6 @@ FChunkGenJob::FChunkGenJob(FIntVector InCoord, EChunkVariant InVariant, AChunckM
     if (Manager)
     {
         ChunkSize = Manager->ChunkSize;
+        SettlementPlan = Manager->SettlementPlan;
     }
 }

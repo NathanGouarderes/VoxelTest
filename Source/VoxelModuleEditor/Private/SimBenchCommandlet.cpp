@@ -1,0 +1,169 @@
+#include "SimBenchCommandlet.h"
+
+#include "Catalog/SimCatalog.h"
+#include "Sim/SimWorld.h"
+#include "Sim/SimDailyLife.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSimBench, Log, All);
+
+USimBenchCommandlet::USimBenchCommandlet()
+{
+	IsClient = false;
+	IsServer = false;
+	IsEditor = true;           // les plugins editeur (StateTree...) exigent GEditor ; on ne charge aucune map de toute facon
+	LogToConsole = true;
+}
+
+namespace
+{
+	bool SimBenchWrite(const FString& Path, const FString& Text)
+	{
+		if (!FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogSimBench, Error, TEXT("Ecriture impossible : %s"), *Path);
+			return false;
+		}
+		return true;
+	}
+
+	FString SimBenchJournalLine(const FSimWorld& World, const FSimActionLogEntry& E)
+	{
+		const FString Recipe = (E.Recipe.IsValid() && World.Catalog.IsValid()) ? World.Catalog->Recipe(E.Recipe).Id.ToString() : FString();
+		// Des DONNEES, une ligne par evenement : minute;type;activite;pnj;lieu;recette;detail
+		return FString::Printf(TEXT("%lld;%s;%s;%u;%u;%s;%d\n"), E.Time, E.Kind == ESimLogKind::Start ? TEXT("debut") : TEXT("fin"),
+			ActivityName(E.Activity), E.Npc.Value, E.Location.Value, *Recipe, E.Detail);
+	}
+}
+
+int32 USimBenchCommandlet::Main(const FString& Params)
+{
+	// --- Arguments ---
+	uint64 Seed = 1;
+	int32 Days = 365;
+	int32 Households = 20;     // environ 100 habitants
+	FString OutDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SimBench"));
+	FParse::Value(*Params, TEXT("seed="), Seed);
+	FParse::Value(*Params, TEXT("days="), Days);
+	FParse::Value(*Params, TEXT("households="), Households);
+	FParse::Value(*Params, TEXT("out="), OutDir);
+	const bool bUtility = FParse::Param(*Params, TEXT("utility"));
+	const bool bJournal = !FParse::Param(*Params, TEXT("nojournal"));
+
+	// --- 0.3 : compiler le catalogue, loguer effectifs et duree ---
+	FSimCatalogSource Source;
+	TArray<FString> Errors, Warnings;
+	const double CatalogStart = FPlatformTime::Seconds();
+	if (!LoadSimCatalogSource(GetDefaultSimCatalogDirectory(), Source, Errors))
+	{
+		for (const FString& E : Errors) { UE_LOG(LogSimBench, Error, TEXT("%s"), *E); }
+		return 1;
+	}
+	TSharedPtr<FSimCatalog> Catalog = MakeShared<FSimCatalog>();
+	const bool bCatalogOk = CompileSimCatalog(Source, *Catalog, Errors, Warnings);
+	for (const FString& W : Warnings) { UE_LOG(LogSimBench, Warning, TEXT("%s"), *W); }
+	if (!bCatalogOk)
+	{
+		for (const FString& E : Errors) { UE_LOG(LogSimBench, Error, TEXT("%s"), *E); }
+		return 1;                                              // le .bat le detecte
+	}
+	UE_LOG(LogSimBench, Display, TEXT("Catalogue : %s, compile en %.2f ms"), *Catalog->Describe(), (FPlatformTime::Seconds() - CatalogStart) * 1000.0);
+
+	// --- Le village ---
+	FPopulationGenParams P;
+	P.WorldSeed = Seed;
+	P.TownId = 1;
+	P.Culture.Value = 1;
+	P.Now = 1000 * SimTime::Year;
+	FSimWorldConfig Config;
+	Config.Catalog = Catalog;
+	Config.DailyLife.bUseUtility = bUtility;
+
+	FSimWorld World;
+	const double CreateStart = FPlatformTime::Seconds();
+	CreateSimWorld(World, P, FSimRules(), (uint32)FMath::Max(1, Households), Config);
+	EnableDailyLife(World);
+	World.bRecordActionLog = bJournal;
+	const double CreateSeconds = FPlatformTime::Seconds() - CreateStart;
+
+	int32 Alive = 0;
+	for (const FNpcRecord& R : World.Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
+	// 0.4, etape 8 : le cout d'un personnage, reserves comprises.
+	const SIZE_T PopulationBytes = World.Population.GetAllocatedSize();
+	UE_LOG(LogSimBench, Display, TEXT("Graine %llu : %d habitants vivants, sizeof(FNpcRecord) = %d octets, tableau %llu octets (%.0f par personnage)"),
+		Seed, Alive, (int32)sizeof(FNpcRecord), (uint64)PopulationBytes, Alive > 0 ? double(PopulationBytes) / Alive : 0.0);
+
+	const FString SeedDir = FPaths::Combine(OutDir, FString::Printf(TEXT("seed_%llu"), Seed));
+	IFileManager::Get().MakeDirectory(*FPaths::Combine(SeedDir, TEXT("journal")), /*Tree*/ true);
+
+	FString Summary = DailySummaryCsvHeader(World) + TEXT("\n");
+	FString Fingerprints;
+	FString Journal;
+	int64 JournalBytes = 0;
+	int32 JournalMonth = 0;
+	double SimSeconds = 0.0;
+	ResetDailyStats(World);
+
+	for (int32 Day = 1; Day <= Days; ++Day)
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(SimBench_Day);
+		const double DayStart = FPlatformTime::Seconds();
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(SimBench_Advance);
+			AdvanceSimTo(World, World.Now + SimTime::Day);
+		}
+		SimSeconds += FPlatformTime::Seconds() - DayStart;
+
+		// 0.7, etape 3 : les invariants, chaque jour. Arret au premier manquement.
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(SimBench_Invariants);
+			FString Error;
+			if (!CheckSimInvariants(World, Error))
+			{
+				UE_LOG(LogSimBench, Error, TEXT("Graine %llu, jour %d : invariant viole : %s"), Seed, Day, *Error);
+				SimBenchWrite(FPaths::Combine(SeedDir, TEXT("summary.csv")), Summary);
+				SimBenchWrite(FPaths::Combine(SeedDir, TEXT("fingerprints.txt")), Fingerprints);
+				return 2;
+			}
+		}
+		// 0.6 : empreinte quotidienne et resume CSV.
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(SimBench_Fingerprint);
+			Fingerprints += FString::Printf(TEXT("%d;%016llx\n"), Day, ComputeSimWorldFingerprint(World));
+		}
+		Summary += DailySummaryCsvRow(World, Day) + TEXT("\n");
+		ResetDailyStats(World);
+
+		// Journal integral : un fichier par mois de jeu (30 jours).
+		if (bJournal)
+		{
+			for (const FSimActionLogEntry& E : World.ActionLog) { Journal += SimBenchJournalLine(World, E); }
+			World.ActionLog.Reset();
+			if (Day % 30 == 0 || Day == Days)
+			{
+				const FTCHARToUTF8 Utf8(*Journal);
+				JournalBytes += Utf8.Length();
+				SimBenchWrite(FPaths::Combine(SeedDir, TEXT("journal"), FString::Printf(TEXT("mois_%02d.csv"), JournalMonth++)), Journal);
+				Journal.Reset();
+			}
+		}
+	}
+
+	const double DaysPerSecond = SimSeconds > 0.0 ? Days / SimSeconds : 0.0;
+	const FString Timings = FString::Printf(
+		TEXT("graine;%llu\njours;%d\nhabitants_depart;%d\ncreation_s;%.3f\nsimulation_s;%.3f\njours_par_seconde;%.1f\njournal_octets_par_jour;%.0f\nutilite;%d\n"),
+		Seed, Days, Alive, CreateSeconds, SimSeconds, DaysPerSecond, Days > 0 ? double(JournalBytes) / Days : 0.0, bUtility ? 1 : 0);
+
+	bool bWritten = true;
+	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("summary.csv")), Summary);
+	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("fingerprints.txt")), Fingerprints);
+	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("timings.txt")), Timings);
+
+	UE_LOG(LogSimBench, Display, TEXT("Graine %llu : %d jours en %.2f s (%.1f jours de jeu par seconde), resultats dans %s"),
+		Seed, Days, SimSeconds, DaysPerSecond, *SeedDir);
+	return bWritten ? 0 : 3;
+}

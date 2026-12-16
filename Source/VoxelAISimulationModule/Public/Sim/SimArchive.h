@@ -20,4 +20,20 @@ namespace SimArchive
 			Value = static_cast<TEnum>(Raw);
 		}
 	}
+
+	// FName <-> texte. Une archive "brute" (fichier) ne sait pas toujours ecrire un FName :
+	// on ecrit donc sa chaine, lisible par toutes les archives et stable d'une execution a l'autre.
+	inline void SerializeName(FArchive& Ar, FName& Name)
+	{
+		FString Text;
+		if (Ar.IsSaving() && !Name.IsNone())
+		{
+			Text = Name.ToString();                                  // None = chaine vide
+		}
+		Ar << Text;
+		if (Ar.IsLoading())
+		{
+			Name = Text.IsEmpty() ? FName() : FName(*Text);
+		}
+	}
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "FTerrainGenerator.h"
+#include "Settlement/FSettlementPlan.h"
 #include "FVoxelBrushIndex.h"
 
 struct FColumnBounds
@@ -39,6 +40,7 @@ struct FDesiredRequest
 
 	/** Zones d'influence changees depuis le calcul precedent : colonnes du cache a recalculer (voxels XY). */
 	TArray<FTerrainZoneRect> PurgeColumnRects;
+	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> SettlementPlan;
 };
 struct FDesiredResult
 {

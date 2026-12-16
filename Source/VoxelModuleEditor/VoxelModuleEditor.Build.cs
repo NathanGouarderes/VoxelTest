@@ -4,6 +4,8 @@
 	     {
 	          public VoxelModuleEditor(ReadOnlyTargetRules Target) : base(Target)
 	          {
-	                PrivateDependencyModuleNames.AddRange(new string[] {"Core", "CoreUObject", "Engine", "ToolMenus", "VoxelModule", "Slate", "SlateCore", "ContentBrowser", "MeshDescription", "SkeletalMeshDescription", "AssetRegistry", "GeometryCore"});
+	                PrivateDependencyModuleNames.AddRange(new string[] {"Core", "CoreUObject", "Engine", "ToolMenus", "VoxelModule", "Slate", "SlateCore", "ContentBrowser", "MeshDescription", "SkeletalMeshDescription", "AssetRegistry", "GeometryCore",
+	                    "VoxelAISimulationModule"   // banc d'essai de la simulation (USimBenchCommandlet)
+	                });
 	          }
 	     }

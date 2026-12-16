@@ -2,6 +2,7 @@
 #include "Sim/SimSocial.h"
 #include "Sim/SimPlaces.h"
 #include "Random/SimSeed.h"
+#include "Sim/SimArchive.h"
 #include "Serialization/CustomVersion.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimWorld, Log, All);
@@ -22,6 +23,7 @@ namespace
 		SimWorldInitial = 0,
 		SimWorldSocial = 1,                                   // + Opinions, Memories
 		SimWorldPlaces = 2,                                   // + Locations
+		SimWorldDailyLife = 3,                                // + vie quotidienne, joueurs, types de lieux, stocks, compteurs
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -134,6 +136,9 @@ namespace
 		R->State.bAlive = false;
 		R->State.DeathTime = W.Now;
 		// Spouse INCHANGE : c'est l'historique. Ses evenements futurs s'annuleront tout seuls.
+		R = nullptr;
+		LeaveDailyLife(W, E.Primary);                             // libere sa place a la forge, efface son activite
+		R = W.FindNpc(E.Primary);
 
 		// On copie les Id : la suite n'utilise plus R (plus de pointeur garde a travers des appels).
 		const FNpcId DeadId = E.Primary;
@@ -184,7 +189,7 @@ namespace
 	void ExecuteMarriageAttempt(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
 	{
 		FNpcRecord* Seeker = W.FindNpc(E.Primary);
-		if (!Seeker || !Seeker->State.bAlive || HasLivingSpouse(W, *Seeker))
+		if (!Seeker || !Seeker->State.bAlive || Seeker->Identity.Kind != ENpcKind::Npc || HasLivingSpouse(W, *Seeker))
 		{
 			return;                                                // mort ou deja marie : caduc
 		}
@@ -200,6 +205,7 @@ namespace
 		{
 			const FNpcRecord& C = W.Population[i];
 			if (!C.State.bAlive || C.Identity.Sex != WantedSex) continue;
+			if (C.Identity.Kind != ENpcKind::Npc) continue;       // un personnage joueur n'est pas marie par la simulation
 			const int32 Age = AgeYearsAt(C, W.Now);
 			if (Age < W.Rules.MinMarriageAgeYears || Age > W.Rules.MaxMarriageAgeYears) continue;
 			if (HasLivingSpouse(W, C)) continue;
@@ -292,6 +298,14 @@ namespace
 		const FSocialRules& S = W.Social;
 		AddMemory(W, MotherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
 		AddMemory(W, FatherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
+
+		// Vie quotidienne allumee : le nouveau-ne recoit sa premiere activite. Flux derive de SON Id :
+		// il ne consomme aucun tirage du flux Rng de l'evenement.
+		if (W.bDailyLifeEnabled)
+		{
+			FSimRandom DailyRng(SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::DailyLifeStart), Id.Value));
+			StartNextActivity(W, Id, DailyRng);
+		}
 	}
 
 	// Menage annuel : retire ce qui ne sert plus, met a jour les metiers, se reprogramme.
@@ -351,6 +365,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Town = Config.Town;
 	World.Jobs = Config.Jobs;
 	World.DailyLife = Config.DailyLife;
+	World.Catalog = Config.Catalog;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 
@@ -365,6 +380,18 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	{
 		FSimRandom JobRng(SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::JobAssignment), 0));
 		AssignJobs(World, JobRng);
+	}
+
+	// Economie (si un catalogue est fourni) : indices resolus, puis stocks de depart et compteurs.
+	RebuildDailyLifeDerived(World);
+	if (World.Catalog.IsValid())
+	{
+		World.CatalogFingerprint = World.Catalog->Fingerprint;
+		SeedInitialStocks(World);
+	}
+	for (const FNpcRecord& R : World.Population)
+	{
+		World.InitialMoneyTotal += R.State.Money;                  // reference de l'invariant "argent constant"
 	}
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
@@ -422,6 +449,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::MarriageAttempt: ExecuteMarriageAttempt(World, Event, Rng); break;
 		case ESimEventType::Birth:           ExecuteBirth(World, Event, Rng);           break;
 		case ESimEventType::Housekeeping:    ExecuteHousekeeping(World, Rng);           break;
+		case ESimEventType::ActivityEnd:     ExecuteActivityEnd(World, Event, Rng);     break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -491,12 +519,62 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Locations.Empty();
 	}
 
+	// --- Version 3 : vie quotidienne, joueurs, economie ---
+	if (Version >= SimWorldDailyLife)
+	{
+		Ar << World.bDailyLifeEnabled;
+		Ar << World.NextPlayerHousehold;
+		Ar << World.NextPlayerMember;
+		Ar << World.PlayerCharacters;
+		for (FSimLocation& Location : World.Locations)            // le nombre de lieux est deja connu (v2)
+		{
+			SimArchive::SerializeName(Ar, Location.PlaceType);
+			Ar << Location.Stock;
+		}
+		Ar << World.Ledger;
+		Ar << World.InitialMoneyTotal;
+		Ar << World.CatalogFingerprint;
+		Ar << World.bStocksSeeded;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.bDailyLifeEnabled = false;
+		World.NextPlayerHousehold = NpcIdLayout::MaxHouseholds - 1;
+		World.NextPlayerMember = 0;
+		World.PlayerCharacters.Empty();
+		World.Ledger.Empty();
+		World.InitialMoneyTotal = 0;
+		World.CatalogFingerprint = 0;
+		World.bStocksSeeded = false;
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
 		if (Version < SimWorldPlaces)
 		{
 			BuildPlaces(World);                                    // ancienne sauvegarde : maisons reconstruites
+		}
+		if (Version < SimWorldDailyLife)
+		{
+			// Ancienne sauvegarde : types de lieux deduits (maisons, metier du lieu de travail), argent de reference.
+			for (FSimLocation& Location : World.Locations)
+			{
+				const FSimJobDef* Job = FindJob(World, Location.Job);
+				Location.PlaceType = (Location.Kind == ELocationKind::House) ? FName(TEXT("House")) : (Job ? Job->PlaceType : FName());
+			}
+			for (const FNpcRecord& R : World.Population)
+			{
+				World.InitialMoneyTotal += R.State.Money;
+			}
+		}
+		RebuildPlayerIndex(World);
+		RebuildDailyLifeDerived(World);
+		// Le catalogue a-t-il change depuis la sauvegarde ? (tuto 0.6, etape 6 : un avertissement clair suffit pour l'instant)
+		if (World.Catalog.IsValid() && World.CatalogFingerprint != 0 && World.CatalogFingerprint != World.Catalog->Fingerprint)
+		{
+			UE_LOG(LogSimWorld, Warning, TEXT("Sauvegarde faite avec un AUTRE catalogue (empreinte %016llx, actuel %016llx) : recettes et quantites peuvent differer"),
+				World.CatalogFingerprint, World.Catalog->Fingerprint);
 		}
 		RebuildSocialIndex(World);
 		if (Version < SimWorldSocial)

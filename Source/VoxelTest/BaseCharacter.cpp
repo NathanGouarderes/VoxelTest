@@ -13,6 +13,8 @@
 #include "../VoxelModule/Public/DebugMacro.h"
 #include "InputActionValue.h"
 #include "../VoxelHydroModule/Public/UWaterCanonComponent.h"
+#include "EngineUtils.h"
+#include "ChunckManager.h"
 
 // Sets default values
 ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer.SetDefaultSubobjectClass<UKiCharacterMovement>(
@@ -29,6 +31,7 @@ ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer) : Su
 	WebComponent = CreateDefaultSubobject<UKiWebComponent>(TEXT("KiWebComponent"));
 	MeleeComponent = CreateDefaultSubobject<UMeleeComponent>(TEXT("MeleeComponent"));
 	VoxelBodyComponent = CreateDefaultSubobject<UVoxelBodyComponent>(TEXT("VoxelBodyComponent"));
+	KiComponent = CreateDefaultSubobject<UKiComponent>(TEXT("KiComponent"));
 	WaterCanonComponent = CreateDefaultSubobject<UWaterCanonComponent>(TEXT("WaterCanonComponent"));
 }
 
@@ -50,7 +53,7 @@ void ABaseCharacter::BeginPlay()
 	}
 
 	auto* SubSystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
-	if (!SubSystem || !DefaultMappingContext || !KiWebMappingContext || !MeleeMappingContext || !MagicMappingContext)
+	if (!SubSystem || !DefaultMappingContext || !KiWebMappingContext || !MeleeMappingContext || !MagicMappingContext || !KiMappingContext)
 	{
 		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::BeginPlay() --> Subsystem ou IMC manquant"));
 		return;
@@ -60,6 +63,8 @@ void ABaseCharacter::BeginPlay()
 	SubSystem->AddMappingContext(KiWebMappingContext, 0);
 	SubSystem->AddMappingContext(MeleeMappingContext, 1);
 	SubSystem->AddMappingContext(MagicMappingContext, 1);
+	SubSystem->AddMappingContext(KiMappingContext, 1);
+
 
 }
 
@@ -105,7 +110,8 @@ void ABaseCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 	if (LookAction) EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &ABaseCharacter::Look);
 	if (JumpAction)
 	{
-		EIC->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
+		// Started : saute, ou lache la toile pendant un balancement.
+		EIC->BindAction(JumpAction, ETriggerEvent::Started, this, &ABaseCharacter::OnJumpPressed);
 		EIC->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
 	}
 	else
@@ -131,17 +137,26 @@ void ABaseCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::SetupPlayerInputComponent --> WaterCanonComponent ou  MeleeComponent non assignee dans le Blueprint"));
 	}
 
+	if (KiComponent)
+	{
+		EIC->BindAction(ChargeKiActionAction, ETriggerEvent::Started, this, &ABaseCharacter::OnChargeKi);
+		EIC->BindAction(ChargeKiActionAction, ETriggerEvent::Completed, this, &ABaseCharacter::OnReleaseChargeKi);
+		EIC->BindAction(ChargeKiActionAction, ETriggerEvent::Canceled, this, &ABaseCharacter::OnReleaseChargeKi);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Error, TEXT("ABaseCharacter::SetupPlayerInputComponent --> WaterCanonComponent ou  MeleeComponent non assignee dans le Blueprint"));
+	}
+
+	// Clic = tirer. Deuxieme clic avec une toile accrochee = le bout tenu part la ou l'on vise (toile A -> B).
+	// On ne lie PLUS Completed / Canceled : relacher le bouton ne lache pas la toile (c'est Espace qui lache).
 	if (FireKiWebLeftArmAction)
 	{
 		EIC->BindAction(FireKiWebLeftArmAction, ETriggerEvent::Started, this, &ABaseCharacter::OnFireKiWebLeft);
-		EIC->BindAction(FireKiWebLeftArmAction, ETriggerEvent::Completed, this, &ABaseCharacter::OnReleaseKiWebLeft);
-		EIC->BindAction(FireKiWebLeftArmAction, ETriggerEvent::Canceled, this, &ABaseCharacter::OnReleaseKiWebLeft);
 	}
 	if (FireKiWebRightArmAction)
 	{
 		EIC->BindAction(FireKiWebRightArmAction, ETriggerEvent::Started, this, &ABaseCharacter::OnFireKiWebRight);
-		EIC->BindAction(FireKiWebRightArmAction, ETriggerEvent::Completed, this, &ABaseCharacter::OnReleaseKiWebRight);
-		EIC->BindAction(FireKiWebRightArmAction, ETriggerEvent::Canceled, this, &ABaseCharacter::OnReleaseKiWebRight);
 	}
 	if (ReelAction)
 	{
@@ -161,10 +176,9 @@ void ABaseCharacter::OnFireKiWeb(EKiArm Arm)
 	Controller->GetPlayerViewPoint(ViewLoc, ViewRot);
 	const FVector AimDir = ViewRot.Vector();   // deja normalise
 
-	// On part du poignet, mais on vise la ou regarde la camera.
-	const FVector Origin = WebComponent->GetWristLocation(Arm);
-
-	if (!WebComponent->FireWeb(Arm, Origin, AimDir))
+	// La VISEE part de la camera : le point touche est celui sous le reticule.
+	// La toile, elle, part toujours du poignet (FireWeb place le bout tenu sur la main).
+	if (!WebComponent->FireWeb(Arm, ViewLoc, AimDir))
 	{
 		NathanDebug(TEXT("Tir de toile %d impossible"), static_cast<int32>(Arm));
 	}
@@ -176,6 +190,18 @@ void ABaseCharacter::OnReleaseKiWeb(EKiArm Arm)
 	{
 		WebComponent->ReleaseWeb(Arm);
 	}
+}
+
+void ABaseCharacter::OnJumpPressed()
+{
+	UKiCharacterMovement* KiMove = GetKiMovement();
+	if (KiMove && KiMove->IsSwinging())
+	{
+		// Lacher en plein balancement : impulsion vers l'avant et vers le haut, les toiles restent accrochees.
+		KiMove->ReleaseSwing();
+		return;
+	}
+	Jump();
 }
 
 void ABaseCharacter::Move(const FInputActionValue& Value)
@@ -250,6 +276,16 @@ void ABaseCharacter::OnReleaseKiWebRight()
 void ABaseCharacter::OnPunch()
 {
 	MeleeComponent->PunchRight();
+}
+
+void ABaseCharacter::OnChargeKi()
+{
+	KiComponent->StartChargingKi();
+}
+
+void ABaseCharacter::OnReleaseChargeKi()
+{
+	KiComponent->StopChargingKi();
 }
 
 
@@ -377,4 +413,22 @@ void ABaseCharacter::OnWaterCanonPressed()
 void ABaseCharacter::OnWaterCanonReleased()
 {
 	if (WaterCanonComponent) { WaterCanonComponent->RequestStopFiring(); }
+}
+
+void ABaseCharacter::SettlementDebug(float RadiusMeters)
+{
+	for (TActorIterator<AChunckManager> It(GetWorld()); It; ++It)
+	{
+		It->SettlementDebug(RadiusMeters);
+		return;
+	}
+}
+
+void ABaseCharacter::SettlementGoto(int32 SiteIndex)
+{
+	for (TActorIterator<AChunckManager> It(GetWorld()); It; ++It)
+	{
+		It->SettlementGoto(SiteIndex);
+		return;
+	}
 }

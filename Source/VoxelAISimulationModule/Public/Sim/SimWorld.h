@@ -29,6 +29,9 @@ struct FSimWorldConfig
 	FSimTownLayout     Town;
 	TArray<FSimJobDef> Jobs = MakeDefaultJobs();
 	FDailyLifeRules    DailyLife;
+	// Catalogue compile (LoadDefaultSimCatalog). Nul = pas d'economie : ni stocks ni recettes,
+	// la vie quotidienne se limite a manger/dormir/attendre (c'est le cas des anciens tests).
+	TSharedPtr<const FSimCatalog> Catalog;
 };
 
 struct FSimWorld
@@ -40,6 +43,7 @@ struct FSimWorld
 	FSimTownLayout       Town;
 	TArray<FSimJobDef>   Jobs = MakeDefaultJobs();
 	FDailyLifeRules      DailyLife;
+	TSharedPtr<const FSimCatalog> Catalog;   // fige, partage : a reinjecter AVANT un chargement, comme le reste
 
 	// ---------- Etat : sauvegarde ----------
 	uint64   WorldSeed = 0;
@@ -58,6 +62,10 @@ struct FSimWorld
 	TArray<FMemoryEntry>         Memories;          // souvenirs, tous proprietaires confondus
 	TArray<FSimLocation>         Locations;         // maisons et lieux de travail ; Id = position + 1
 	TArray<FPlayerCharacterLink> PlayerCharacters;  // UUID de personnage -> dossier
+	TArray<FSimGoodLedger>       Ledger;            // conservation : un compteur par marchandise (par NOM)
+	int64    InitialMoneyTotal = 0;                 // argent total au depart : sans marche, il ne bouge pas
+	uint64   CatalogFingerprint = 0;                // empreinte du catalogue a la creation (compare au chargement)
+	bool     bStocksSeeded = false;                 // stocks de depart deja poses
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -65,6 +73,18 @@ struct FSimWorld
 	TMap<uint32, TArray<int32>>  MemoriesByOwner;   // Id -> positions dans Memories
 	TMap<uint32, TArray<uint32>> ChildrenByParent;  // Id d'un parent -> Id de ses enfants
 	TMap<FGuid, int32>           PlayerLinkByGuid;  // UUID -> position dans PlayerCharacters
+	TArray<int32>                LedgerByGood;      // indice de marchandise -> position dans Ledger
+	FGoodIndex                   FoodGood;          // "Pain" resolu une fois : on ne cherche jamais un nom pendant le tick
+	FGoodIndex                   DrinkGood;         // "Biere"
+	FLocationId                  RelaxLocation;     // la taverne (premier lieu de type "Tavern")
+
+	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
+	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
+	int32                        DailyRecipes = 0;  // recettes terminees aujourd'hui
+	bool                         bRecordActionLog = false;
+	TArray<FSimActionLogEntry>   ActionLog;         // vide par le banc d'essai
+	bool                         bRecordDecisions = false;
+	TArray<FString>              DecisionLog;       // phase B : pourquoi tel choix (scores), pour le debug
 
 	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
 	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;

@@ -38,6 +38,11 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Voxel")
 	TObjectPtr<UStaticMesh> MeshCube;
+
+	// Change l'asset de corps AVANT BeginPlay (spawn differe d'un PNJ, notification reseau d'un archetype).
+	// BeginPlay lit Body une seule fois : apres, le changement est REFUSE (log + false).
+	// Appeler deux fois avec le meme asset ne fait rien de plus : renvoie true.
+	bool SetBody(UVoxelBodyAsset* NewBody);
 	UPROPERTY(Replicated)
 	FVoxelBodyEditJournal VoxelBodyJournalEdit;
 	int32 NexBodySeq = 0;

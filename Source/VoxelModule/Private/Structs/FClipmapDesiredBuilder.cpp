@@ -1,5 +1,6 @@
 #include "../../Public/Structs/FClipmapDesiredBuilder.h"
 #include "Async/ParallelFor.h"
+#include "../../Public/Structs/FClipmapChunkGen.h"   // FClipmapChunkJob::MaxSettlementLevel
 
 namespace
 {
@@ -38,6 +39,30 @@ namespace
             Max[Axis] = (K[Axis] * CS + CS) * Step;
         }
         return Req.BrushIndex->AnyInBox(Min, Max, bAdditiveOnly);
+    }
+
+    /** Un batiment touche-t-il la boite PADDEE du chunk C du niveau L ? (meme boite que le job) */
+    bool ClipLevelChunkHasBuilding(const FClipmapDesiredRequest& Req, int32 Level, const FIntVector& C)
+    {
+        if (!Req.SettlementPlan.IsValid() || Level > FClipmapChunkJob::MaxSettlementLevel)
+        {
+            return false;
+        }
+        const int64 Step = (int64)1 << Level;
+        const int64 CS = Req.ChunkSize;
+        const int64 K[3] = { C.X, C.Y, C.Z };
+        int64 Min[3], Max[3];
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Min[Axis] = (K[Axis] * CS - 1) * Step;
+            Max[Axis] = (K[Axis] * CS + CS) * Step;
+            if (Min[Axis] < (int64)MIN_int32 || Max[Axis] > (int64)MAX_int32)
+            {
+                return false;
+            }
+        }
+        return Req.SettlementPlan->IntersectsBox(FIntVector((int32)Min[0], (int32)Min[1], (int32)Min[2]),
+            FIntVector((int32)Max[0], (int32)Max[1], (int32)Max[2]));
     }
 }
 
@@ -252,7 +277,8 @@ void FClipmapDesiredBuilder::Build(const FClipmapDesiredRequest& Req, FClipmapDe
             {
                 // Pinceau sur la boite PADDEE du chunk (celle des jobs) : un cratere dans du plein garanti
                 // doit etre vu, une construction dans de l'air garanti aussi. Creuser de l'air : rien a voir.
-                if (ClipLevelChunkHasBrush(Req, Level, C, /*bAdditiveOnly*/ bAir))
+                if (ClipLevelChunkHasBrush(Req, Level, C, /*bAdditiveOnly*/ bAir)
+                    || (bAir && ClipLevelChunkHasBuilding(Req, Level, C)))   // toit, tour au-dessus du relief
                 {
                     Kept.Add(C);
                     NonEmpty.Add(FIntPoint(C.X, C.Y));

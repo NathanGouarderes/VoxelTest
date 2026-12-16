@@ -1,28 +1,24 @@
-﻿using System.IO;
-using UnrealBuildTool;
+﻿using UnrealBuildTool;
 
+// Module des PNJ INCARNES : le pawn, son controleur, sa creation par le serveur.
+// Regle des dependances (tuto "Faire marcher un PNJ", phase 1) :
+//  - il connait VoxelModule (sol voxel, corps voxel) et la simulation (identite des PNJ) ;
+//  - il ne connait JAMAIS VoxelTest ni VoxelRenderer. C'est VoxelTest qui depend de lui.
 public class VoxelAIModule : ModuleRules
 {
     public VoxelAIModule(ReadOnlyTargetRules Target) : base(Target)
     {
-        // Modules dont tu as besoin
-        PrivateDependencyModuleNames.AddRange(
-            new string[]
-            {
-                "Core",                  // ← OBLIGATOIRE pour Misc/PlatformMisc.h
-                "CoreUObject",
-                "Engine"
-            }
-        );
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-        string FastNoiseLite = Path.Combine(ModuleDirectory, "../ThirdParty/FastNoiseLite");
-        PublicIncludePaths.Add(FastNoiseLite);
-
-        // Si ton module doit exposer des API à l’extérieur :
+        // PUBLIQUES : leurs headers sont inclus par NOS headers publics.
+        // Exemple : VoxelAIController.h inclut AIController.h (AIModule), PNJBase.h inclut Character.h (Engine).
         PublicDependencyModuleNames.AddRange(
-            new string[] { "Core", "CoreUObject", "Engine", "NavigationSystem", "GameplayTasks" }
+            new string[] { "Core", "CoreUObject", "Engine", "AIModule", "GameplayTasks", "VoxelModule", "VoxelAISimulationModule" }
         );
 
-        // Configuration supplémentaire si nécessaire
+        // PRIVEES : utilisees seulement dans nos .cpp.
+        PrivateDependencyModuleNames.AddRange(
+            new string[] { "NavigationSystem" }
+        );
     }
 }

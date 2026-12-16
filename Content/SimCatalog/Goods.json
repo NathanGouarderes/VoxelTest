@@ -1,0 +1,16 @@
+[
+	{ "Name": "Armure",   "DisplayName": "Armure",          "Tags": ["Marchandise.Armure"],           "WeightG": 8000, "Bulk": 4, "MaxDurability": 0,   "ReferenceValue": 120 },
+	{ "Name": "Biere",    "DisplayName": "Bière",           "Tags": ["Marchandise.Boisson"],          "WeightG": 1000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 4 },
+	{ "Name": "Ble",      "DisplayName": "Blé",             "Tags": ["Marchandise.Cereale"],          "WeightG": 1000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 2 },
+	{ "Name": "Bois",     "DisplayName": "Bois",            "Tags": ["Marchandise.Matiere.Bois"],     "WeightG": 3000, "Bulk": 2, "MaxDurability": 0,   "ReferenceValue": 2 },
+	{ "Name": "Charbon",  "DisplayName": "Charbon de bois", "Tags": ["Marchandise.Combustible"],      "WeightG": 1000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 3 },
+	{ "Name": "Epee",     "DisplayName": "Épée",            "Tags": ["Marchandise.Arme"],             "WeightG": 1500, "Bulk": 2, "MaxDurability": 0,   "ReferenceValue": 80 },
+	{ "Name": "Faux",     "DisplayName": "Faux",            "Tags": ["Marchandise.Outil", "Outil.Faux"],    "WeightG": 1500, "Bulk": 2, "MaxDurability": 300, "ReferenceValue": 18 },
+	{ "Name": "Fer",      "DisplayName": "Fer",             "Tags": ["Marchandise.Metal"],            "WeightG": 1000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 12 },
+	{ "Name": "Hache",    "DisplayName": "Hache",           "Tags": ["Marchandise.Outil", "Outil.Hache"],   "WeightG": 1800, "Bulk": 2, "MaxDurability": 300, "ReferenceValue": 18 },
+	{ "Name": "Marteau",  "DisplayName": "Marteau",         "Tags": ["Marchandise.Outil", "Outil.Marteau"], "WeightG": 1200, "Bulk": 1, "MaxDurability": 400, "ReferenceValue": 20 },
+	{ "Name": "Minerai",  "DisplayName": "Minerai de fer",  "Tags": ["Marchandise.Matiere.Minerai"],  "WeightG": 2000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 4 },
+	{ "Name": "Pain",     "DisplayName": "Pain",            "Tags": ["Marchandise.Nourriture"],       "WeightG": 500,  "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 3 },
+	{ "Name": "Pince",    "DisplayName": "Pince",           "Tags": ["Marchandise.Outil", "Outil.Pince"],   "WeightG": 800,  "Bulk": 1, "MaxDurability": 400, "ReferenceValue": 15 },
+	{ "Name": "Pioche",   "DisplayName": "Pioche",          "Tags": ["Marchandise.Outil", "Outil.Pioche"],  "WeightG": 2000, "Bulk": 2, "MaxDurability": 300, "ReferenceValue": 18 }
+]

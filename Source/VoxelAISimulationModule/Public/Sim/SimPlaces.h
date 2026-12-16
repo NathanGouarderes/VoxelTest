@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Npc/NpcRecord.h"
 #include "Random/SimSeed.h"
+#include "Catalog/SimCatalog.h"
 
 struct FSimWorld;                                   // declaration anticipee : SimWorld.h inclut ce header
 
@@ -19,12 +20,34 @@ enum class ELocationKind : uint8
 	Count
 };
 
+// =====================================================================
+//  LIGNE DE STOCK (tuto Phase 0.4, QS4.3)
+//  Le stock vit dans le LIEU, pas dans le personnage : quand le forgeron meurt, la forge garde ses outils.
+//  - Good : identifiant du catalogue. C'est LUI qui est sauvegarde (jamais l'indice, qui peut changer).
+//  - GoodIndex : le meme, resolu en indice dense. Derive : recalcule au chargement.
+//  - Durability : pour un OUTIL, durabilite restante d'UNE unite (Quantity vaut alors 1).
+//    Pour une marchandise ordinaire : 0.
+// =====================================================================
+struct FSimStockLine
+{
+	FName      Good;
+	int32      Quantity = 0;
+	int32      Durability = 0;
+	FGoodIndex GoodIndex;          // derive, non sauvegarde
+};
+
 struct FSimLocation
 {
 	FLocationId   Id;                               // = position dans World.Locations + 1 (0 = invalide)
 	ELocationKind Kind = ELocationKind::House;
 	FIntVector    PositionMeters = FIntVector::ZeroValue; // en METRES : int32 couvre +-2 147 km, large pour 50 km
 	FJobId        Job;                              // Workplace : le metier exerce ici. House : invalide.
+	FName         PlaceType;                        // ligne de la table PlaceTypes du catalogue ("House", "Forge"...)
+	TArray<FSimStockLine> Stock;                    // ce que contient le lieu (sauvegarde)
+
+	// ---------- Derive : jamais sauvegarde ----------
+	FPlaceTypeIndex PlaceTypeIndex;                 // resolu depuis PlaceType
+	int32           Occupants = 0;                  // PNJ qui y travaillent / s'y detendent en ce moment
 };
 
 // =====================================================================
@@ -39,8 +62,13 @@ struct FSimJobDef
 	int32   WorkersPerHundred = 0;                  // postes pour 100 habitants vivants
 	int32   MinAgeYears = 16;
 	int32   MaxAgeYears = 60;                       // au-dela : retraite au menage annuel suivant
-	int32   StartHour = 8;                          // utilises par la Phase B (emploi du temps)
-	int32   EndHour = 18;                           // EndHour < StartHour = travail de nuit (traverse minuit)
+	FName   CatalogJob;                             // ligne de la table Jobs du catalogue (recettes). None = pas de recette.
+	FName   PlaceType;                              // type du lieu de travail cree pour ce metier
+	// PAS d'heures de debut et de fin : l'heure de travail est un CALCUL (tuto Phase 0, "definition / etat / calcul").
+	// En phase 0, la regle bete fait travailler quand c'est possible ; en phase B, l'utilite decide.
+
+	// ---------- Derive ----------
+	FCatalogJobIndex CatalogJobIndex;               // resolu depuis CatalogJob quand un catalogue est present
 };
 
 // Disposition PROVISOIRE des lieux, en attendant la generation de villes.
@@ -74,4 +102,5 @@ VOXELAISIMULATIONMODULE_API bool    ValidatePlaces(const FSimWorld& World, FStri
 VOXELAISIMULATIONMODULE_API FString DescribePlaces(const FSimWorld& World);
 
 // ---------- Sauvegarde ----------
-VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimLocation& Location);
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimLocation& Location);   // format v2 : sans PlaceType ni Stock
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimStockLine& Line);       // Good (nom), Quantity, Durability

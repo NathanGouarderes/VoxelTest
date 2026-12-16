@@ -6,6 +6,7 @@
 #include "FTerrainGenerator.h"
 #include "FChunkEditLayer.h"        // FVoxelBrushOp
 #include "../FChunckMeshData.h"
+#include "../Settlement/FSettlementPlan.h"
 
 class URealtimeMeshComponent;
 
@@ -19,6 +20,12 @@ struct FClipmapChunkJob
     float VoxelSizeCm = 10.f;      // taille d'un voxel LOD0
     TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe> Config;
     TArray<FVoxelBrushOp> BrushOps;   // deja filtres sur l'AABB du chunk, tries par Seq croissant
+
+    /** Villes (immuable, partage). Nul si aucune ville ou si le niveau est trop grossier pour qu'une maison compte. */
+    TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> SettlementPlan;
+
+    /** Au-dela de ce niveau (pas de 25,6 m), un batiment est plus petit qu'un echantillon : inutile de le chercher. */
+    static constexpr int32 MaxSettlementLevel = 8;
 
     /** Faces a fermer, bit i = AChunckManager::Dirs[i]. La bordure de ces faces est forcee a l'air :
      *  le mesher y emet un mur. Pose sur les faces dont le voisin n'est PAS du meme niveau. */

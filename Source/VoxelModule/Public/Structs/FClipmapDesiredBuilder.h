@@ -6,6 +6,7 @@
 #include "FDesiredSetBuilder.h"   // FColumnBounds
 #include "FClipmapRings.h"        // FClipChunkKey
 #include "FVoxelBrushIndex.h"
+#include "../Settlement/FSettlementPlan.h"
 
 /** Entrees photographiees sur le game thread. Aucune reference vers un UObject. */
 struct FClipmapDesiredRequest
@@ -21,6 +22,7 @@ struct FClipmapDesiredRequest
     TSharedPtr<const FTerrainConfig, ESPMode::ThreadSafe> Config;
     TArray<FIntVector> EditedChunks0;  // chunks LOD0 qui portent une edition PONCTUELLE (calque)
     TSharedPtr<const FVoxelBrushIndex, ESPMode::ThreadSafe> BrushIndex;   // pinceaux (instantane)
+    TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> SettlementPlan; // villes (instantane, immuable)
 
     /** Grottes : un chunk plein par la hauteur n'est retire que s'il est PROUVE sans grotte, quand il est
      *  a moins de CaveViewVoxels du joueur (distance de Chebyshev) ou a moins de CaveSkinChunks couches

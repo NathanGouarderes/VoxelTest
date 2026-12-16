@@ -66,6 +66,19 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
     TArray<FVoxelDataStructure> Pad;
     Pad.SetNumZeroed(PS * PS * PS);
 
+    // 0) Rues des villes (option D, phase 3) : surface imposee par colonne, bordure comprise (PS x PS colonnes
+    //    a partir de O - Step), comme dans ChunckGenWorker. 0 = pas de rue : la surface de la zone s'applique.
+    TArray<uint8> StreetSurf;
+    if (Job.SettlementPlan.IsValid() && Level <= FClipmapChunkJob::MaxSettlementLevel)
+    {
+        const int64 SX = O[0] - Step, SY = O[1] - Step;
+        if (SX >= (int64)MIN_int32 && SY >= (int64)MIN_int32 && SX + (PS - 1) * Step <= (int64)MAX_int32 && SY + (PS - 1) * Step <= (int64)MAX_int32)
+        {
+            StreetSurf.SetNumZeroed(PS * PS);
+            Job.SettlementPlan->FillStreetSurfaces((int32)SX, (int32)SY, (int32)Step, PS, StreetSurf.GetData());
+        }
+    }
+
     // 1) Remplissage, bordure comprise, aux MEMES points que les bornes du builder (x * 2^L).
     //    Meme regle que ChunckGenWorker : colonne entierement sous le bas du volume = air.
     {
@@ -79,6 +92,10 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
                 const int64 gy = O[1] + y * Step;
                 uint8 Surface = 0;   // materiau impose par une zone (chemin...), comme dans ChunckGenWorker
                 const float Height = Generator.ComputeHeightAndSurface((float)gx, (float)gy, Surface);
+                if (StreetSurf.Num() > 0 && StreetSurf[(x + 1) + (y + 1) * PS] != 0)
+                {
+                    Surface = StreetSurf[(x + 1) + (y + 1) * PS];   // la rue passe devant la zone, comme dans le worker
+                }
                 if (Height <= (float)BottomZ)
                 {
                     continue;
@@ -92,6 +109,24 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
                         (int32)gx, (int32)gy, (int32)gz, MatLOD, Surface);
                 }
             }
+        }
+    }
+
+    // 1b) Batiments, APRES le terrain et AVANT les pinceaux : meme ordre que ChunckGenWorker.
+    //     Volume padde : l'echantillon d'indice 0 est a O - Step. LOD = niveau : volumes pleins simplifies.
+    if (Job.SettlementPlan.IsValid() && Level <= FClipmapChunkJob::MaxSettlementLevel)
+    {
+        TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_ClipmapChunkSettlement);
+        const int64 PMin[3] = { O[0] - Step, O[1] - Step, O[2] - Step };
+        const int64 PMax[3] = { PMin[0] + (PS - 1) * Step, PMin[1] + (PS - 1) * Step, PMin[2] + (PS - 1) * Step };
+        bool bInRange = true;
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            bInRange &= PMin[Axis] >= (int64)MIN_int32 && PMax[Axis] <= (int64)MAX_int32;
+        }
+        if (bInRange)
+        {
+            Job.SettlementPlan->ApplyToVolume(Pad, PS, FIntVector((int32)PMin[0], (int32)PMin[1], (int32)PMin[2]), (int32)Step, Level);
         }
     }
 

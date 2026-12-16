@@ -39,6 +39,24 @@ UVoxelBodyComponent::UVoxelBodyComponent()
 	NathanDebug(TEXT("UVoxelBodyComponent"));
 }
 
+bool UVoxelBodyComponent::SetBody(UVoxelBodyAsset* NewBody)
+{
+	if (Body == NewBody)
+	{
+		return true;   // rien à faire : appeler deux fois = appeler une fois
+	}
+	if (HasBegunPlay())
+	{
+		// BeginPlay a déjà tout lu (os, grille, ISM). Changer Body maintenant laisserait
+		// des données qui ne correspondent plus à l'asset : on refuse, bruyamment.
+		UE_LOG(LogVoxelBody, Error, TEXT("%s : SetBody(%s) refusé, BeginPlay a déjà eu lieu (Body actuel : %s)"),
+			*GetNameSafe(GetOwner()), *GetNameSafe(NewBody), *GetNameSafe(Body));
+		return false;
+	}
+	Body = NewBody;
+	return true;
+}
+
 void UVoxelBodyComponent::BeginPlay()
 {
 	Super::BeginPlay();
@@ -65,11 +83,12 @@ void UVoxelBodyComponent::BeginPlay()
 		return;
 	}
 
-	// 2) GARDE RÉSEAU : un serveur dédié n'affiche rien
+	// 2) GARDE RÉSEAU : un serveur dédié n'affiche rien.
+	// C'est le cas NORMAL, pas une erreur : niveau Verbose, sinon 300 PNJ = 300 fausses erreurs
+	// qui noient les vraies. (Pour le voir : "log LogVoxelBody Verbose" dans la console.)
 	if (GetNetMode() == NM_DedicatedServer)
 	{
-		UE_LOG(LogTemp, Error, TEXT("UVoxelBodyComponent::BeginPlay() --> GetNetMode() == NM_DedicatedServer"));
-
+		UE_LOG(LogVoxelBody, Verbose, TEXT("%s : serveur dédié, données construites, aucun ISM"), *GetNameSafe(GetOwner()));
 		return;
 	}
 
@@ -550,6 +569,8 @@ void UVoxelBodyComponent::BuildVisuals()
 {
 	if (!MeshCube)
 	{
+		// Avant, ce cas sortait en silence : données prêtes, rien à l'écran, aucun message.
+		UE_LOG(LogVoxelBody, Error, TEXT("%s : MeshCube non assigné, aucun cube affiché"), *GetNameSafe(GetOwner()));
 		return;
 	}
 
@@ -599,18 +620,9 @@ void UVoxelBodyComponent::FillInstance()
 		TotalInstances += RebuildBoneVisual(Slot);
 	}
 
-	// Au spawn, aucune cellule détruite : on doit retrouver toutes les cellules de l'asset.
-	const int32 Expected = Body->Cells.Num();
-	if (TotalInstances == Expected)
-	{
-		UE_LOG(LogVoxelBody, Log, TEXT("%s : %d instances sur %d cellules"),
-			*GetNameSafe(GetOwner()), TotalInstances, Expected);
-	}
-	else
-	{
-		UE_LOG(LogVoxelBody, Error, TEXT("%s : %d instances sur %d cellules (ÉCART)"),
-			*GetNameSafe(GetOwner()), TotalInstances, Expected);
-	}
+	// Seules les cellules visibles ont un cube (voir RebuildBoneVisual) : moins que de cellules, c'est normal.
+	UE_LOG(LogVoxelBody, Log, TEXT("%s : %d cubes visibles pour %d cellules"),
+		*GetNameSafe(GetOwner()), TotalInstances, Body->Cells.Num());
 }
 
 int32 UVoxelBodyComponent::RebuildBoneVisual(const int32 Slot)
@@ -634,6 +646,19 @@ int32 UVoxelBodyComponent::RebuildBoneVisual(const int32 Slot)
 	TArray<FTransform> Transforms;
 	Transforms.Reserve(CellsOfBone.Num());   // maximum connu d'avance
 
+	// Une cellule dont les six voisines sont du meme os ET vivantes ne peut pas se voir : on ne l'affiche pas.
+	// Voisine d'un autre os : on l'affiche, car les deux os s'ecartent quand l'articulation plie.
+	const TArray<uint8>& SlotGrid = Body->GetSlotGrid();
+	const auto CoversFace = [this, &SlotGrid, Slot](int32 I, int32 J, int32 K)
+	{
+		if (!Body->IsInside(I, J, K))
+		{
+			return false;
+		}
+		const int32 Index = Body->CellIndex(I, J, K);
+		return SlotGrid[Index] == Slot && InstanceGrid[Index].Material.Id != 0;
+	};
+
 	for (const int32 CellIdx : CellsOfBone)
 	{
 		const FVoxelBodyCell& Cell = Body->Cells[CellIdx];   // const : l'asset est partagé, lecture seule
@@ -642,6 +667,13 @@ int32 UVoxelBodyComponent::RebuildBoneVisual(const int32 Slot)
 		if (InstanceGrid[GridIndex].Material.Id == 0)
 		{
 			continue;   // cellule détruite
+		}
+
+		if (CoversFace(Cell.I + 1, Cell.J, Cell.K) && CoversFace(Cell.I - 1, Cell.J, Cell.K)
+			&& CoversFace(Cell.I, Cell.J + 1, Cell.K) && CoversFace(Cell.I, Cell.J - 1, Cell.K)
+			&& CoversFace(Cell.I, Cell.J, Cell.K + 1) && CoversFace(Cell.I, Cell.J, Cell.K - 1))
+		{
+			continue;   // entierement enfermee
 		}
 
 		// FVector(...) indispensable : sans lui, opérateur virgule

@@ -2,7 +2,8 @@
 
 
 #include "../../VoxelTest/Abilities/Ki/Beams/KiBeamAbilities.h"
-
+#include "GameFramework/Character.h"
+#include "Components/SkeletalMeshComponent.h"
 // Sets default values for this component's properties
 UKiBeamAbilities::UKiBeamAbilities()
 {
@@ -31,4 +32,67 @@ void UKiBeamAbilities::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 	// ...
 }
+
+void UKiBeamAbilities::FireBeam()
+{
+    if (ActiveBeam || !BeamClass)
+        return;
+
+    ACharacter* Character = Cast<ACharacter>(GetOwner());
+
+    if (!Character)
+        return;
+
+    USkeletalMeshComponent* CharacterMesh =
+        Character->GetMesh();
+
+    if (!CharacterMesh)
+        return;
+
+    if (!CharacterMesh->DoesSocketExist(HandSocketName))
+        return;
+
+    // Récupération de la position et rotation du socket.
+    const FTransform SocketTransform =
+        CharacterMesh->GetSocketTransform(HandSocketName);
+
+    // Spawn du rayon.
+    FActorSpawnParameters SpawnParams;
+
+    SpawnParams.Owner = Character;
+    SpawnParams.Instigator = Character;
+
+    ActiveBeam = GetWorld()->SpawnActor<ABeamActor>(
+        BeamClass,
+        SocketTransform,
+        SpawnParams
+    );
+
+    if (!ActiveBeam)
+        return;
+
+    // Attachement à la main.
+    ActiveBeam->AttachToComponent(
+        CharacterMesh,
+        FAttachmentTransformRules::SnapToTargetNotIncludingScale,
+        HandSocketName
+    );
+
+    // Initialisation.
+    ActiveBeam->InitializeBeam(
+        ExpansionSpeed,
+        Diameter,
+        50000.f
+    );
+}
+
+void UKiBeamAbilities::StopBeam()
+{
+    if (!ActiveBeam)
+        return;
+
+    ActiveBeam->Destroy();
+    ActiveBeam = nullptr;
+}
+
 

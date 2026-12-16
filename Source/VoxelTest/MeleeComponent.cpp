@@ -43,9 +43,14 @@ void UMeleeComponent::PunchRight()
 {
 	UE_LOG(LogTemp, Log, TEXT("UMeleeComponent::PunchRight()"));
 	ACharacter* Owner = Cast<ACharacter>(GetOwner());
-	if (!Owner || !PunchRightMontage)
+	if (!Owner)
 	{
-		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::PunchRight() --> !Actor || PunchRightMontage"));
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::PunchRight() --> pas d'acteur"));
+		return;
+	}
+	if (!PunchRightMontage)
+	{
+		UE_LOG(LogTemp, Error, TEXT("UMeleeComponent::PunchRight() --> !PunchRightMontage"));
 		return;
 	}
 	UAnimInstance* AnimInstance = Owner->GetMesh()->GetAnimInstance();

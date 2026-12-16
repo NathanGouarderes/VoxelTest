@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Catalog/SimCatalog.h"   // FRecipeIndex
 
 // =====================================================================
 //  IDENTIFIANTS TYPES
@@ -98,7 +99,9 @@ enum class ENpcActivity : uint8
 	Idle = 1,               // a la maison, sans rien de particulier
 	Sleep = 2,
 	Work = 3,
-	Count                    // B3 ajoutera Eat, Drink, Visit, Buy, Watch...
+	Eat = 4,                 // a la maison : consomme du pain s'il y en a
+	Relax = 5,               // a la taverne : consomme une biere s'il y en a
+	Count                    // B3 ajoutera Drink, Visit, Buy, Watch...
 };
 
 // =====================================================================
@@ -164,6 +167,8 @@ struct FNpcActivity
 	FSimTime     End = 0;               // fin de l'activite (>= Arrive)
 	FNpcId       Partner;                  // B6 : avec qui. Invalide pour l'instant.
 	uint64       EndEventSeq = 0;          // Seq de l'evenement "fin" programme : sert a ignorer les perimes
+	FName        Recipe;                   // Work : la recette du catalogue (sauvegardee PAR SON NOM)
+	FRecipeIndex RecipeIndex;              // derive : resolu depuis Recipe au chargement, jamais sauvegarde
 };
 
 struct FNpcState

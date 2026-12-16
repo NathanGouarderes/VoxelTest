@@ -1,16 +1,15 @@
-#include "../Public/VoxelAIModule.h"
+#include "VoxelAIModule.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogVoxelAISimulation, Log, All);
+DEFINE_LOG_CATEGORY(LogVoxelAI);
 
+IMPLEMENT_MODULE(FVoxelAIModule, VoxelAIModule);
 
 void FVoxelAIModule::StartupModule()
 {
-	UE_LOG(LogTemp, Warning, TEXT("VoxelAIModule Module Startup"));
+	UE_LOG(LogVoxelAI, Log, TEXT("VoxelAIModule : demarrage"));
 }
 
 void FVoxelAIModule::ShutdownModule()
 {
-	UE_LOG(LogTemp, Warning, TEXT("VoxelAIModule Module Shutdown"));
+	UE_LOG(LogVoxelAI, Log, TEXT("VoxelAIModule : arret"));
 }
-
-#undef LOCTEXT_NAMESPACE
