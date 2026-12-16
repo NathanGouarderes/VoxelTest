@@ -51,5 +51,8 @@ private:
 	bool FindRoadPath(const FSettlementGenInput& In, const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntPoint>& OutPointsVox);
 	void BuildSite(const FSettlementGenInput& In, const FSettlementSite& Site, FSettlementPlan& Plan);
 
+	// Vie des villes, phase 9 : les foyers de chaque site votent pour les terres a cultiver (SettlementFields.cpp).
+	void ChooseFields(const FSettlementGenInput& In, FSettlementPlan& Plan) const;
+
 	float HeightAt(int32 X, int32 Y) const { return Generator.ComputeHeight((float)X, (float)Y); }
 };

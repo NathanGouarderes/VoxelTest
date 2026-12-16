@@ -1354,6 +1354,8 @@ bool FSettlementGenerator::GenerateLayouts(const FSettlementGenInput& In, FSettl
 	});
 	GrowthBlocked.Reset();   // inutile apres la generation : on rend la memoire
 
+	ChooseFields(In, Plan);   // apres les lots : un champ ne prend jamais la place d'une future maison
+
 	UE_LOG(LogTemp, Log, TEXT("SETTLEMENT | etape B : %d batiments, %d lots de croissance, sommet %d vox, somme de controle %08x, %.1f ms"),
 		Plan.Buildings.Num(), Plan.GrowthLots.Num(), Plan.MaxTopZ, Plan.ComputeChecksum(), (FPlatformTime::Seconds() - T0) * 1000.0);
 	return true;

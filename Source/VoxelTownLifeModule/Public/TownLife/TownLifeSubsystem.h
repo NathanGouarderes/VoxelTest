@@ -7,8 +7,11 @@
 
 class AChunckManager;
 class ATownCrowdActor;
+class ATownFieldsActor;
 class ATownFighter;
 struct FSettlementPlan;
+struct FVoxelBrushOp;
+enum class ETownActivity : uint8;
 
 // =====================================================================
 //  VIE DES VILLES : le sous-systeme du monde, sur CHAQUE machine (serveur, clients), jamais replique.
@@ -26,6 +29,7 @@ public:
 	static UTownLifeSubsystem* Get(const UWorld* World);
 
 	virtual void Tick(float DeltaTime) override;
+	virtual void Deinitialize() override;
 	virtual TStatId GetStatId() const override;
 
 	const FTownPopulation& GetPopulation() const { return Population; }
@@ -44,15 +48,25 @@ public:
 
 	// La foule visible de cette machine (nulle sur un serveur dedie, ou tant qu'il n'y a rien a montrer).
 	ATownCrowdActor* GetCrowd() const { return Crowd; }
+	// Les cultures visibles de cette machine (memes reserves).
+	ATownFieldsActor* GetFields() const { return FieldsView; }
 	// Points de vue des joueurs locaux (cm) : la ou il faut montrer la foule.
 	void GetLocalViewers(TArray<FVector>& OutCm) const;
+	// Les personnages de tous les joueurs connus de cette machine (cm), y compris les distants.
+	void GetPlayerPawns(TArray<FVector>& OutCm) const;
+	// Un danger a cet endroit : la foule de cette machine s'en eloigne (explosion, coup qui creuse).
+	void ReportDanger(const FVector& Cm, float RadiusCm);
 
 	// Debug : la camera du premier joueur local suit cet habitant (INDEX_NONE : arret). TownLife.Watch.
-	void SetWatched(int32 Resident) { WatchedResident = Resident; bWatchFlying = false; }
+	// bFixedView : la camera garde sa direction (dans l'axe de la rue) au lieu de rester dans le dos de l'habitant ; pour
+	// regarder quelqu'un qui tourne sur place (un enfant qui joue, un garde).
+	void SetWatched(int32 Resident, bool bFixedView = false) { WatchedResident = Resident; bWatchFlying = false; bWatchFixed = bFixedView; }
 	int32 GetWatched() const { return WatchedResident; }
 	// Un habitant en chemin pour encore au moins une minute reelle, le plus pres du centre du site (INDEX_NONE si
 	// personne) : TownLife.Watch auto.
 	int32 PickBusyWalker(int32 SiteId) const;
+	// Un habitant arrete dehors, occupe a cette activite (Work : de ce metier), le plus pres du centre du site.
+	int32 PickOccupied(int32 SiteId, ETownActivity Activity, ETownTrade Trade) const;
 
 	// Habitants sortis de la foule (ATownFighter, sur chaque machine) : la foule ne les montre plus.
 	void ClaimResident(uint32 Seed) { ClaimedSeeds.Add(Seed); }
@@ -75,7 +89,11 @@ private:
 	// Une fois par partie, quand le joueur a ete pose sur le terrain : PromoteNearPlayer (TownLife.FighterAtStart).
 	void TickFighterAtStart();
 
+	// Le terrain vient d'etre creuse (sur chaque machine, dans le meme ordre) : les habitants proches ont peur.
+	void HandleBrushOp(const FVoxelBrushOp& Op);
+
 	TWeakObjectPtr<AChunckManager> Manager;
+	FDelegateHandle BrushOpHandle;
 	TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> BuiltFrom;   // garde la version lue en vie
 	FTownPopulation Population;
 	int32 VoxelSizeCm = 10;
@@ -83,8 +101,10 @@ private:
 	double NextManagerSearchSeconds = 0.0;
 	TArray<TFunction<void(UTownLifeSubsystem&)>> PendingCommands;
 	UPROPERTY() TObjectPtr<ATownCrowdActor> Crowd;
+	UPROPERTY() TObjectPtr<ATownFieldsActor> FieldsView;
 	int32 WatchedResident = INDEX_NONE;
 	bool bWatchFlying = false;
+	bool bWatchFixed = false;
 	TSet<uint32> ClaimedSeeds;
 	TWeakObjectPtr<ATownFighter> Fighter;
 	double PawnReadySince = -1.0;

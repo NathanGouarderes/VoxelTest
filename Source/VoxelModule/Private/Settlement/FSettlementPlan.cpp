@@ -552,6 +552,7 @@ void FSettlementPlan::Reset()
 	CivicCenters.Reset();
 	MajorRoadCells.Reset();
 	StreetGrids.Reset();
+	Fields.Reset();
 	NextBuildingId = 1;
 	MaxTopZ = MIN_int32;
 	bBatch = false;
@@ -1235,6 +1236,8 @@ void FSettlementPlan::FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N
 	TRACE_CPUPROFILER_EVENT_SCOPE(Settlement_FillStreetSurfaces);
 	if (!Surfaces || N <= 0 || Step <= 0) return;
 
+	FillFieldSurfaces(OX, OY, Step, N, Surfaces);
+
 	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
 	{
 		if (!Ptr.IsValid()) continue;
@@ -1299,6 +1302,12 @@ bool FSettlementPlan::IntersectsStreets(const FIntVector& MinVox, const FIntVect
 	// Marge verticale : la surface imposee descend de 4 echantillons (32 voxels au LOD 3) et le sol d'une colonne
 	// s'ecarte de celui du centre de sa cellule (2 m au plus entre deux cellules voisines).
 	constexpr int32 ZMargin = 64;
+	for (const FSettlementField& F : Fields)
+	{
+		if (MaxVox.Z < F.MinZ - ZMargin || MinVox.Z > F.MaxZ + ZMargin) continue;
+		if (MaxVox.X >= F.WorldMin.X && MinVox.X <= F.WorldMax.X && MaxVox.Y >= F.WorldMin.Y && MinVox.Y <= F.WorldMax.Y) return true;
+		if (MaxVox.X >= F.PathMin.X && MinVox.X <= F.PathMax.X && MaxVox.Y >= F.PathMin.Y && MinVox.Y <= F.PathMax.Y) return true;
+	}
 	for (const TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>& Ptr : StreetGrids)
 	{
 		if (!Ptr.IsValid()) continue;

@@ -22,6 +22,9 @@ struct FTownBodyLook
 	// Vitesse au sol pour laquelle la marche a ete faite (cm/s, personnage a sa taille d'origine) : la cadence est
 	// reglee sur la vitesse reelle divisee par celle-ci, pour que les pieds ne glissent pas.
 	UPROPERTY(EditAnywhere, Category = "Habitant") float WalkAnimSpeed = 224.f;
+	// Course « sur place » (enfants qui jouent, gens qui fuient) et sa vitesse au sol. Vide : il marche plus vite.
+	UPROPERTY(EditAnywhere, Category = "Habitant") TObjectPtr<UAnimSequence> Run;
+	UPROPERTY(EditAnywhere, Category = "Habitant") float RunAnimSpeed = 450.f;
 	// Corps voxel du meme squelette : pour un habitant sorti de la foule (ATownFighter).
 	UPROPERTY(EditAnywhere, Category = "Habitant") TObjectPtr<UVoxelBodyAsset> VoxelBody;
 };

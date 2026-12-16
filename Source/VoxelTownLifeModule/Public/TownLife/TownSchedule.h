@@ -32,6 +32,7 @@ enum class ETownActivity : uint8
 	Church,
 	Play,      // enfants : dans la rue devant chez eux
 	Market,    // courses a un etal
+	Chat,      // veillee : debout dans la rue avec les voisins
 	Count
 };
 

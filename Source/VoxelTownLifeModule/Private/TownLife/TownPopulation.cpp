@@ -157,10 +157,9 @@ namespace
 		ESettlementType Type = ESettlementType::Village;
 		TArray<int32> Workshops;   // lieux interieurs : ateliers
 		TArray<int32> Stalls;      // lieux exterieurs : etals autour des halles (peu nombreux : liste simple)
-		TArray<int32> Fields;      // lieux exterieurs : champs des fermes
 		TArray<int32> Taverns;     // lieux interieurs
 		TArray<int32> Churches;    // lieux interieurs (peu nombreux : liste simple)
-		FPlaceGrid WorkshopGrid, FieldGrid, TavernGrid;
+		FPlaceGrid WorkshopGrid, TavernGrid;
 	};
 
 	// Le plus proche de From parmi au plus K candidats tires par hachage (tous s'il y en a K ou moins). Pas le plus
@@ -209,7 +208,8 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	// voir TownTime). Plus loin que ces distances, l'artisan travaille chez lui (l'atelier au rez-de-chaussee), le
 	// paysan des villes devient artisan, le marchand aussi, et l'on ne va pas a la taverne.
 	const int32 MaxWorkshopVox = 150 * VoxPerM;
-	const int32 MaxFieldVox = 300 * VoxPerM;
+	const int32 MaxFieldVox = 450 * VoxPerM;        // au village : le champ est a l'ecart
+	const int32 MaxUrbanFieldVox = 320 * VoxPerM;
 	const int32 MaxStallVox = 300 * VoxPerM;
 	const int32 MaxTavernVox = 200 * VoxPerM;
 	const int32 SlackVox = 40 * VoxPerM;   // choix parmi les lieux a moins de (plus proche + 40 m)
@@ -256,18 +256,8 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 			Home[b] = AddPlace(Door, B.Id, B.SettlementId, true);
 			break;
 		case EBuildingType::Farm:
-		{
-			Home[b] = AddPlace(Door, B.Id, B.SettlementId, true);
-			// Champ : a 25 m de la ferme, a l'oppose du centre du site (les champs sont autour du village), ramene
-			// sur le chemin le plus proche (les chemins des champs sont des rues de la grille).
-			const FIntPoint C = BuildingCenterXY(B);
-			FVector2D Out((double)C.X - SP->Center.X, (double)C.Y - SP->Center.Y);
-			Out = Out.IsNearlyZero() ? FVector2D(1.0, 0.0) : Out.GetSafeNormal();
-			const FIntVector Target(C.X + FMath::RoundToInt(Out.X * 25.0 * VoxPerM), C.Y + FMath::RoundToInt(Out.Y * 25.0 * VoxPerM), B.BaseZ);
-			Post[b] = AddPlace(StreetNear(Plan, Target, 24 * VoxPerM), 0, B.SettlementId, false);
-			SP->Fields.Add(Post[b]);
+			Home[b] = AddPlace(Door, B.Id, B.SettlementId, true);   // son lopin est donne plus bas
 			break;
-		}
 		case EBuildingType::MarketHall:
 		{
 			// Le marche : StallsPerHall etals autour de la halle, sur des anneaux de 8 a 20 m, chacun ramene sur la
@@ -305,7 +295,6 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	{
 		FSitePlaces& SP = It.Value;
 		SP.WorkshopGrid.Build(SP.Workshops, Places);
-		SP.FieldGrid.Build(SP.Fields, Places);
 		SP.TavernGrid.Build(SP.Taverns, Places);
 	}
 
@@ -327,6 +316,86 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 		return Pick;
 	};
 
+	// ---- Les lopins (phase 9) ----
+	// Les champs sont ceux que les foyers ont choisis (FSettlementGenerator::ChooseFields). Un lopin par foyer : d'abord
+	// les fermes, puis les maisons paysannes du village, enfin, en ville, celles qui en trouvent un assez pres. Quand
+	// tout est pris, deux foyers se partagent un lopin. Strip[b] : le lieu de travail du foyer.
+	Fields = Plan.Fields;
+	PlaceOfStrip.Reset();
+	TMap<int32, TArray<int32>> FieldsOfSite;
+	TArray<TArray<uint8>> Holders;   // champ -> lopin -> foyers qui le tiennent
+	for (int32 f = 0; f < Fields.Num(); ++f)
+	{
+		FieldsOfSite.FindOrAdd(Fields[f].SiteId).Add(f);
+		Holders.AddDefaulted_GetRef().SetNumZeroed(Fields[f].NumStrips());
+		PlaceOfStrip.AddDefaulted_GetRef().Init(INDEX_NONE, Fields[f].NumStrips());
+	}
+	auto TakeStrip = [&](int32 SiteId, const FIntVector& From, int32 MaxVox, int32 MaxHolders) -> int32
+	{
+		const TArray<int32>* Of = FieldsOfSite.Find(SiteId);
+		if (!Of) return INDEX_NONE;
+		int32 BestF = INDEX_NONE, BestS = INDEX_NONE;
+		double Best = (double)MaxVox * MaxVox;
+		for (const int32 f : *Of)
+		{
+			const FSettlementField& F = Fields[f];
+			for (int32 s = 0; s < F.NumStrips(); ++s)
+			{
+				if (Holders[f][s] >= MaxHolders) continue;
+				const double D = FVector2D::DistSquared(F.StripToWorld(s, FSettlementField::StripWidthM * 0.5, 0.0), FVector2D(From.X, From.Y));
+				if (D < Best) { Best = D; BestF = f; BestS = s; }
+			}
+		}
+		if (BestF == INDEX_NONE) return INDEX_NONE;
+		++Holders[BestF][BestS];
+		int32& Place = PlaceOfStrip[BestF][BestS];
+		if (Place == INDEX_NONE)
+		{
+			const FSettlementField& F = Fields[BestF];
+			const double Mid = FSettlementField::StripWidthM * 0.5;
+			const FVector2D At = F.StripToWorld(BestS, Mid, 0.0);
+			Place = AddPlace(FIntVector(FMath::FloorToInt(At.X), FMath::FloorToInt(At.Y), (F.MinZ + F.MaxZ) / 2), 0, SiteId, false);
+			Places[Place].Field = BestF;
+			Places[Place].Strip = BestS;
+		}
+		return Place;
+	};
+	// Metier d'un adulte loge dans une maison, selon la taille du site (plus de paysans au village, plus d'artisans en ville).
+	auto HouseTrade = [](ESettlementType Type, uint32 HA) -> ETownTrade
+	{
+		int32 WPeasant = 75, WArtisan = 20;   // le reste : marchands (dans la limite des etals)
+		switch (Type)
+		{
+		case ESettlementType::Town: WPeasant = 35; WArtisan = 55; break;
+		case ESettlementType::City: WPeasant = 15; WArtisan = 75; break;
+		default: break;
+		}
+		const int32 Roll = (int32)(HA % 100u);
+		return (Roll < WPeasant) ? ETownTrade::Peasant : (Roll < WPeasant + WArtisan ? ETownTrade::Artisan : ETownTrade::Merchant);
+	};
+	auto HouseAdults = [](const FBuildingDesc& B) { return (Hash3(B.Seed, 0xF0Fu, 0u) % 5u == 0u) ? 1 : 2; };
+	for (int32 Pass = 0; Pass < 3; ++Pass)
+	{
+		for (int32 b = 0; b < NumB; ++b)
+		{
+			const FBuildingDesc& B = Plan.Buildings[b];
+			if (Home[b] == INDEX_NONE || B.Type != (Pass == 0 ? EBuildingType::Farm : EBuildingType::House)) continue;
+			const ESettlementType Type = Sites.FindChecked(B.SettlementId).Type;
+			const bool bUrban = IsUrbanSettlement(Type);
+			if (Pass > 0)
+			{
+				if (bUrban != (Pass == 2)) continue;
+				bool bPeasant = false;
+				for (int32 a = 0; a < HouseAdults(B); ++a) bPeasant |= HouseTrade(Type, Hash3(B.Seed, (uint32)a, 0xADu)) == ETownTrade::Peasant;
+				if (!bPeasant) continue;
+			}
+			const FIntVector From = Places[Home[b]].SpotVox;
+			const int32 Max = bUrban ? MaxUrbanFieldVox : MaxFieldVox;
+			Post[b] = TakeStrip(B.SettlementId, From, Max, 1);
+			if (Post[b] == INDEX_NONE && Pass < 2) Post[b] = TakeStrip(B.SettlementId, From, Max, 2);
+		}
+	}
+
 	// ---- 2) Les foyers ----
 	auto AddResident = [&](const FBuildingDesc& B, int32 Rank, ETownTrade Trade, int32 HomePlace) -> FTownResident&
 	{
@@ -347,6 +416,17 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 		return R;
 	};
 
+	// Veillees : un coin de rue par carre de 32 m, commun a toutes les maisons du carre (la premiere donne l'endroit :
+	// la rue devant chez elle). L'ordre des batiments est le meme partout, donc les lieux aussi.
+	const int32 GatherCellVox = 32 * VoxPerM;
+	TMap<FIntVector, int32> GatherOf;   // (site, carre X, carre Y) -> lieu
+	auto GatherNear = [&](const FIntVector& From, int32 SiteId) -> int32
+	{
+		const FIntVector Key(SiteId, FMath::DivideAndRoundDown(From.X, GatherCellVox), FMath::DivideAndRoundDown(From.Y, GatherCellVox));
+		if (const int32* Found = GatherOf.Find(Key)) return *Found;
+		return GatherOf.Add(Key, AddPlace(StreetNear(Plan, From, 12 * VoxPerM), 0, SiteId, false));
+	};
+
 	for (int32 b = 0; b < NumB; ++b)
 	{
 		if (Home[b] == INDEX_NONE) continue;
@@ -362,7 +442,7 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 		int32 Adults = 0, Children = 0;
 		switch (B.Type)
 		{
-		case EBuildingType::House:      Adults = (H % 5u == 0u) ? 1 : 2; Children = (Adults == 1) ? 0 : (int32)(H2 % (uint32)(1 + FMath::Min(B.Floors, 3))); break;
+		case EBuildingType::House:      Adults = HouseAdults(B); Children = (Adults == 1) ? 0 : (int32)(H2 % (uint32)(1 + FMath::Min(B.Floors, 3))); break;
 		case EBuildingType::Farm:       Adults = 2 + ((H % 3u == 0u) ? 1 : 0); Children = (int32)(H2 % 3u); break;
 		case EBuildingType::Workshop:   Adults = 2; Children = (int32)(H2 % 2u); break;
 		case EBuildingType::Tavern:     Adults = 2; Children = (int32)(H2 % 2u); break;
@@ -382,8 +462,9 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 			switch (B.Type)
 			{
 			case EBuildingType::Farm:
+				// Sans lopin (pas de terre a l'ecart) : il s'occupe des betes, dans sa ferme.
 				Trade = ETownTrade::Peasant;
-				Work = Post[b];
+				Work = Post[b] != INDEX_NONE ? Post[b] : Home[b];
 				break;
 			case EBuildingType::Workshop:
 				// Le premier tient l'atelier ; le second y travaille aussi, ou tient un etal proche de la halle.
@@ -403,16 +484,7 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 				break;
 			default:
 			{
-				// Maison : metier tire selon la taille du site (plus de paysans au village, plus d'artisans en ville).
-				int32 WPeasant = 75, WArtisan = 20;   // le reste : marchands (dans la limite des etals)
-				switch (SP.Type)
-				{
-				case ESettlementType::Town: WPeasant = 35; WArtisan = 55; break;
-				case ESettlementType::City: WPeasant = 15; WArtisan = 75; break;
-				default: break;
-				}
-				const int32 Roll = (int32)(HA % 100u);
-				Trade = (Roll < WPeasant) ? ETownTrade::Peasant : (Roll < WPeasant + WArtisan ? ETownTrade::Artisan : ETownTrade::Merchant);
+				Trade = HouseTrade(SP.Type, HA);
 				if (Trade == ETownTrade::Merchant)
 				{
 					Work = TakeStall(SP, From, HA);
@@ -420,16 +492,8 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 				}
 				if (Trade == ETownTrade::Peasant)
 				{
-					Work = PickLocal(SP.FieldGrid, Places, From, MaxFieldVox, SlackVox, HA);
-					if (Work == INDEX_NONE && !IsUrbanSettlement(SP.Type))
-					{
-						// Hameau ou village sans ferme assez pres : un champ a la sortie, dans l'axe centre -> maison.
-						FVector2D Out((double)From.X - SP.Center.X, (double)From.Y - SP.Center.Y);
-						Out = Out.IsNearlyZero() ? FVector2D(1.0, 0.0) : Out.GetSafeNormal();
-						const FIntVector Target(From.X + FMath::RoundToInt(Out.X * 40.0 * VoxPerM), From.Y + FMath::RoundToInt(Out.Y * 40.0 * VoxPerM), From.Z);
-						Work = AddPlace(StreetNear(Plan, Target, 24 * VoxPerM), 0, B.SettlementId, false);
-					}
-					if (Work == INDEX_NONE) Trade = ETownTrade::Artisan;   // en ville, loin des champs : un metier
+					Work = Post[b];   // le lopin du foyer
+					if (Work == INDEX_NONE) Trade = ETownTrade::Artisan;   // pas de terre pour lui : un metier
 				}
 				if (Trade == ETownTrade::Artisan)
 				{
@@ -444,6 +508,10 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 			R.bNightShift = bNight;
 			R.Tavern = PickLocal(SP.TavernGrid, Places, From, MaxTavernVox, SlackVox, Hash3(R.Seed, 3u, 0u));
 			R.Church = PickNear(SP.Churches, Places, From, Hash3(R.Seed, 4u, 0u));
+			if (Trade == ETownTrade::Peasant || Trade == ETownTrade::Artisan || Trade == ETownTrade::Merchant)
+			{
+				R.Gather = GatherNear(From, B.SettlementId);
+			}
 			if (Trade == ETownTrade::Artisan)
 			{
 				// Les courses : un etal assez pres (pas de limite de places : on passe, on ne s'installe pas).
@@ -478,6 +546,17 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	// ---- 3) L'acces de chaque lieu aux rues (estimation des trajets, TownSchedule::TravelSeconds) ----
 	for (FTownPlace& P : Places)
 	{
+		if (P.Field != INDEX_NONE)
+		{
+			const FSettlementField& F = Fields[P.Field];
+			P.StreetVox = FIntVector(F.Path[0].X, F.Path[0].Y, F.StreetZ);
+			TArray<FVector2D> Way;
+			GetAccess((int32)(&P - Places.GetData()), Way);
+			double Len = FSettlementField::StripLengthM * 0.5 * VoxPerM;   // puis, en moyenne, la moitie du lopin
+			for (int32 k = 0; k + 1 < Way.Num(); ++k) Len += FVector2D::Distance(Way[k], Way[k + 1]);
+			P.AccessVox = FMath::RoundToInt(Len);
+			continue;
+		}
 		FIntVector S;
 		if (Plan.FindNearestStreet(FIntPoint(P.SpotVox.X, P.SpotVox.Y), 32 * VoxPerM, S))
 		{
@@ -496,8 +575,8 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	for (int32 r = 0; r < Residents.Num(); ++r)
 	{
 		const FTownResident& R = Residents[r];
-		const int32 Ps[5] = { R.Home, R.Work, R.Tavern, R.Play, R.Market };   // pas l'eglise : voir TownPopulation.h
-		for (int32 k = 0; k < 5; ++k)
+		const int32 Ps[6] = { R.Home, R.Work, R.Tavern, R.Play, R.Market, R.Gather };   // pas l'eglise : voir TownPopulation.h
+		for (int32 k = 0; k < 6; ++k)
 		{
 			if (Ps[k] == INDEX_NONE) continue;
 			TArray<int32>& U = UsersOfPlace[Ps[k]];
@@ -507,19 +586,42 @@ void FTownPopulation::Build(const FSettlementPlan& Plan, int32 VoxelSizeCm)
 	BuildMs = (FPlatformTime::Seconds() - T0) * 1000.0;
 }
 
+void FTownPopulation::GetAccess(int32 Place, TArray<FVector2D>& OutVox) const
+{
+	OutVox.Reset();
+	const FTownPlace& P = Places[Place];
+	if (P.Field != INDEX_NONE)
+	{
+		const FSettlementField& F = Fields[P.Field];
+		for (const FIntPoint& W : F.Path) OutVox.Add(FVector2D(W.X, W.Y));
+		const double Width = F.Strips * FSettlementField::StripWidthM;
+		const double At = (P.Strip % F.Strips + 0.5) * FSettlementField::StripWidthM;
+		OutVox.Add(F.HeadlandToWorld(F.bGateAtEnd ? Width - 1.0 : 1.0));
+		OutVox.Add(F.HeadlandToWorld(At));
+	}
+	OutVox.Add(FVector2D(P.SpotVox.X, P.SpotVox.Y));
+}
+
+int32 FTownPopulation::WorkersOn(int32 Field, int32 Strip) const
+{
+	if (!PlaceOfStrip.IsValidIndex(Field) || !PlaceOfStrip[Field].IsValidIndex(Strip)) return 0;
+	const int32 Place = PlaceOfStrip[Field][Strip];
+	return UsersOfPlace.IsValidIndex(Place) ? UsersOfPlace[Place].Num() : 0;
+}
+
 uint32 FTownPopulation::ComputeChecksum() const
 {
 	// Champ par champ (jamais la memoire brute d'une structure : ses octets de remplissage ne sont pas definis).
 	TArray<int32> Data;
-	Data.Reserve(Places.Num() * 9 + Residents.Num() * 11);
+	Data.Reserve(Places.Num() * 11 + Residents.Num() * 12);
 	for (const FTownPlace& P : Places)
 	{
-		Data.Append({ P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z, P.BuildingId, P.SiteId, P.bIndoor ? 1 : 0, P.StreetVox.X, P.StreetVox.Y, P.AccessVox });
+		Data.Append({ P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z, P.BuildingId, P.SiteId, P.bIndoor ? 1 : 0, P.StreetVox.X, P.StreetVox.Y, P.AccessVox, P.Field, P.Strip });
 	}
 	for (const FTownResident& R : Residents)
 	{
 		Data.Append({ (int32)R.Seed, R.SiteId, R.Home, R.Work, R.Tavern, R.Church, R.Play, (int32)R.Trade,
-			(R.bFemale ? 1 : 0) | (R.bNightShift ? 2 : 0), (int32)R.HeightCm, R.Market });
+			(R.bFemale ? 1 : 0) | (R.bNightShift ? 2 : 0), (int32)R.HeightCm, R.Market, R.Gather });
 	}
 	return FCrc::MemCrc32(Data.GetData(), Data.Num() * sizeof(int32));
 }
@@ -532,6 +634,7 @@ FString FTownPopulation::Describe(int32 ResidentIndex) const
 	{
 		if (!Places.IsValidIndex(Pl)) return TEXT("aucun");
 		const FTownPlace& P = Places[Pl];
+		if (P.Field != INDEX_NONE) return FString::Printf(TEXT("champ %d, lopin %d (%d, %d, %d) vox"), P.Field, P.Strip, P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z);
 		return FString::Printf(TEXT("%s%s (%d, %d, %d) vox"), P.BuildingId ? *FString::Printf(TEXT("bat. %d "), P.BuildingId) : TEXT(""),
 			P.bIndoor ? TEXT("dedans") : TEXT("dehors"), P.SpotVox.X, P.SpotVox.Y, P.SpotVox.Z);
 	};

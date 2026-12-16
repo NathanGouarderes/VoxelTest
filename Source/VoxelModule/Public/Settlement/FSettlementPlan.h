@@ -23,6 +23,9 @@ struct VOXELMODULE_API FSettlementPlan
 	TArray<FGrowthLot> GrowthLots;        // ou les habitants pourront batir (phases 6 et 7), tries par site, type, priorite
 	// Rues de chaque site (option D, phase 3), par ordre de site. Partagees et immuables comme Details.
 	TArray<TSharedPtr<const FSettlementStreetGrid, ESPMode::ThreadSafe>> StreetGrids;
+	// Champs des villages et des villes (vie des villes, phase 9), par ordre de site. Choisis une fois a la generation :
+	// la croissance copie le plan, donc les garde.
+	TArray<FSettlementField> Fields;
 	FSettlementMaterials Materials;
 	FSettlementIdentityParams IdentityParams;
 	int32 NextBuildingId = 1;
@@ -67,7 +70,10 @@ struct VOXELMODULE_API FSettlementPlan
 	// surface du terrain (chemin, rien). Meme mecanisme que les zones « chemin » : MaterialIdAt pose ce materiau sur
 	// les 4 premiers echantillons sous la surface, sans toucher a l'altitude.
 	void FillStreetSurfaces(int32 OX, int32 OY, int32 Step, int32 N, uint8* Surfaces) const;
-	// Une rue dont le sol (+- 6,4 m) coupe cette boite ? Sert a regenerer les chunks charges avant le plan.
+	// Meme principe pour les champs : terre retournee des lopins, terre tassee du passage et du chemin d'acces.
+	// Appelee par FillStreetSurfaces, AVANT les rues.
+	void FillFieldSurfaces(int32 OX, int32 OY, int32 Step, int32 N, uint8* Surfaces) const;
+	// Une rue ou un champ dont le sol (+- 6,4 m) coupe cette boite ? Sert a regenerer les chunks charges avant le plan.
 	bool IntersectsStreets(const FIntVector& MinVox, const FIntVector& MaxVox) const;
 	// Centre de la cellule de rue la plus proche (sol compris), a MaxDistVox au plus. Faux hors des sites.
 	bool FindNearestStreet(const FIntPoint& FromVox, int32 MaxDistVox, FIntVector& OutVox) const;
@@ -80,6 +86,7 @@ struct VOXELMODULE_API FSettlementPlan
 	bool FindStreetRoute(const FIntPoint& FromVox, const FIntPoint& ToVox, TArray<FIntVector>& OutPoints, int32* OutExpanded = nullptr) const;
 
 	uint32 ComputeChecksum() const;
+	uint32 ComputeFieldsChecksum() const;
 	void DrawDebug(const UWorld* World, const FVector& CenterCm, double RadiusCm, int32 VoxelSizeCm) const;
 
 	static int32 GetTopZ(const FBuildingDesc& B);

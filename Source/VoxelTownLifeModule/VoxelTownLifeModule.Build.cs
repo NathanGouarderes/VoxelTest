@@ -17,6 +17,8 @@ public class VoxelTownLifeModule : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"VoxelWeatherModule",   // UWorldClockSubsystem : l'heure du monde, la meme sur toutes les machines
+			"MeshDescription", "StaticMeshDescription",   // formes des cultures, construites au lancement
+			"AnimationCore",        // cinematique inverse des bras (gestes des habitants)
 		});
 	}
 }

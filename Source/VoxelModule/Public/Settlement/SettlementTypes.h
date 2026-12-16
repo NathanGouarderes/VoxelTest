@@ -589,6 +589,69 @@ struct FSettlementStreetGrid
 	}
 };
 
+// Un champ (vie des villes, phase 9) : une terre a l'ecart des maisons, choisie par le vote des foyers qui la
+// travailleront (FSettlementGenerator::ChooseFields), puis labouree et semee. Rectangle du repere tourne de son site,
+// decoupe en LOPINS de 8 x 40 m, un par foyer : une rangee de lopins (une « planche ») de part et d'autre d'un passage
+// de 8 m, ou une seule planche au bord du passage.
+// Repere local, en voxels : U en travers des lopins (0 .. Strips * StripW), V dans leur longueur (0 .. longueur).
+// Planche 0 : V dans [0, StripL) ; passage : [StripL, StripL + Headland) ; planche 1 : au-dela.
+// Immuable et recalcule a l'identique partout, comme les rues. N'entre PAS dans ComputeChecksum : les sauvegardes
+// comparent cette somme, et les batiments ne changent pas.
+struct FSettlementField
+{
+	static constexpr int32 StripWidthM = 8;
+	static constexpr int32 StripLengthM = 40;
+	static constexpr int32 HeadlandM = 8;
+
+	int32 SiteId = INDEX_NONE;
+	uint32 Seed = 0;
+	SettlementRot::FPlanFrame Frame;
+	int32 VoxPerM = 10;
+	FIntPoint MinVox = FIntPoint::ZeroValue;      // coin min, repere plan
+	bool bStripsAlongX = false;                   // longueur des lopins le long de X (sinon de Y)
+	int32 Strips = 0;                             // lopins par planche
+	int32 Banks = 1;                              // 1 ou 2 planches
+	FIntPoint WorldMin = FIntPoint::ZeroValue;    // boite monde du rectangle (bornes incluses)
+	FIntPoint WorldMax = FIntPoint::ZeroValue;
+	int32 MinZ = 0, MaxZ = 0;                     // sol le plus bas / le plus haut, chemin compris
+	// Le chemin de terre qui y mene, en voxels monde : d'une rue du village (premier point) au bord du champ (dernier),
+	// au bout du passage. Il contourne les maisons et les rivieres.
+	TArray<FIntPoint> Path;
+	FIntPoint PathMin = FIntPoint::ZeroValue;
+	FIntPoint PathMax = FIntPoint::ZeroValue;
+	int32 StreetZ = 0;                            // sol de la rue au depart du chemin
+	bool bGateAtEnd = false;                      // le chemin arrive au passage cote U = largeur (sinon U = 0)
+
+	// Le conseil qui l'a choisi (journal, TownLife.Fields).
+	int32 Voters = 0;
+	int32 VotesFor = 0;                           // voix au dernier tour
+	int32 Rounds = 0;                             // tours de vote avant la majorite
+	int32 Choices = 0;                            // terres proposees
+	float SlopePct = 0.f;                         // pente moyenne de la terre choisie
+	int32 ClearM = 0;                             // distance a la maison la plus proche (m)
+
+	FORCEINLINE int32 NumStrips() const { return Strips * Banks; }
+	FORCEINLINE int32 WidthVox() const { return Strips * StripWidthM * VoxPerM; }
+	FORCEINLINE int32 LengthVox() const { return (Banks * StripLengthM + HeadlandM) * VoxPerM; }
+	FORCEINLINE FIntPoint SizeVox() const { return bStripsAlongX ? FIntPoint(LengthVox(), WidthVox()) : FIntPoint(WidthVox(), LengthVox()); }
+	// Repere local (voxels, avec fraction) -> monde (voxels, avec fraction).
+	FORCEINLINE FVector2D LocalToWorld(double U, double V) const
+	{
+		const double PX = MinVox.X + (bStripsAlongX ? V : U) - Frame.Pivot.X;
+		const double PY = MinVox.Y + (bStripsAlongX ? U : V) - Frame.Pivot.Y;
+		return FVector2D(Frame.Pivot.X, Frame.Pivot.Y) + Frame.DirToWorld(PX, PY);
+	}
+	// Un point d'un lopin : Across = 0 .. 8 m en travers, Along = 0 .. 40 m depuis le passage. En metres.
+	FORCEINLINE FVector2D StripToWorld(int32 Strip, double AcrossM, double AlongM) const
+	{
+		const double U = ((Strip % Strips) * StripWidthM + AcrossM) * VoxPerM;
+		const double V = (Strip < Strips ? StripLengthM - AlongM : StripLengthM + HeadlandM + AlongM) * VoxPerM;
+		return LocalToWorld(U, V);
+	}
+	// Milieu du passage, en metres le long de U.
+	FORCEINLINE FVector2D HeadlandToWorld(double AcrossM) const { return LocalToWorld(AcrossM * VoxPerM, (StripLengthM + HeadlandM * 0.5) * VoxPerM); }
+};
+
 // Emplacement ou une maison POURRA etre batie plus tard. Calcule a la generation, identique partout.
 // Jamais consomme dans le plan : un lot est "pris" des que son emprise n'est plus libre.
 struct FGrowthLot

@@ -5,6 +5,8 @@
 #include "Settlement/FSettlementPlan.h"
 #include "TownLife/TownSchedule.h"
 #include "TownLife/TownCrowd.h"
+#include "TownLife/TownFields.h"
+#include "TownLife/TownFieldsActor.h"
 #include "TownLife/TownFighter.h"
 #include "Components/UVoxelBodyComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -14,6 +16,8 @@
 #include "Clock/WorldClock.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -24,6 +28,15 @@
 #include "Engine/Engine.h"
 #include "UnrealClient.h"
 
+static TAutoConsoleVariable<float> CVarTownLifeWatchDistance(
+	TEXT("TownLife.WatchDistance"), 7.f,
+	TEXT("Vie des villes (debug) : distance de la camera de TownLife.Watch (metres). 3 : pour voir les gestes."));
+static TAutoConsoleVariable<float> CVarTownLifeWatchHeight(
+	TEXT("TownLife.WatchHeight"), 4.f,
+	TEXT("Vie des villes (debug) : hauteur de la camera de TownLife.Watch au-dessus des pieds (metres)."));
+static TAutoConsoleVariable<float> CVarTownLifeWatchAngle(
+	TEXT("TownLife.WatchAngle"), 0.f,
+	TEXT("Vie des villes (debug) : 0 = la camera est derriere lui, 180 = devant, 90 = de cote (degres)."));
 static TAutoConsoleVariable<int32> CVarTownLifeShow(
 	TEXT("TownLife.Show"), 1,
 	TEXT("Vie des villes : 1 = silhouettes affichees autour des joueurs de cette machine, 0 = rien (la population et les emplois du temps restent calcules)."));
@@ -39,6 +52,12 @@ namespace
 	constexpr float FighterMaxStepCm = 150.f;     // ecart de hauteur accepte entre leurs deux sols
 	constexpr int32 FighterAirSearchCm = 20000;   // joueur en vol : profondeur de recherche du sol sous lui
 	constexpr double FighterStartDelaySeconds = 3.0;
+
+	// Danger : un trou de 40 cm (coup de pioche) n'effraie personne ; un trou de 3 m s'entend a 32 m.
+	constexpr float DangerMinHoleM = 0.4f;
+	constexpr float DangerBaseCm = 500.f;
+	constexpr float DangerPerHoleMCm = 900.f;
+	constexpr float DangerMaxCm = 7000.f;
 
 	// Sol (cm) sous ou juste au-dessus de ce point, lu dans les voxels (pas besoin des collisions des chunks).
 	bool FindGround(const AChunckManager& Manager, const FVector& Cm, float& OutZ)
@@ -96,9 +115,42 @@ AChunckManager* UTownLifeSubsystem::FindManager()
 	for (TActorIterator<AChunckManager> It(GetWorld()); It; ++It)
 	{
 		Manager = *It;
+		BrushOpHandle = It->OnBrushOpCommitted.AddUObject(this, &UTownLifeSubsystem::HandleBrushOp);
 		return *It;
 	}
 	return nullptr;
+}
+
+void UTownLifeSubsystem::Deinitialize()
+{
+	if (AChunckManager* M = Manager.Get()) M->OnBrushOpCommitted.Remove(BrushOpHandle);
+	Super::Deinitialize();
+}
+
+void UTownLifeSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
+{
+	const float HoleM = Op.RadiusVoxels * VoxelSizeCm / 100.f;
+	if (FieldsView) FieldsView->NoteDig(Population, FVector(Op.CenterVoxel) * (double)VoxelSizeCm, HoleM * 100.f);
+	if (HoleM <= DangerMinHoleM) return;
+	ReportDanger(FVector(Op.CenterVoxel) * (double)VoxelSizeCm, FMath::Min(DangerBaseCm + DangerPerHoleMCm * HoleM, DangerMaxCm));
+}
+
+void UTownLifeSubsystem::ReportDanger(const FVector& Cm, float RadiusCm)
+{
+	if (Crowd) Crowd->Scare(Cm, RadiusCm);
+}
+
+void UTownLifeSubsystem::GetPlayerPawns(TArray<FVector>& OutCm) const
+{
+	OutCm.Reset();
+	const AGameStateBase* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!State) return;
+	for (const APlayerState* PS : State->PlayerArray)
+	{
+		const APawn* P = PS ? PS->GetPawn() : nullptr;
+		// En vol de suivi (TownLife.Watch), le joueur n'est qu'une camera : personne ne le regarde.
+		if (P && !(P->IsLocallyControlled() && WatchedResident != INDEX_NONE)) OutCm.Add(P->GetActorLocation());
+	}
 }
 
 double UTownLifeSubsystem::GetGameSeconds(bool* bOutReady) const
@@ -299,6 +351,33 @@ int32 UTownLifeSubsystem::PickBusyWalker(int32 SiteId) const
 	return Best;
 }
 
+int32 UTownLifeSubsystem::PickOccupied(int32 SiteId, ETownActivity Activity, ETownTrade Trade) const
+{
+	const FSettlementPlan* Plan = GetPlan();
+	if (!Plan || !HasPopulation()) return INDEX_NONE;
+	FIntPoint Center = FIntPoint::ZeroValue;
+	for (const FSettlementSite& S : Plan->Sites)
+	{
+		if (S.Id == SiteId) Center = S.CenterVox;
+	}
+	const double Now = GetGameSeconds();
+	const int64 DayIndex = (int64)FMath::FloorToDouble(Now / TownTime::Day);
+	int32 Best = INDEX_NONE;
+	int64 BestD = MAX_int64;
+	for (int32 r = 0; r < Population.Residents.Num(); ++r)
+	{
+		const FTownResident& R = Population.Residents[r];
+		if (R.SiteId != SiteId || (Activity == ETownActivity::Work && R.Trade != Trade)) continue;
+		const FTownWhere W = TownSchedule::WhereAt(Population, r, Now);
+		if (W.bTraveling || W.Activity != Activity || !Population.Places.IsValidIndex(W.Place)) continue;
+		const FTownPlace& P = Population.Places[W.Place];
+		if (P.bIndoor && !(Activity == ETownActivity::Tavern && TownSchedule::DrinksOutside(Population, r, DayIndex))) continue;
+		const int64 DX = (int64)P.SpotVox.X - Center.X, DY = (int64)P.SpotVox.Y - Center.Y;
+		if (DX * DX + DY * DY < BestD) { BestD = DX * DX + DY * DY; Best = r; }
+	}
+	return Best;
+}
+
 void UTownLifeSubsystem::TickWatch()
 {
 	if (WatchedResident == INDEX_NONE || !Crowd || !Population.Residents.IsValidIndex(WatchedResident)) return;
@@ -330,10 +409,38 @@ void UTownLifeSubsystem::TickWatch()
 		Pawn->SetActorEnableCollision(false);
 		bWatchFlying = true;
 	}
-	// 7 m derriere lui, 4 m plus haut, le regard sur lui.
-	const FVector Back = FRotator(0.f, Yaw, 0.f).Vector();
-	const FVector Eye = Feet - Back * 700.0 + FVector(0.0, 0.0, 400.0);
+	if (bWatchFixed && BuiltFrom.IsValid())
+	{
+		// Dans l'axe de la rue, autour du lieu et non de la personne : la camera ne bouge pas pendant qu'elle s'agite.
+		const FTownWhere W = TownSchedule::WhereAt(Population, WatchedResident, GetGameSeconds());
+		if (Population.Places.IsValidIndex(W.Place) && !W.bTraveling)
+		{
+			const FTownPlace& At = Population.Places[W.Place];
+			const FIntVector& Spot = At.SpotVox;
+			FIntVector Street;
+			FVector2D Dir;
+			if (At.Field != INDEX_NONE)
+			{
+				// Au champ : avec lui (il avance), mais toujours du meme cote, dans l'axe des rangs.
+				const FSettlementField& F = Population.Fields[At.Field];
+				const FVector2D Axis = TownFields::RowPoint(F, At.Strip, 0.0, 1.0, 1.0) - TownFields::RowPoint(F, At.Strip, 0.0, 0.0, 1.0);
+				Yaw = (float)FMath::RadiansToDegrees(FMath::Atan2(Axis.Y, Axis.X));
+			}
+			else
+			{
+				Feet.X = Spot.X * (double)VoxelSizeCm;
+				Feet.Y = Spot.Y * (double)VoxelSizeCm;
+			}
+			if (At.Field == INDEX_NONE && BuiltFrom->StreetViewAt(FIntPoint(Spot.X, Spot.Y), 12 * Population.VoxPerM, 8, Street, Dir)) Yaw = (float)FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, -Dir.X));
+		}
+	}
+	// Derriere lui (7 m, 4 m plus haut, sauf reglage), le regard sur lui.
+	const FVector Back = FRotator(0.f, Yaw + CVarTownLifeWatchAngle.GetValueOnGameThread(), 0.f).Vector();
+	const FVector Eye = Feet - Back * (100.0 * CVarTownLifeWatchDistance.GetValueOnGameThread())
+		+ FVector(0.0, 0.0, 100.0 * CVarTownLifeWatchHeight.GetValueOnGameThread());
+	const bool bFar = FVector::DistSquared(Pawn->GetActorLocation(), Eye) > FMath::Square(5000.0);
 	Pawn->SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
+	if (bFar && Manager.IsValid()) Manager->NotifyPawnTeleported();   // ce saut n'est pas une vitesse (streaming du terrain)
 	PC->SetControlRotation((Feet + FVector(0.0, 0.0, 120.0) - Eye).Rotation());
 }
 
@@ -359,6 +466,7 @@ void UTownLifeSubsystem::TickPopulation()
 	VoxelSizeCm = FMath::Max((int32)M->VoxelSize, 1);
 	RebuildPopulation(M->SettlementPlan);
 	LastRebuildRealSeconds = Now;
+	if (FieldsView) FieldsView->ForgetPopulation();
 	if (Crowd) Crowd->ForgetPopulation();   // indices d'habitants et de lieux perimes
 }
 
@@ -394,6 +502,7 @@ void UTownLifeSubsystem::TickCrowd()
 	if (!M || !HasPopulation() || !BuiltFrom.IsValid() || !bClockReady || CVarTownLifeShow.GetValueOnGameThread() == 0)
 	{
 		if (Crowd) Crowd->HideAll();
+		if (FieldsView) FieldsView->HideAll();
 		return;
 	}
 	TArray<FVector> Viewers;
@@ -407,7 +516,18 @@ void UTownLifeSubsystem::TickCrowd()
 		Crowd = World->SpawnActor<ATownCrowdActor>(ATownCrowdActor::StaticClass(), FTransform::Identity, Params);
 		if (!Crowd) return;
 	}
-	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers, ClaimedSeeds);
+	if (!FieldsView)
+	{
+		FActorSpawnParameters Params;
+		Params.Name = MakeUniqueObjectName(World, ATownFieldsActor::StaticClass(), TEXT("ChampsDesVilles"));
+		Params.ObjectFlags |= RF_Transient;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		FieldsView = World->SpawnActor<ATownFieldsActor>(ATownFieldsActor::StaticClass(), FTransform::Identity, Params);
+	}
+	if (FieldsView) FieldsView->UpdateFields(Population, *M, GameSeconds, Viewers);
+	TArray<FVector> Players;
+	GetPlayerPawns(Players);
+	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers, Players, ClaimedSeeds);
 }
 
 void UTownLifeSubsystem::RebuildPopulation(const TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe>& Plan)
@@ -464,6 +584,47 @@ namespace
 				}
 				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | total %d habitants, %d foyers, %d lieux, somme %08x"),
 					P.Residents.Num(), P.Households, P.Places.Num(), P.ComputeChecksum());
+			});
+		}));
+
+	// TownLife.Fields [site] : les champs d'un site, qui les a votes, et ou en sont leurs lopins.
+	FAutoConsoleCommandWithWorldAndArgs GTownLifeFields(
+		TEXT("TownLife.Fields"),
+		TEXT("Vie des villes : champs d'un site (vote, distance, travaux en cours) et cout de l'affichage. TownLife.Fields [site]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UTownLifeSubsystem* Sub = UTownLifeSubsystem::Get(World);
+			if (!Sub) return;
+			const int32 Site = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : INDEX_NONE;
+			Sub->RunWhenReady([Site](UTownLifeSubsystem& S)
+			{
+				const FTownPopulation& P = S.GetPopulation();
+				const double Now = S.GetGameSeconds();
+				int32 Total[5] = {}, Strips = 0, Workers = 0;
+				for (int32 f = 0; f < P.Fields.Num(); ++f)
+				{
+					const FSettlementField& F = P.Fields[f];
+					if (Site != INDEX_NONE && F.SiteId != Site) continue;
+					FString Line;
+					for (int32 s = 0; s < F.NumStrips(); ++s)
+					{
+						const int32 N = P.WorkersOn(f, s);
+						const FTownStripState St = TownFields::StateOf(F, s, N, Now);
+						++Total[(int32)St.Work];
+						++Strips;
+						Workers += N;
+						if (N == 0) Line += FString::Printf(TEXT(" [%d jachere]"), s);
+						else Line += FString::Printf(TEXT(" [%d %s %s %.0f %%, %d pers.]"), s, TownFields::WorkName(St.Work), TownFields::CropName(St.Crop), 100.0 * St.Progress, N);
+					}
+					if (Site == INDEX_NONE) continue;
+					double PathM = 0.0;
+					for (int32 k = 0; k + 1 < F.Path.Num(); ++k) PathM += FVector2D::Distance(FVector2D(F.Path[k].X, F.Path[k].Y), FVector2D(F.Path[k + 1].X, F.Path[k + 1].Y)) / FMath::Max(F.VoxPerM, 1);
+					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | champ %d (site #%d) : %d lopins, elu par %d foyers sur %d en %d tour(s) parmi %d terres | pente %.1f %%, a %d m de la premiere maison, chemin de %.0f m |%s"),
+						f, F.SiteId, F.NumStrips(), F.VotesFor, F.Voters, F.Rounds, F.Choices, F.SlopePct, F.ClearM, PathM, *Line);
+				}
+				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | champs : %d lopins, %d paysans | labour %d, semis %d, pousse %d, moisson %d, jachere %d"),
+					Strips, Workers, Total[0], Total[1], Total[2], Total[3], Total[4]);
+				if (const ATownFieldsActor* V = S.GetFields()) UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | champs affiches : %s"), *V->DescribeStats());
 			});
 		}));
 
@@ -548,10 +709,10 @@ namespace
 						++Count[(int32)W.Activity];
 						if (P.Places.IsValidIndex(W.Place) && !P.Places[W.Place].bIndoor) ++Outdoor;
 					}
-					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | %02d:00 site %s : %d habitants | %d chez eux, %d au travail, %d a la taverne, %d a l'eglise, %d jouent, %d au marche | %d en chemin, %d dehors a leur poste"),
+					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | %02d:00 site %s : %d habitants | %d chez eux, %d au travail, %d a la taverne, %d a l'eglise, %d jouent, %d au marche, %d discutent | %d en chemin, %d dehors a leur poste"),
 						HH, Site == INDEX_NONE ? TEXT("tous") : *FString::FromInt(Site), Total,
 						Count[(int32)ETownActivity::Home], Count[(int32)ETownActivity::Work], Count[(int32)ETownActivity::Tavern],
-						Count[(int32)ETownActivity::Church], Count[(int32)ETownActivity::Play], Count[(int32)ETownActivity::Market], Walking, Outdoor);
+						Count[(int32)ETownActivity::Church], Count[(int32)ETownActivity::Play], Count[(int32)ETownActivity::Market], Count[(int32)ETownActivity::Chat], Walking, Outdoor);
 					if (OnlyHour != INDEX_NONE) break;
 				}
 				const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
@@ -597,6 +758,33 @@ namespace
 			UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | %s"), *S->GetPopulation().Describe(Index));
 			UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | maintenant : %s%s (TownLife.Day %d pour sa journee)"),
 				W.bTraveling ? TEXT("en chemin, va ") : TEXT(""), ActivityName(W.Activity), Index);
+		}));
+
+	// TownLife.Scare [rayon_m] [distance_m] : un danger devant le joueur (ou pres de l'habitant suivi), sans rien creuser.
+	// TownLife.Scare trou <rayon_m> [distance_m] : creuse VRAIMENT le terrain (serveur), comme un coup : c'est alors la
+	// taille du trou qui decide jusqu'ou l'on a peur.
+	FAutoConsoleCommandWithWorldAndArgs GTownLifeScare(
+		TEXT("TownLife.Scare"),
+		TEXT("Vie des villes (debug) : fait fuir les habitants. TownLife.Scare [rayon en m, 30] [distance devant la camera en m, 8] | trou <rayon en m> [distance] (creuse vraiment)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UTownLifeSubsystem* S = UTownLifeSubsystem::Get(World);
+			const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			if (!S || !PC || !PC->PlayerCameraManager) return;
+			const bool bHole = Args.Num() > 1 && Args[0].Equals(TEXT("trou"), ESearchCase::IgnoreCase);
+			const int32 First = bHole ? 1 : 0;
+			const float RadiusM = Args.Num() > First ? FCString::Atof(*Args[First]) : 30.f;
+			const float AheadM = Args.Num() > First + 1 ? FCString::Atof(*Args[First + 1]) : 8.f;
+			const FVector At = PC->PlayerCameraManager->GetCameraLocation() + PC->PlayerCameraManager->GetCameraRotation().Vector() * AheadM * 100.f;
+			if (bHole)
+			{
+				for (TActorIterator<AChunckManager> It(World); It; ++It) { It->CarveSphereAt(At, RadiusM); break; }
+			}
+			else
+			{
+				S->ReportDanger(At, RadiusM * 100.f);
+			}
+			UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | danger signale en %s, rayon %.0f m"), *At.ToCompactString(), RadiusM);
 		}));
 
 	// TownLife.After <secondes> <commande ...> : lance une commande plus tard (scripts de test : -ExecCmds part au
@@ -694,9 +882,10 @@ namespace
 		}));
 
 	// TownLife.Watch <index|auto [site]|off> : la camera suit un habitant (auto : un passant pres du centre du site).
+	// TownLife.Watch jeu|veillee|marche|taverne|champ|garde|etal [site] : quelqu'un occupe a cela en ce moment.
 	FAutoConsoleCommandWithWorldAndArgs GTownLifeWatch(
 		TEXT("TownLife.Watch"),
-		TEXT("Vie des villes : la camera suit un habitant. TownLife.Watch <index> | auto [site] | off."),
+		TEXT("Vie des villes : la camera suit un habitant. TownLife.Watch <index> | auto [site] | jeu|veillee|marche|taverne|champ|garde|etal [site] | off."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			UTownLifeSubsystem* Sub = UTownLifeSubsystem::Get(World);
@@ -705,6 +894,29 @@ namespace
 			{
 				Sub->SetWatched(INDEX_NONE);
 				UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | camera liberee (le joueur reste en vol)"));
+				return;
+			}
+			struct FKind { const TCHAR* Name; ETownActivity Activity; ETownTrade Trade; };
+			static const FKind Kinds[] = {
+				{ TEXT("jeu"), ETownActivity::Play, ETownTrade::Child }, { TEXT("veillee"), ETownActivity::Chat, ETownTrade::Count },
+				{ TEXT("marche"), ETownActivity::Market, ETownTrade::Count }, { TEXT("taverne"), ETownActivity::Tavern, ETownTrade::Count },
+				{ TEXT("champ"), ETownActivity::Work, ETownTrade::Peasant }, { TEXT("garde"), ETownActivity::Work, ETownTrade::Guard },
+				{ TEXT("etal"), ETownActivity::Work, ETownTrade::Merchant } };
+			for (const FKind& K : Kinds)
+			{
+				if (!Args[0].Equals(K.Name, ESearchCase::IgnoreCase)) continue;
+				const int32 Site = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
+				Sub->RunWhenReady([K, Site](UTownLifeSubsystem& S)
+				{
+					const int32 Index = S.PickOccupied(Site, K.Activity, K.Trade);
+					if (Index == INDEX_NONE)
+					{
+						UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | personne a suivre (%s) en ce moment"), K.Name);
+						return;
+					}
+					S.SetWatched(Index, /*bFixedView*/ true);
+					UE_LOG(LogTownLife, Display, TEXT("VIE DES VILLES | la camera suit (%s) : %s"), K.Name, *S.GetPopulation().Describe(Index));
+				});
 				return;
 			}
 			const bool bAuto = Args[0].Equals(TEXT("auto"), ESearchCase::IgnoreCase);

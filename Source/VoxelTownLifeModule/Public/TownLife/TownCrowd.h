@@ -2,15 +2,17 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TownLife/TownIdle.h"
 #include "TownLife/TownPopulation.h"
+#include "TownLife/TownResidentActor.h"
 #include "TownCrowd.generated.h"
 
 class AChunckManager;
-class ATownResidentActor;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UTownCharacterSet;
 struct FSettlementPlan;
+enum class ETownActivity : uint8;
 
 // =====================================================================
 //  VIE DES VILLES, phase 3 : la foule visible autour des joueurs de CETTE machine.
@@ -23,6 +25,11 @@ struct FSettlementPlan;
 //      ACTIFS (candidats dehors ou en chemin maintenant, ou dans la demi-seconde qui vient) ;
 //   2) a chaque image : la position des actifs (arret dehors, ou point de l'itineraire), les MaxShown plus proches ;
 //   3) les itineraires par les rues, calcules a la demande dans un budget de temps par image, gardes en cache.
+//
+//  Phase 7 : sur place, chacun s'occupe (TownIdle.h : rondes, jeux, discussions), et la foule REAGIT a la pluie, au
+//  danger et au joueur (TownCrowdReact.cpp).
+//
+//  Phase 8 : les personnages animes font les GESTES de ce qu'ils font (TownCrowdGesture.cpp choisit, TownGesture.h dessine).
 //
 //  Les plus proches (TownLife.MaxAnimated, a moins de TownLife.AnimRadius) sont des personnages animes
 //  (ATownResidentActor) ; les autres restent des silhouettes.
@@ -52,6 +59,13 @@ struct FTownCrowdStats
 	double FrameMsAvg = 0.0;     // cout d'une image (moyenne glissante)
 	double FrameMsMax = 0.0;     // pire image depuis le dernier releve
 	double RefreshMs = 0.0;      // dernier calcul des candidats
+	float NearPlayerM = -1.f;    // distance (m) du plus proche d'un joueur au sol, pas de cote compris (-1 : personne a 10 m)
+	int32 Reacting = 0;          // parmi les affiches : en fuite, vers un abri, ou en reviennent
+	int32 Indoors = 0;           // caches derriere une porte par une reaction
+	int32 Sheltered = 0, Fled = 0, Alerted = 0;   // depuis le debut : abrites de la pluie, en fuite, gardes en alerte
+	int32 Gestures[24] = {};     // personnages animes par geste (indice : ETownGesture)
+	int32 Looking = 0;           // parmi eux : regardent quelqu'un
+	int32 Waved = 0;             // saluts au joueur, depuis le debut
 	double SpeedMin = 0.0, SpeedAvg = 0.0, SpeedMax = 0.0;   // vitesse a l'ecran des marcheurs affiches (m/s reels)
 };
 
@@ -64,8 +78,11 @@ public:
 	ATownCrowdActor();
 
 	// Une image : met a jour les silhouettes autour des points de vue (cm). Plan = celui d'ou vient la population.
+	// PlayersCm : les personnages de TOUS les joueurs (on s'ecarte d'eux, on les regarde).
 	void UpdateCrowd(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager,
-		double GameSeconds, const TArray<FVector>& ViewersCm, const TSet<uint32>& ClaimedSeeds);
+		double GameSeconds, const TArray<FVector>& ViewersCm, const TArray<FVector>& PlayersCm, const TSet<uint32>& ClaimedSeeds);
+	// Un danger vient d'eclater (explosion, coup qui creuse le terrain) : on s'en eloigne dans ce rayon.
+	void Scare(const FVector& Cm, float RadiusCm);
 	// La population a change (nouveau plan) : les indices gardes ne veulent plus rien dire.
 	void ForgetPopulation();
 	// Plus rien a montrer (pas de joueur local, affichage coupe).
@@ -101,6 +118,7 @@ private:
 		double PlannedEnd = 0.0;
 		double Start = 0.0;          // depart reel (plus tard s'il a fini en retard le trajet d'avant)
 		double Arrive = 0.0;         // arrivee reelle
+		double Pause = 0.0;          // secondes de jeu pendant lesquelles une reaction l'a arrete en chemin
 	};
 
 	struct FShown
@@ -114,11 +132,66 @@ private:
 		bool bWalking = false;
 		bool bLate = false;    // marche encore apres l'heure d'arrivee prevue
 		bool bAnimated = false;
+		bool bReacting = false;   // ecarte de son emploi du temps (TownCrowdReact.cpp)
+		FVector2D Offset = FVector2D::ZeroVector;   // pas de cote, deja ajoute a Feet
+		// Pour choisir son geste :
+		int32 Place = INDEX_NONE;      // lieu ou il est ; en chemin : INDEX_NONE
+		int32 TripFrom = INDEX_NONE, TripTo = INDEX_NONE;   // en chemin
+		bool bScared = false;          // sa reaction vient d'un danger (sinon : de la pluie)
+		bool bFleeing = false;         // il s'eloigne (faux : il attend, ou il revient)
+		FVector2D DangerCm = FVector2D::ZeroVector;
+		FTownAct Act;
+		ETownGesture FieldGesture = ETownGesture::None;   // au champ : ce qu'il y fait (TownFields)
 	};
+
+	// ---- Reactions (phase 7, TownCrowdReact.cpp) ----
+	enum class EReactMode : uint8 { Go, Wait, Back };   // il y va, il attend (derriere une porte : cache), il revient
+	struct FReact
+	{
+		EReactMode Mode = EReactMode::Go;
+		TArray<FVector2D> Path;   // cm, de l'endroit ou il a quitte sa place jusqu'a l'abri ; parcouru a l'envers au retour
+		TArray<float> Cum;        // distance cumulee jusqu'a chaque point
+		float Along = 0.f;        // ou il en est
+		float Speed = 0.f;
+		float Walked = 0.f;       // distance parcourue : cadence du pas
+		float Yaw = 0.f;
+		bool bDoor = false;       // l'abri est une porte : il disparait derriere
+		double Until = 0.0;       // il attend au moins jusque-la (secondes reelles)
+		double ScaredReal = -1.0e9;   // dernier danger pris en compte
+		FVector2D Pos = FVector2D::ZeroVector;
+		FVector2D LookAt = FVector2D::ZeroVector;   // sans abri : il regarde le danger
+	};
+	struct FDanger { FVector Cm; float RadiusCm; double Real; };
+
+	void UpdateRain(double Now, double GameSeconds, const FVector& ViewerCm);
+	bool WantsShelter(const FTownResident& R, ETownActivity Activity, double Now) const;
+	static void SetPath(FReact& X, const TArray<FVector2D>& Points);
+	bool FindShelter(const FTownPopulation& Pop, const FSettlementPlan& Plan, double VoxCm, const FVector2D& From, const FDanger* Danger, FReact& X) const;
+	// S : sa place selon l'emploi du temps (bVisible : s'y voit-il ?), remplacee par celle de sa reaction s'il en a une.
+	// Rend vrai s'il faut l'afficher.
+	bool ApplyReaction(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 r,
+		ETownActivity Activity, double Now, float Dt, bool bVisible, FShown& S);
+	// Derniere retouche de tous les affiches : pas de cote, regard vers le joueur, rotation en douceur.
+	void SettleShown(const FSettlementPlan& Plan, double VoxCm, float Dt, const TArray<FVector>& PlayersCm);
+
+	// ---- Gestes (phase 8, TownCrowdGesture.cpp) ----
+	// Remplit Act pour ceux qui peuvent etre montres en personnages. Real : temps commun a toutes les machines.
+	void ChooseActs(const FTownPopulation& Pop, double Real, double Now, const TArray<FVector>& PlayersCm);
+	struct FGreeting { double WaveUntil = 0.0; double NextTry = 0.0; };
+	TMap<int32, FGreeting> Greetings;     // habitant -> dernier salut au joueur (secondes reelles)
+
+	TMap<int32, FReact> Reacts;           // habitant -> sa reaction en cours
+	TMap<int32, double> NextShelterTry;   // pas de porte proche : prochain essai
+	TArray<FDanger> Dangers;
+	double SpotSeconds = 0.0;             // temps deja passe a preparer des places dans cette image (StandingSpot)
+	double PathSeconds = 0.0;             // temps deja passe a chercher des abris dans cette image
+	double NextRainReal = 0.0;
+	bool bRainKnown = false, bWet = false, bHeavyRain = false;
+	double RainChangedReal = 0.0, HeavyChangedReal = 0.0;
 
 	void EnsureComponents();
 	// Donne un personnage aux plus proches, reprend ceux des autres, et les place. Shown est marque.
-	void UpdateAnimated(const FTownPopulation& Pop);
+	void UpdateAnimated(const FTownPopulation& Pop, double Real, float Dt);
 	void ReleaseAllAnimated();
 	ATownResidentActor* TakeActor(bool bFemale);
 	UMaterialInstanceDynamic* ClothFor(ETownTrade Trade);
@@ -127,7 +200,15 @@ private:
 	static FVector PointAlong(const FRoute& Route, float Along, int32& OutSegment);
 	FRoute* GetRoute(int32 FromPlace, int32 ToPlace, bool& bOutReversed);
 	void BuildRoute(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 PlaceA, int32 PlaceB);
-	bool StandingSpot(const FTownPopulation& Pop, const AChunckManager& Manager, int32 Resident, int32 Place, double GameSeconds, FVector& OutFeet, float& OutYaw);
+	// Ou il se tient a ce lieu, et ce qu'il y fait (TownIdle) : pieds, regard, vitesse s'il s'y deplace.
+	void StandingSpot(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 Resident, int32 Place,
+		double GameSeconds, FVector& OutFeet, float& OutYaw, float* OutSpeedCmS = nullptr, ETownGesture* OutGesture = nullptr);
+	// Sa place selon l'emploi du temps et son trajet en cours ; faux s'il n'est pas visible (dedans, itineraire en calcul).
+	struct FWant { int32 A = INDEX_NONE; int32 B = INDEX_NONE; float Dist = 0.f; };
+	bool IdealPose(const FTownPopulation& Pop, const FSettlementPlan& Plan, const AChunckManager& Manager, int32 r, double GameSeconds,
+		double DtGame, const TArray<FVector>& ViewersCm, TMap<uint64, FWant>& Want, int32& Waiting, ETownActivity& OutActivity, FShown& S);
+	// Sol (cm) en ce point : interpole sur une grille de 1 m gardee en cache.
+	double GroundZ(const AChunckManager& Manager, const FVector2D& Cm);
 	void ApplyInstances(const FTownPopulation& Pop);
 	// Cet habitant se voit-il quand il est arrete a ce lieu ? (dehors, ou client en terrasse de taverne)
 	static bool IsSeenAt(const FTownPopulation& Pop, int32 Resident, int32 Place, int64 DayIndex);
@@ -141,20 +222,32 @@ private:
 	UPROPERTY() TArray<TObjectPtr<ATownResidentActor>> FreeMen;
 	UPROPERTY() TArray<TObjectPtr<ATownResidentActor>> FreeWomen;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Cloths;    // [metier]
+	UPROPERTY() TArray<TObjectPtr<UObject>> PropAssets;                 // garde en vie ce que PropLook designe
+	FTownPropLook PropLook;                                             // outils tenus par les personnages
 	bool bCharactersLoaded = false;
 	double LastFrameReal = 0.0;
 
 	TMap<uint64, FRoute> Routes;
 	TArray<int32> Candidates;
 	TArray<int32> Active;
+	TSet<int32> TooFar;                          // actifs hors de vue : oublies jusqu'au prochain releve (0,5 s)
 	TArray<uint8> Mark;                          // un octet par habitant : deja candidat ?
 	TMap<FIntPoint, TArray<int32>> PlaceCells;   // lieux par cellule de 64 m (cherche les lieux proches des joueurs)
 	int32 PlaceCellsBuiltFor = -1;               // nombre de lieux quand l'index a ete fait (-1 : a refaire)
-	TMap<int64, float> GroundCache;             // (habitant, lieu) -> sol (cm) au point ou il se tient
+	static constexpr double PlaceCellSizeM = 64.0;   // cellules de l'index des lieux
+	TMap<FIntPoint, float> GroundCache;         // noeud de la grille de 1 m -> sol (cm)
+	TMap<int64, FTownIdleSpots> SpotCache;      // (habitant, lieu) -> ou il peut s'y tenir
 	TArray<FShown> Shown;
 	TMap<int32, FTrip> Trips;    // habitant -> son trajet en cours
 	// Controle des sauts : position de chaque habitant montre a l'image precedente.
-	struct FSeen { FVector2D Pos; bool bWalking; };
+	struct FSeen
+	{
+		FVector2D Pos = FVector2D::ZeroVector;
+		bool bWalking = false;
+		float Yaw = 0.f;
+		FVector2D Offset = FVector2D::ZeroVector;   // son pas de cote d'alors
+		bool bValid = false;                        // faux : seul Offset est connu
+	};
 	TMap<int32, FSeen> LastSeen;
 	double LastSeenReal = 0.0;
 	double LastSeenGame = 0.0;

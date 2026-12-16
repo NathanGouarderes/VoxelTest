@@ -12,6 +12,7 @@ const TCHAR* ActivityName(ETownActivity Activity)
 	case ETownActivity::Church: return TEXT("a l'eglise");
 	case ETownActivity::Play:   return TEXT("joue dehors");
 	case ETownActivity::Market: return TEXT("au marche");
+	case ETownActivity::Chat:   return TEXT("discute avec ses voisins");
 	default:                    return TEXT("?");
 	}
 }
@@ -172,6 +173,7 @@ void TownSchedule::BuildDay(const FTownPopulation& Pop, int32 Resident, int64 Da
 			if (Dice.Chance(1) < 0.8f) B.Go(R.Church, ETownActivity::Church, H(9), H(10, 30), true);
 			B.Go(R.Home, ETownActivity::Home, 0, H(14) + Dice.Jitter(7, 60));   // arrivee 0 : des que la messe est finie
 			if (Dice.Chance(8) < 0.45f) B.Go(R.Tavern, ETownActivity::Tavern, H(15) + Dice.Jitter(9, 60), H(19) + Dice.Jitter(10, 60), true);
+			else if (Dice.Chance(20) < 0.45f) B.Go(R.Gather, ETownActivity::Chat, H(14, 45) + Dice.Jitter(21, 60), H(17) + Dice.Jitter(22, 60), true);
 			break;
 		}
 		int32 WorkFrom = H(7), WorkTo = H(18);
@@ -207,6 +209,12 @@ void TownSchedule::BuildDay(const FTownPopulation& Pop, int32 Resident, int64 Da
 		if (Dice.Chance(15) < TavernChance)
 		{
 			B.Go(R.Tavern, ETownActivity::Tavern, WorkTo + H(0, 20), H(21, 30) + Dice.Jitter(16, 75), true);
+		}
+		else if (Dice.Chance(20) < 0.4f)
+		{
+			// Sinon, une veillee : il rentre souper, puis ressort discuter avec ses voisins au coin de la rue.
+			B.Go(R.Home, ETownActivity::Home, 0, H(19, 15) + Dice.Jitter(21, 20));
+			B.Go(R.Gather, ETownActivity::Chat, H(19, 30), H(21) + Dice.Jitter(22, 40), true);
 		}
 		break;
 	}

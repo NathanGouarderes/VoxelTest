@@ -47,6 +47,10 @@ struct FTownPlace
 	// estimer la longueur d'un trajet sans calculer l'itineraire. Sans rue proche : StreetVox = SpotVox, acces 0.
 	FIntVector StreetVox = FIntVector::ZeroValue;
 	int32 AccessVox = 0;                          // distance du lieu a sa rue, en voxels
+	// Un lopin (phase 9) : numero du champ dans Fields, et du lopin dans ce champ. SpotVox est alors l'entree du lopin,
+	// StreetVox le depart du chemin du champ, AccessVox la longueur de ce chemin.
+	int32 Field = INDEX_NONE;
+	int32 Strip = INDEX_NONE;
 };
 
 struct FTownResident
@@ -59,6 +63,7 @@ struct FTownResident
 	int32 Church = INDEX_NONE;             // eglise de la paroisse ; INDEX_NONE : le site n'en a pas
 	int32 Play = INDEX_NONE;               // enfant : coin de rue devant chez lui
 	int32 Market = INDEX_NONE;             // artisan : l'etal ou il fait ses courses ; INDEX_NONE : pas de marche proche
+	int32 Gather = INDEX_NONE;             // paysan, artisan, marchand : coin de rue ou il retrouve ses voisins le soir
 	ETownTrade Trade = ETownTrade::Child;
 	bool bFemale = false;
 	bool bNightShift = false;              // garde : de nuit (18 h - 6 h) au lieu de jour
@@ -69,6 +74,8 @@ struct VOXELTOWNLIFEMODULE_API FTownPopulation
 {
 	TArray<FTownPlace> Places;
 	TArray<FTownResident> Residents;
+	TArray<FSettlementField> Fields;        // les champs du plan (copie : geometrie et vote)
+	TArray<TArray<int32>> PlaceOfStrip;     // champ -> lopin -> son lieu (INDEX_NONE : jachere)
 
 	// Pour chaque lieu, les habitants qui peuvent s'y trouver (foyer, travail, taverne, jeu). Sert a trouver vite qui
 	// est pres d'un joueur : on parcourt les lieux proches, pas toute la population. L'eglise n'y est PAS : toute la
@@ -89,4 +96,9 @@ struct VOXELTOWNLIFEMODULE_API FTownPopulation
 	void Build(const FSettlementPlan& Plan, int32 VoxelSizeCm);
 	uint32 ComputeChecksum() const;
 	FString Describe(int32 ResidentIndex) const;
+	// De la rue a un lieu, a pied : le chemin du champ, puis le passage jusqu'au lopin (voxels). Le lieu lui-meme est le
+	// dernier point ; pour un lieu ordinaire, c'est le seul.
+	void GetAccess(int32 Place, TArray<FVector2D>& OutVox) const;
+	// Combien de paysans tiennent ce lopin.
+	int32 WorkersOn(int32 Field, int32 Strip) const;
 };
