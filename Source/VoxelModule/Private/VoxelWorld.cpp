@@ -13,6 +13,11 @@ AVoxelWorld::AVoxelWorld()
     // Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
     PrimaryActorTick.bCanEverTick = true;
     ChunckManager = nullptr;
+#if WITH_EDITORONLY_DATA
+    // World Partition : meme raison que pour AChunckManager. Decharge avec sa cellule quand le joueur s'eloigne, il laissait
+    // le manager sans monde : CarveSphereVoxels sortait sans rien faire (plus de creusement). Il doit rester charge.
+    bIsSpatiallyLoaded = false;
+#endif
 
 }
 
