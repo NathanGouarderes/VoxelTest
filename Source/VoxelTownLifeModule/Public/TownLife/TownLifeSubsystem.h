@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "TownLife/TownPopulation.h"
+#include "Sim/SimFieldView.h"
 #include "TownLifeSubsystem.generated.h"
 
 class AChunckManager;
@@ -60,7 +61,9 @@ public:
 	// Debug : la camera du premier joueur local suit cet habitant (INDEX_NONE : arret). TownLife.Watch.
 	// bFixedView : la camera garde sa direction (dans l'axe de la rue) au lieu de rester dans le dos de l'habitant ; pour
 	// regarder quelqu'un qui tourne sur place (un enfant qui joue, un garde).
-	void SetWatched(int32 Resident, bool bFixedView = false) { WatchedResident = Resident; bWatchFlying = false; bWatchFixed = bFixedView; }
+	void SetWatched(int32 Resident, bool bFixedView = false) { WatchedResident = Resident; WatchedSimNpc = 0; bWatchFlying = false; bWatchFixed = bFixedView; }
+	// La camera suit un paysan du village simule au travail ; quand il a fini, un autre. TownLife.Watch simule.
+	void SetWatchedSim() { WatchedResident = INDEX_NONE; WatchedSimNpc = MAX_uint32; bWatchFlying = false; bWatchFixed = false; }
 	int32 GetWatched() const { return WatchedResident; }
 	// Un habitant en chemin pour encore au moins une minute reelle, le plus pres du centre du site (INDEX_NONE si
 	// personne) : TownLife.Watch auto.
@@ -77,6 +80,14 @@ public:
 	void RemoveFighter();
 	ATownFighter* GetFighter() const { return Fighter.Get(); }
 
+	// PNJ, phase 5 : la vue des champs du village simule, donnee par VoxelAIModule (ANpcFieldViewActor) a chaque nouvelle
+	// version, sur chaque machine qui a un ecran. Pour ce site, les champs et les paysans de la vie des villes ne sont plus
+	// dessines : ce sont ceux de la simulation, a leur place. Les autres sites ne changent pas.
+	void SetSimVillage(int32 SiteId, const FSimFieldView& View);
+	void ClearSimVillage();
+	int32 GetSimSiteId() const { return SimSiteId; }
+	const FSimFieldView& GetSimView() const { return SimView; }
+
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
@@ -86,6 +97,10 @@ private:
 	void TickPopulation();
 	void TickCrowd();
 	void TickWatch();
+	// TickWatch : la camera derriere ce point, le regard sur lui (en vol, sans collision).
+	void PlaceWatchCamera(APlayerController* PC, APawn* Pawn, const FVector& Feet, float Yaw);
+	// Le paysan simule suivi : ou il est. Faux si personne n'est au champ en ce moment.
+	bool SimWatchSpot(FVector& OutFeet, float& OutYaw);
 	// Une fois par partie, quand le joueur a ete pose sur le terrain : PromoteNearPlayer (TownLife.FighterAtStart).
 	void TickFighterAtStart();
 
@@ -103,10 +118,20 @@ private:
 	UPROPERTY() TObjectPtr<ATownCrowdActor> Crowd;
 	UPROPERTY() TObjectPtr<ATownFieldsActor> FieldsView;
 	int32 WatchedResident = INDEX_NONE;
+	uint32 WatchedSimNpc = 0;                                // 0 : personne ; MAX_uint32 : le premier au travail
 	bool bWatchFlying = false;
 	bool bWatchFixed = false;
 	TSet<uint32> ClaimedSeeds;
 	TWeakObjectPtr<ATownFighter> Fighter;
 	double PawnReadySince = -1.0;
 	bool bFighterAtStartDone = false;
+
+	// Village simule (phase 5).
+	FSimFieldView SimView;
+	int32 SimSiteId = INDEX_NONE;
+	TArray<uint32> SimClaimed;                               // paysans du site caches par nous (pas ceux d'un combattant)
+	int32 SimClaimedSite = INDEX_NONE;
+	const FSettlementPlan* SimClaimedPlan = nullptr;         // la population d'ou viennent ces graines
+	// Cache les paysans de la vie des villes du site simule ; a refaire si le site ou la population change.
+	void RefreshSimClaims();
 };

@@ -2,7 +2,7 @@
 
 // Les formes des champs (phase 9), construites une fois par partie. Cm ; X : le long du rang, Z : vers le haut, pied en 0.
 // Couleur des sommets : une nuance de gris, multipliee par la couleur de chaque instance ; alpha : prise au vent.
-// Inclus par TownFieldsActor.cpp seulement.
+// Inclus par TownFieldsActor.cpp (champs du plan) et TownFieldsSim.cpp (champs du village simule).
 #include "CoreMinimal.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -269,6 +269,48 @@ namespace TownFieldMeshes
 				const FVector4f C(Sh, Sh, Sh, 0.f);
 				M.Quad({ P[0], N, C }, { P[3], N, C }, { P[2], N, C }, { P[1], N, C });
 			}
+		}
+	}
+
+	// Pose le long de Along, a plat sur la pente donnee par Side, le dessus TOUJOURS vers le ciel : selon l'orientation du
+	// champ, Side est a droite ou a gauche d'Along.
+	inline FQuat LieAlong(const FVector& Along, const FVector& Side)
+	{
+		const bool bLeft = Along.X * Side.Y - Along.Y * Side.X < 0.0;
+		return FRotationMatrix::MakeFromXY(Along, bLeft ? -Side : Side).ToQuat();
+	}
+
+	// Couleur du couvert selon la culture et la pousse (espace lineaire).
+	inline FLinearColor CropColor(ETownCrop Crop, float Growth)
+	{
+		const FLinearColor Young(0.12f, 0.19f, 0.035f);
+		switch (Crop)
+		{
+		case ETownCrop::Wheat:
+		case ETownCrop::Oats:
+		{
+			const FLinearColor Green(0.085f, 0.14f, 0.028f);
+			const FLinearColor Ripe = Crop == ETownCrop::Wheat ? FLinearColor(0.50f, 0.32f, 0.08f) : FLinearColor(0.48f, 0.37f, 0.16f);
+			if (Growth < 0.6f) return FMath::Lerp(Young, Green, Growth / 0.6f);
+			return FMath::Lerp(Green, Ripe, FMath::SmoothStep(0.f, 1.f, (Growth - 0.6f) / 0.35f));
+		}
+		case ETownCrop::Beans: return FMath::Lerp(Young, FLinearColor(0.055f, 0.11f, 0.028f), Growth);
+		default:               return FMath::Lerp(Young, FLinearColor(0.10f, 0.165f, 0.075f), Growth);   // choux, un peu bleutes
+		}
+	}
+	inline const FLinearColor StrawColor(0.45f, 0.31f, 0.11f);
+	inline const FLinearColor WeedColor(0.11f, 0.16f, 0.04f);
+
+	// Hauteur d'une plante (1 = un metre), de la levee a la recolte.
+	inline float PlantHeight(ETownCrop Crop, float Growth)
+	{
+		const float G = FMath::Clamp(Growth, 0.f, 1.f);
+		switch (Crop)
+		{
+		case ETownCrop::Wheat: return 0.07f + 0.98f * FMath::SmoothStep(0.f, 0.75f, G);
+		case ETownCrop::Oats:  return 0.07f + 0.90f * FMath::SmoothStep(0.f, 0.75f, G);
+		case ETownCrop::Beans: return 0.07f + 0.72f * FMath::SmoothStep(0.f, 0.8f, G);
+		default:               return 0.18f + 1.02f * FMath::SmoothStep(0.f, 0.9f, G);   // choux : toute la plante grossit
 		}
 	}
 

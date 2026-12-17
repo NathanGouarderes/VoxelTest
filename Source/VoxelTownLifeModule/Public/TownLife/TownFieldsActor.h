@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TownLife/TownFields.h"
+#include "Sim/SimFieldView.h"
 #include "TownFieldsActor.generated.h"
 
 class AChunckManager;
@@ -37,6 +38,12 @@ public:
 	void HideAll();
 	FString DescribeStats() const;
 
+	// PNJ, phase 5 : les champs de ce site viennent du village simule ; ceux du plan n'y sont plus dessines (INDEX_NONE : aucun).
+	void SetHiddenSite(int32 SiteId);
+	// Les parcelles du village simule (TownFieldsSim.cpp) : par carreaux de 20 m sur 20 sillons, ce que l'etape a fait et ce
+	// qu'il reste a faire, au metre pres de pres ; de loin, la terre retournee, le couvert et le chaume en grands morceaux.
+	void UpdateSimFields(const FSimFieldView& View, const AChunckManager& Manager, double GameSeconds, const TArray<FVector>& ViewersCm);
+
 private:
 	enum EPiece : uint8
 	{
@@ -48,6 +55,8 @@ private:
 		bool bNear = false;
 		int32 Comp[Piece_Count];        // rang dans Pool (INDEX_NONE : rien)
 		TArray<float> Ground;           // sol (cm) aux noeuds [rang + 1] x [tous les 2 m] ; vide tant qu'il n'est pas vu de pres
+		FVector2D CenterCm = FVector2D::ZeroVector;   // carreau du village simule : son centre et son rayon (trous)
+		double RadiusCm = 0.0;
 		FStripView() { for (int32& C : Comp) C = INDEX_NONE; }
 	};
 	struct FWant { int64 Id = 0; int32 Key = 0; float Dist = 0.f; bool bNear = false; FTownStripState State; int32 Workers = 0; };
@@ -69,4 +78,16 @@ private:
 	TArray<FWant> Todo;
 	double BuildMsMax = 0.0, BuildMsTotal = 0.0;
 	int32 Builds = 0;
+	double FrameBuildSeconds = 0.0;                                           // temps deja pris dans cette image (budget commun)
+
+	// ---------- Village simule (TownFieldsSim.cpp) ----------
+	// Un carreau : 20 sillons de la sole Sole, sur 20 m de long. Parcel : indice dans la vue au moment du passage.
+	struct FSimWant { int64 Id = 0; int32 Key = 0; float Dist = 0.f; bool bNear = false; int32 Parcel = 0; int32 Sole = 0; int32 Along = 0; int32 Across = 0; double Done = 0.0; };
+	void BuildSimTile(const FSimFieldView& View, const FSimWant& W, const AChunckManager& Manager, FStripView& Tile);
+	int32 HiddenSiteId = INDEX_NONE;
+	TMap<int64, FStripView> SimTiles;                                         // champ << 24 | sole << 20 | rangee << 10 | carreau
+	TArray<FSimWant> SimTodo;
+	double NextSimScanReal = 0.0;
+	double SimBuildMsMax = 0.0, SimBuildMsTotal = 0.0;
+	int32 SimBuilds = 0;
 };

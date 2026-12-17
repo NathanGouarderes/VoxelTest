@@ -30,47 +30,12 @@ namespace
 	constexpr int32 NodeRows = TownFields::Rows + 1;
 	constexpr int32 MaxHoles = 4000;
 
-	// Pose le long de Along, a plat sur la pente donnee par Side, le dessus TOUJOURS vers le ciel : selon l'orientation du
-	// champ, Side est a droite ou a gauche d'Along.
-	FQuat LieAlong(const FVector& Along, const FVector& Side)
-	{
-		const bool bLeft = Along.X * Side.Y - Along.Y * Side.X < 0.0;
-		return FRotationMatrix::MakeFromXY(Along, bLeft ? -Side : Side).ToQuat();
-	}
-
-	// Couleur du couvert selon la culture et la pousse (espace lineaire).
-	FLinearColor CropColor(ETownCrop Crop, float Growth)
-	{
-		const FLinearColor Young(0.12f, 0.19f, 0.035f);
-		switch (Crop)
-		{
-		case ETownCrop::Wheat:
-		case ETownCrop::Oats:
-		{
-			const FLinearColor Green(0.085f, 0.14f, 0.028f);
-			const FLinearColor Ripe = Crop == ETownCrop::Wheat ? FLinearColor(0.50f, 0.32f, 0.08f) : FLinearColor(0.48f, 0.37f, 0.16f);
-			if (Growth < 0.6f) return FMath::Lerp(Young, Green, Growth / 0.6f);
-			return FMath::Lerp(Green, Ripe, FMath::SmoothStep(0.f, 1.f, (Growth - 0.6f) / 0.35f));
-		}
-		case ETownCrop::Beans: return FMath::Lerp(Young, FLinearColor(0.055f, 0.11f, 0.028f), Growth);
-		default:               return FMath::Lerp(Young, FLinearColor(0.10f, 0.165f, 0.075f), Growth);   // choux, un peu bleutes
-		}
-	}
-	const FLinearColor StrawColor(0.45f, 0.31f, 0.11f);
-	const FLinearColor WeedColor(0.11f, 0.16f, 0.04f);
-
-	// Hauteur d'une plante (1 = un metre), de la levee a la recolte.
-	float PlantHeight(ETownCrop Crop, float Growth)
-	{
-		const float G = FMath::Clamp(Growth, 0.f, 1.f);
-		switch (Crop)
-		{
-		case ETownCrop::Wheat: return 0.07f + 0.98f * FMath::SmoothStep(0.f, 0.75f, G);
-		case ETownCrop::Oats:  return 0.07f + 0.90f * FMath::SmoothStep(0.f, 0.75f, G);
-		case ETownCrop::Beans: return 0.07f + 0.72f * FMath::SmoothStep(0.f, 0.8f, G);
-		default:               return 0.18f + 1.02f * FMath::SmoothStep(0.f, 0.9f, G);   // choux : toute la plante grossit
-		}
-	}
+	// Formes, couleurs et hauteurs : partagees avec les champs du village simule (TownFieldMeshes.h).
+	using TownFieldMeshes::LieAlong;
+	using TownFieldMeshes::CropColor;
+	using TownFieldMeshes::PlantHeight;
+	using TownFieldMeshes::StrawColor;
+	using TownFieldMeshes::WeedColor;
 }
 
 ATownFieldsActor::ATownFieldsActor()
@@ -338,6 +303,7 @@ void ATownFieldsActor::BuildStrip(const FSettlementField& Field, int32 Strip, co
 
 void ATownFieldsActor::UpdateFields(const FTownPopulation& Pop, const AChunckManager& Manager, double GameSeconds, const TArray<FVector>& ViewersCm)
 {
+	FrameBuildSeconds = 0.0;
 	if (CVarTownFields.GetValueOnGameThread() == 0 || ViewersCm.Num() == 0 || Pop.Fields.Num() == 0)
 	{
 		HideAll();
@@ -355,6 +321,7 @@ void ATownFieldsActor::UpdateFields(const FTownPopulation& Pop, const AChunckMan
 		for (int32 f = 0; f < Pop.Fields.Num(); ++f)
 		{
 			const FSettlementField& F = Pop.Fields[f];
+			if (F.SiteId == HiddenSiteId && HiddenSiteId != INDEX_NONE) continue;   // le village simule a ses propres champs
 			const FBox Box(FVector(F.WorldMin.X, F.WorldMin.Y, F.MinZ) * VoxCm, FVector(F.WorldMax.X, F.WorldMax.Y, F.MaxZ) * VoxCm);
 			double FieldDist = TNumericLimits<double>::Max();
 			for (const FVector& V : ViewersCm) FieldDist = FMath::Min(FieldDist, FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(V)));
@@ -410,6 +377,14 @@ void ATownFieldsActor::UpdateFields(const FTownPopulation& Pop, const AChunckMan
 		++Builds;
 		if (FPlatformTime::Seconds() - T0 >= Budget) break;
 	}
+	FrameBuildSeconds = FPlatformTime::Seconds() - T0;
+}
+
+void ATownFieldsActor::SetHiddenSite(int32 SiteId)
+{
+	if (SiteId == HiddenSiteId) return;
+	HiddenSiteId = SiteId;
+	NextScanReal = 0.0;   // les lopins de ce site sont rendus au prochain passage
 }
 
 void ATownFieldsActor::NoteDig(const FTownPopulation& Pop, const FVector& Cm, float RadiusCm)
@@ -426,6 +401,10 @@ void ATownFieldsActor::NoteDig(const FTownPopulation& Pop, const FVector& Cm, fl
 			|| Cm.Y + RadiusCm < F.WorldMin.Y * VoxCm || Cm.Y - RadiusCm > F.WorldMax.Y * VoxCm) continue;
 		V.Value.Key = -1;   // a refaire
 	}
+	for (TPair<int64, FStripView>& T : SimTiles)
+	{
+		if (FVector2D::Distance(T.Value.CenterCm, FVector2D(Cm)) < T.Value.RadiusCm + RadiusCm) T.Value.Key = -1;
+	}
 }
 
 void ATownFieldsActor::ForgetPopulation()
@@ -440,6 +419,10 @@ void ATownFieldsActor::HideAll()
 	Views.Reset();
 	Todo.Reset();
 	NextScanReal = 0.0;
+	for (TPair<int64, FStripView>& T : SimTiles) ReleaseStrip(T.Value);
+	SimTiles.Reset();
+	SimTodo.Reset();
+	NextSimScanReal = 0.0;
 }
 
 FString ATownFieldsActor::DescribeStats() const
@@ -452,6 +435,10 @@ FString ATownFieldsActor::DescribeStats() const
 		Instances += C->GetInstanceCount();
 		++Comps;
 	}
-	return FString::Printf(TEXT("%d lopins montres dont %d de pres, %d pieces dans %d composants, %d trous | refaits %d, %.2f ms en moyenne, pire %.2f ms, en attente %d"),
-		Views.Num(), NearStrips, Instances, Comps, Holes.Num(), Builds, Builds > 0 ? BuildMsTotal / Builds : 0.0, BuildMsMax, Todo.Num());
+	int32 NearTiles = 0;
+	for (const TPair<int64, FStripView>& T : SimTiles) NearTiles += T.Value.bNear ? 1 : 0;
+	return FString::Printf(TEXT("%d lopins montres dont %d de pres, %d pieces dans %d composants, %d trous | refaits %d, %.2f ms en moyenne, pire %.2f ms, en attente %d")
+		TEXT("\nvillage simule (site %d) : %d carreaux montres dont %d de pres | refaits %d, %.2f ms en moyenne, pire %.2f ms, en attente %d"),
+		Views.Num(), NearStrips, Instances, Comps, Holes.Num(), Builds, Builds > 0 ? BuildMsTotal / Builds : 0.0, BuildMsMax, Todo.Num(),
+		HiddenSiteId, SimTiles.Num(), NearTiles, SimBuilds, SimBuilds > 0 ? SimBuildMsTotal / SimBuilds : 0.0, SimBuildMsMax, SimTodo.Num());
 }

@@ -393,6 +393,46 @@ int32 DaysToNewGrain(const FFarmRules& Rules, FSimTime Now)
 // =====================================================================
 //  Le travail
 // =====================================================================
+int32 FarmSoleFor(const FSimWorld& World, const FSimParcel& Parcel, EFarmStep Step, int32 DayOfYear)
+{
+	// Parmi les soles ou ce travail existe, celle dont la date limite est la plus proche. En aout, le ble avant l'avoine.
+	int32 Sole = INDEX_NONE;
+	int32 Deadline = MAX_int32;
+	for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
+	{
+		const FFarmStageRule& Rule = World.Farm.Year[Parcel.Soles[s].Stage];
+		const bool bMatch = Step == EFarmStep::Thresh ? Parcel.Soles[s].SheafKg > 0
+			: (Rule.Step == Step && FarmInWindow(Rule, DayOfYear) && (Parcel.Soles[s].Sown > 0 || !FarmIsGrowth(Step)));
+		const int32 Limit = Step == EFarmStep::Thresh ? 0 : Rule.End;
+		if (bMatch && Limit < Deadline) { Sole = s; Deadline = Limit; }
+	}
+	return Sole;
+}
+
+int32 FarmWorkRatePerMinute(const FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Recipe, const FSimParcel& Parcel, int32 Sole, EFarmStep Step)
+{
+	if (Step == EFarmStep::Thresh || Step == EFarmStep::Clear || Sole < 0 || Sole >= FFarmRules::NumSoles || !World.Catalog.IsValid()) { return 0; }
+	// Les memes lieux que ApplyFarmWork : le champ, la maison du foyer, et celle de l'aide s'il vient d'ailleurs.
+	const bool bOwner = Parcel.Home == Record.State.Home;
+	const FSimLocation* const Look[3] = { FindLocation(World, Parcel.Place), FindLocation(World, Parcel.Home),
+		bOwner ? nullptr : FindLocation(World, Record.State.Home) };
+	const int64 Full = FMath::Max<int64>(1, (int64)SoleAreaM2(Parcel, Sole) * World.Farm.Steps[(int32)Step].MinutesPerHectare / 10000);
+	// ApplyFarmWork : Part (pour mille) = Minutes x Vitesse / Full. Ici en millioniemes : mille fois plus fin.
+	return (int32)FMath::Min<int64>((int64)FarmSpeed(World, Recipe, Look) * 1000 / Full, MAX_int32);
+}
+
+int64 FarmSowableMillionths(const FSimWorld& World, const FSimParcel& Parcel, int32 Sole)
+{
+	const FSimLocation* Owner = FindLocation(World, Parcel.Home);
+	if (!Owner || Sole < 0 || Sole >= FFarmRules::NumSoles) { return 0; }
+	const ECrop Crop = FarmSeedCrop(World, Parcel, Parcel.Soles[Sole], *Owner);
+	if (Crop == ECrop::None) { return 0; }
+	// Toute la sole demande Surface x SeedPerHectare / 10 000 kg (FarmSeedKg) : le stock en couvre cette part.
+	const int64 Need = (int64)SoleAreaM2(Parcel, Sole) * World.Farm.Crops[(int32)Crop].SeedPerHectare;
+	const int64 Stock = SimStock::Count(*Owner, World.Eco.Crop[(int32)Crop]);
+	return Need <= 0 ? 1000000 : FMath::Min<int64>(Stock * 10000 * 1000000 / Need, 1000000);
+}
+
 bool FindFarmStep(const FSimWorld& World, FRecipeIndex Recipe, EFarmStep& OutStep)
 {
 	for (int32 s = 0; s < (int32)EFarmStep::Count; ++s)
@@ -473,17 +513,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		return true;
 	}
 
-	// La sole concernee : parmi celles ou ce travail existe, celle dont la date limite est la plus proche. En aout, le ble avant l'avoine.
-	int32 Sole = INDEX_NONE;
-	int32 Deadline = MAX_int32;
-	for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
-	{
-		const FFarmStageRule& Rule = Rules.Year[P.Soles[s].Stage];
-		const bool bMatch = Step == EFarmStep::Thresh ? P.Soles[s].SheafKg > 0
-			: (Rule.Step == Step && FarmInWindow(Rule, Day) && (P.Soles[s].Sown > 0 || !FarmIsGrowth(Step)));
-		const int32 Limit = Step == EFarmStep::Thresh ? 0 : Rule.End;
-		if (bMatch && Limit < Deadline) { Sole = s; Deadline = Limit; }
-	}
+	const int32 Sole = FarmSoleFor(World, P, Step, Day);
 	if (Sole == INDEX_NONE) { return false; }                  // fini par un autre pendant ce temps
 	FSimSole& S = P.Soles[Sole];
 	FSimFarmYear& Stats = CurrentFarmYear(World);

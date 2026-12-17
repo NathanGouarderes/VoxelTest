@@ -254,6 +254,15 @@ VOXELAISIMULATIONMODULE_API FFarmTask FindFarmTask(const FSimWorld& World, const
 /** Fin d'une seance au lieu Activity.Location : avance la sole, use les outils, paie l'aide. Faux si le travail n'existait plus. */
 VOXELAISIMULATIONMODULE_API bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Recipe, int32 Minutes);
 VOXELAISIMULATIONMODULE_API bool FindFarmStep(const FSimWorld& World, FRecipeIndex Recipe, EFarmStep& OutStep);
+/** La sole ou ce travail se fait ce jour-la : celle dont la date limite est la plus proche. INDEX_NONE : aucune.
+ *  Le meme choix que ApplyFarmWork : la vue des champs (SimFieldView.h) sait ainsi ou le paysan travaille des son arrivee. */
+VOXELAISIMULATIONMODULE_API int32 FarmSoleFor(const FSimWorld& World, const FSimParcel& Parcel, EFarmStep Step, int32 DayOfYear);
+/** Ce qu'une minute de cette seance fera de la sole, en millioniemes : la formule de ApplyFarmWork, outils compris.
+ *  0 pour battre et defricher, qui ne font pas avancer une sole rang par rang. */
+VOXELAISIMULATIONMODULE_API int32 FarmWorkRatePerMinute(const FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Recipe,
+	const FSimParcel& Parcel, int32 Sole, EFarmStep Step);
+/** Ce que les semences du foyer permettent encore de semer sur cette sole, en millioniemes : le semis s'arrete au sac vide. */
+VOXELAISIMULATIONMODULE_API int64 FarmSowableMillionths(const FSimWorld& World, const FSimParcel& Parcel, int32 Sole);
 
 // ---------- Le jour du village ----------
 /** Meteo, degats, etapes qui se ferment, betes, greniers, gages. Appele une fois par jour, a 3 h. */

@@ -187,6 +187,7 @@ void ATownCrowdActor::HideAll()
 {
 	Shown.Reset();
 	ReleaseAllAnimated();
+	ReleaseSimWorkers();
 	for (UInstancedStaticMeshComponent* C : Bodies)
 	{
 		if (C && C->GetInstanceCount() > 0) C->ClearInstances();

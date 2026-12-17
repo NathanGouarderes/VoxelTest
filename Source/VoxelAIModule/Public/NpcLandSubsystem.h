@@ -3,16 +3,19 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimFieldView.h"
 #include "NpcLandSubsystem.generated.h"
 
 class AChunckManager;
+class ANpcFieldViewActor;
 struct FVoxelBrushOp;
 
 /**
  * La simulation individuelle (FSimWorld), branchee sur le vrai monde. Serveur uniquement. Roadmap PNJ, phase 1.
  *
  * Un SEUL village pour l'instant : ses habitants vivent a l'heure de l'horloge du monde, sur la vraie terre autour de lui.
- * Rien de visible : la foule des villes (VoxelTownLifeModule) n'est ni lue ni changee. On regarde avec les commandes :
+ * Phase 5 : ce qui se voit des champs (SimFieldView.h) part vers toutes les machines par ANpcFieldViewActor ; la vie des
+ * villes y dessine les sillons et les paysans a la place de ses propres champs pour ce village. On regarde aussi avec :
  *   VoxelAI.NpcSheet [id]     fiche d'un habitant (sans id : un paysan)
  *   VoxelAI.Land [x y]        la terre sous le joueur, ou en (x, y) metres
  *   VoxelAI.Fields [n]        les parcelles, de la meilleure a la pire
@@ -79,6 +82,16 @@ private:
 	int64  EventCount = 0;
 
 	TArray<TFunction<void(UNpcLandSubsystem&)>> Pending;
+
+	// Phase 5 : la vue des champs, refaite quand la simulation a traite des evenements ou change de jour.
+	TWeakObjectPtr<ANpcFieldViewActor> FieldActor;
+	FSimFieldView FieldView;
+	int64  FieldViewEvents = -1;                             // EventCount a la derniere relecture
+	int64  FieldViewDay = -1;
+	int32  FieldViewReads = 0;
+	double FieldViewMsTotal = 0.0;
+	double FieldViewMsWorst = 0.0;
+	void RefreshFieldView();
 
 	bool TryStartBuild();
 	void FinishBuild();

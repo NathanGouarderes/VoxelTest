@@ -1,5 +1,6 @@
 #include "NpcLandSubsystem.h"
 #include "VoxelAIModule.h"
+#include "NpcFieldViewActor.h"
 #include "ChunckManager.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "Settlement/FSettlementPlan.h"
@@ -215,6 +216,7 @@ void UNpcLandSubsystem::Deinitialize()
 	if (AChunckManager* M = Manager.Get()) { M->OnBrushOpCommitted.Remove(BrushHandle); }
 	Building.Reset();                                        // le thread garde sa propre reference : il finit sans nous
 	Village.Reset();
+	if (ANpcFieldViewActor* Actor = FieldActor.Get()) { Actor->Destroy(); }
 	Super::Deinitialize();
 }
 
@@ -360,6 +362,14 @@ void UNpcLandSubsystem::FinishBuild()
 	int32 Touched = 0;
 	for (const FVoxelEditEntry& Entry : M->EditJournal.Items) { Touched += ApplyOp(Entry.Op); }
 
+	// La vue des champs : un acteur replique, qui la porte a toutes les machines.
+	FActorSpawnParameters Params;
+	Params.Name = MakeUniqueObjectName(GetWorld(), ANpcFieldViewActor::StaticClass(), TEXT("ChampsDuVillageSimule"));
+	Params.ObjectFlags |= RF_Transient;                      // jamais sauvegarde avec le niveau : refait a chaque partie
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	FieldActor = GetWorld()->SpawnActor<ANpcFieldViewActor>(ANpcFieldViewActor::StaticClass(), FTransform::Identity, Params);
+	RefreshFieldView();
+
 	UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeVillage());
 	if (Touched > 0) { UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d trous du journal relus, %d cellules abimees"), M->EditJournal.Items.Num(), Touched); }
 
@@ -387,6 +397,8 @@ void UNpcLandSubsystem::AdvanceVillage()
 		EventCount += AdvanceSimTo(*Village, FMath::Min(Target, Village->Now + NpcLandStepSeconds));
 	}
 	while (Village->Now < Target && FPlatformTime::Seconds() - Start < BudgetS);
+	// Des seances ont commence ou fini, ou un jour a passe (le ble pousse) : la vue des champs est relue.
+	if (EventCount != FieldViewEvents || Village->Now / SimTime::Day != FieldViewDay) { RefreshFieldView(); }
 
 	const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
 	TickTotalMs += Ms;
@@ -436,6 +448,24 @@ bool UNpcLandSubsystem::GetPlayerMeters(FIntPoint& OutMeters) const
 	return false;
 }
 
+void UNpcLandSubsystem::RefreshFieldView()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Npc_RefreshFieldView);
+	if (!Village.IsValid()) { return; }
+	const double T0 = FPlatformTime::Seconds();
+	FieldViewEvents = EventCount;
+	FieldViewDay = Village->Now / SimTime::Day;
+	const bool bChanged = UpdateFieldView(*Village, FieldView);
+	if (bChanged)
+	{
+		if (ANpcFieldViewActor* Actor = FieldActor.Get()) { Actor->SetView(SiteId, FieldView); }
+	}
+	const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+	++FieldViewReads;
+	FieldViewMsTotal += Ms;
+	FieldViewMsWorst = FMath::Max(FieldViewMsWorst, Ms);
+}
+
 FString UNpcLandSubsystem::DescribeVillage() const
 {
 	if (!Village.IsValid()) { return TEXT("VILLAGE SIMULE | pas pret"); }
@@ -448,7 +478,10 @@ FString UNpcLandSubsystem::DescribeVillage() const
 		TEXT("calcul (hors thread principal) : terre %.0f ms, habitants %.0f ms | par frame : %.3f ms en moyenne, %.2f ms au pire, %lld evenements"),
 		SiteId, O.X, O.Y, Alive, Village->Town.HousePositionsMeters.Num(), *SimCalendar::FormatDate(Village->Now), LateMinutes, *DescribeLand(*Village),
 		*(DescribeEconomy(*Village) + TEXT("\n") + DescribeLandChoices(*Village) + TEXT("\n") + DescribeBeliefs(*Village)), *DescribeFarmYears(*Village, 5),
-		LandMs, PeopleMs, TickCount > 0 ? TickTotalMs / TickCount : 0.0, TickWorstMs, EventCount);
+		LandMs, PeopleMs, TickCount > 0 ? TickTotalMs / TickCount : 0.0, TickWorstMs, EventCount)
+		+ FString::Printf(TEXT("\nvue des champs : version %u, %d parcelles, %d seances au champ | relue %d fois, %.3f ms en moyenne, %.2f ms au pire"),
+			FieldView.Version, FieldView.Parcels.Num(), FieldView.Workers.Num(), FieldViewReads,
+			FieldViewReads > 0 ? FieldViewMsTotal / FieldViewReads : 0.0, FieldViewMsWorst);
 }
 
 namespace

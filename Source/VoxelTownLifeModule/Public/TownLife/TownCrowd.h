@@ -8,6 +8,7 @@
 #include "TownCrowd.generated.h"
 
 class AChunckManager;
+struct FSimFieldView;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UTownCharacterSet;
@@ -98,6 +99,16 @@ public:
 	static FLinearColor GetTradeColor(ETownTrade Trade);
 	// Ou est affiche cet habitant (faux s'il ne l'est pas) : pour suivre quelqu'un avec la camera.
 	bool GetShown(int32 Resident, FVector& OutFeet, float& OutYaw) const;
+
+	// PNJ, phase 5 (TownCrowdSim.cpp) : les paysans du village simule au travail, au passage en cours de leur sole et avec
+	// le geste de l'etape. Memes personnages que la foule ; ils ne sont dessines qu'au champ, de Arrive a End.
+	void UpdateSimWorkers(const FSimFieldView& View, const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
+	void ReleaseSimWorkers();
+	int32 NumSimWorkersShown() const { return SimBodies.Num(); }
+	// Parmi eux, ceux qui ont le corps de femme (TownLife.SimFields : verifier que chacun a le corps de son sexe).
+	int32 NumSimWomenShown() const;
+	// Ou se tient le paysan numero Worker de la vue a cet instant, dessine ou non (faux si sa parcelle manque) : la camera.
+	static bool GetSimWorkerPose(const FSimFieldView& View, int32 Worker, double GameSeconds, double TimeScale, FVector2D& OutCm, float& OutYaw);
 
 private:
 	struct FRoute
@@ -224,6 +235,9 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Cloths;    // [metier]
 	UPROPERTY() TArray<TObjectPtr<UObject>> PropAssets;                 // garde en vie ce que PropLook designe
 	FTownPropLook PropLook;                                             // outils tenus par les personnages
+	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> SimBodies;  // paysan du village simule (FNpcId) -> son personnage
+	double SimLastReal = 0.0;
+	void GiveBack(ATownResidentActor* Actor);                           // rendu a la reserve de son sexe
 	bool bCharactersLoaded = false;
 	double LastFrameReal = 0.0;
 
