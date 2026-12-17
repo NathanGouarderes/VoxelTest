@@ -42,9 +42,11 @@ namespace
 	{
 		const FSimJobDef* Job = FindJob(World, R.State.Job);
 		const FSimParcel* P = FindParcel(World, R.State.Home);
+		const FSimLandChoice* Choice = FindLandChoice(World, R.State.Home);
 		if (!P)
 		{
 			if (Job && Job->bWorksLand) { Text += TEXT("  Terre : AUCUNE. Un paysan sans champ ne recolte rien.\n"); }
+			if (Choice) { Text += TEXT("    ") + FormatLandChoice(World, *Choice) + TEXT("\n"); }
 			return;
 		}
 		const FLandRules& Rules = World.LandRules;
@@ -54,6 +56,27 @@ namespace
 
 		Text += FString::Printf(TEXT("  Terre du foyer : %.2f ha en (%d m, %d m), a %.0f m de la maison\n"), P->AreaM2() / 10000.0, Center.X, Center.Y, Distance);
 		Text += FString::Printf(TEXT("    qualite %d pour mille (1000 = terre parfaite)\n"), P->QualityPerMille);
+		// La tenure : la terre est au seigneur, le foyer la tient contre le champart.
+		const int32 Held = (int32)(World.Now / SimTime::Day) - P->HeldSinceDay;
+		Text += FString::Printf(TEXT("    tenue depuis %d ans et %d jours, champart %d pour mille de la moisson ; bandes %s%s"),
+			Held / SimCalendar::DaysPerYear, Held % SimCalendar::DaysPerYear, World.Tenure.RentPerMille,
+			P->HasFlag(ParcelFlag::RowSoles) ? TEXT("est-ouest (le long de la pente)") : TEXT("nord-sud"),
+			P->HasFlag(ParcelFlag::Terraces) ? (P->IsTerraced() ? TEXT(", en terrasses") : TEXT(", terrasses a batir")) : TEXT(""));
+		if (P->PrepMinutesLeft > 0)
+		{
+			Text += FString::Printf(TEXT(" ; encore %d h de %s avant le premier labour"), P->PrepMinutesLeft / 60,
+				P->HasFlag(ParcelFlag::Clearing) ? TEXT("defrichement") : TEXT("preparation"));
+		}
+		Text += TEXT("\n");
+		if (Choice) { Text += TEXT("    ") + FormatLandChoice(World, *Choice) + TEXT("\n"); }
+		// Chez le chef de foyer seulement : la liste coute un passage sur la population.
+		if (HouseholdHead(World, R.State.Home) == R.Identity.Id)
+		{
+			TArray<FLandOption> Options;
+			EvaluateLandOptions(World, R.State.Home, Options);
+			Text += FString::Printf(TEXT("    prudence %d pour mille ; ce qu'il verrait aujourd'hui :\n"), HouseholdPrudence(World, R.State.Home));
+			for (int32 o = 0; o < Options.Num() && o < 5; ++o) { Text += TEXT("      ") + FormatLandOption(Options[o]) + TEXT("\n"); }
+		}
 		if (World.Land.IsValid())
 		{
 			Text += FString::Printf(TEXT("    au milieu : %s\n"), *FormatLandCell(Rules, *World.Land, SimLand::CellOfMeters(Center.X, Center.Y)));
@@ -160,8 +183,9 @@ FString DescribeParcels(const FSimWorld& World, int32 MaxLines)
 	{
 		const FSimParcel& P = World.Parcels[Order[i]];
 		const FIntPoint C = P.CenterMeters();
-		Text += FString::Printf(TEXT("parcelle %d en (%d m, %d m) : qualite %d, moisson %d kg cette annee, %d l'an dernier, maison %u\n"),
-			Order[i], C.X, C.Y, (int32)P.QualityPerMille, (int32)P.YearHarvest, (int32)P.LastHarvest, P.Home.Value);
+		Text += FString::Printf(TEXT("parcelle %d en (%d m, %d m) : qualite %d, moisson %d kg cette annee, %d l'an dernier, maison %u, tenue depuis le jour %d%s%s\n"),
+			Order[i], C.X, C.Y, (int32)P.QualityPerMille, (int32)P.YearHarvest, (int32)P.LastHarvest, P.Home.Value, P.HeldSinceDay,
+			P.HasFlag(ParcelFlag::Terraces) ? TEXT(", terrasses") : TEXT(""), P.PrepMinutesLeft > 0 ? TEXT(", en preparation") : TEXT(""));
 	}
 	return Text;
 }

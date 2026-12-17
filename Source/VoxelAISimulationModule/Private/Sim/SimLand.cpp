@@ -1,5 +1,6 @@
 #include "Sim/SimLand.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimTenure.h"
 #include "Sim/SimArchive.h"
 #include "Sim/SimCalendar.h"
 #include "Algo/BinarySearch.h"
@@ -64,6 +65,7 @@ namespace
 				C.Soil = Sample.Soil;
 				C.SoilDepthDm = Sample.SoilDepthDm;
 				C.Use = Sample.Use;
+				if (C.Use == ELandUse::Free && Sample.TreesPerMille >= Rules.ForestTreesPerMille) { C.Use = ELandUse::Forest; }
 
 				// Pente : difference entre les deux voisines, soit 40 m, en pour mille. +X = est, +Y = nord.
 				const int64 RiseEast  = ((int64)Samples[S + 1].AltitudeCm - Samples[S - 1].AltitudeCm) * LandOne / (2 * CellMeters * 100);
@@ -102,124 +104,6 @@ namespace
 			}
 		}
 	}
-
-	// Les positions des villages et des champs sont alignees sur des blocs de la taille d'une parcelle : deux parcelles
-	// occupent le meme bloc ou n'ont aucune cellule en commun.
-	FIntPoint LandBlockOfMeters(const FIntVector& Meters, const FIntPoint& BlockCells)
-	{
-		const FIntPoint Cell = SimLand::CellOfMeters(Meters.X, Meters.Y);
-		return FIntPoint(SimLand::FloorDiv(Cell.X, BlockCells.X), SimLand::FloorDiv(Cell.Y, BlockCells.Y));
-	}
-
-	// Qualite du champ et de chaque sole, relue dans la grille. Un trou dans une seule bande n'appauvrit que cette bande.
-	void LandRefreshQuality(const FSimWorld& World, FSimParcel& P)
-	{
-		if (!World.Land.IsValid())
-		{
-			P.QualityPerMille = (uint16)World.LandRules.ReferencePerMille;
-			for (FSimSole& S : P.Soles) { S.QualityPerMille = P.QualityPerMille; }
-			return;
-		}
-		constexpr int32 AllHoles = SimLand::HoleSide * SimLand::HoleSide;
-		int64 Total = 0;
-		for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
-		{
-			int32 Begin, End;
-			SoleColumns(P, s, Begin, End);
-			int64 Sum = 0;
-			for (int32 Y = P.CellY; Y < P.CellY + P.SizeY; ++Y)
-			{
-				for (int32 X = P.CellX + Begin; X < P.CellX + End; ++X)
-				{
-					const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
-					if (!C) { continue; }                          // hors de la grille : compte comme mort
-					Sum += (int64)C->FertilityPerMille() * (AllHoles - FMath::CountBits(C->Holes)) / AllHoles;
-				}
-			}
-			P.Soles[s].QualityPerMille = (uint16)(Sum / FMath::Max(1, (End - Begin) * (int32)P.SizeY));
-			Total += Sum;
-		}
-		P.QualityPerMille = (uint16)(Total / FMath::Max(1, (int32)P.SizeX * P.SizeY));
-	}
-
-	void LandMarkField(FSimWorld& World, const FSimParcel& P)
-	{
-		if (!World.Land.IsValid()) { return; }
-		for (int32 Y = P.CellY; Y < P.CellY + P.SizeY; ++Y)
-		{
-			for (int32 X = P.CellX; X < P.CellX + P.SizeX; ++X)
-			{
-				if (FSimLandCell* C = World.Land->Find(FIntPoint(X, Y))) { C->Use = ELandUse::Field; }
-			}
-		}
-	}
-
-	void LandLink(FSimWorld& World, int32 ParcelIndex)
-	{
-		const FSimParcel& P = World.Parcels[ParcelIndex];
-		if (World.ParcelByLocation.Num() < World.Locations.Num())
-		{
-			const int32 Old = World.ParcelByLocation.Num();
-			World.ParcelByLocation.SetNum(World.Locations.Num());
-			for (int32 i = Old; i < World.ParcelByLocation.Num(); ++i) { World.ParcelByLocation[i] = INDEX_NONE; }
-		}
-		for (const FLocationId Id : { P.Home, P.Place })
-		{
-			const int32 Index = (int32)Id.Value - 1;
-			if (Id.IsValid() && World.ParcelByLocation.IsValidIndex(Index)) { World.ParcelByLocation[Index] = ParcelIndex; }
-		}
-	}
-
-	// Le lieu « champ » d'une parcelle neuve. Un champ sans parcelle (vieille sauvegarde : la ferme commune) est repris avec ses outils.
-	FLocationId LandMakePlace(FSimWorld& World, const FSimJobDef& Job, const FIntVector& PositionMeters)
-	{
-		for (FSimLocation& L : World.Locations)
-		{
-			if (L.Kind == ELocationKind::Workplace && L.Job == Job.Id && FindParcel(World, L.Id) == nullptr)
-			{
-				L.PositionMeters = PositionMeters;
-				return L.Id;
-			}
-		}
-		FSimLocation& L = World.Locations.AddDefaulted_GetRef();
-		L.Id.Value = (uint32)World.Locations.Num();               // position + 1, comme tous les lieux
-		L.Kind = ELocationKind::Workplace;
-		L.PositionMeters = PositionMeters;
-		L.Job = Job.Id;
-		L.PlaceType = Job.PlaceType;
-		L.PlaceTypeIndex = World.Catalog.IsValid() ? World.Catalog->FindPlaceType(Job.PlaceType) : FPlaceTypeIndex();
-		return L.Id;
-	}
-
-	// Parcourt les blocs en anneaux carres autour du village, du plus proche au plus loin. Un seul passage pour tous les foyers.
-	struct FLandBlockCursor
-	{
-		FIntPoint Center = FIntPoint::ZeroValue;
-		int32 MaxRing = 0;
-		int32 Ring = 0;
-		int32 Step = 0;
-
-		bool Next(FIntPoint& Out)
-		{
-			while (Ring <= MaxRing)
-			{
-				const int32 Side = 2 * Ring;                      // l'anneau a 4 cotes de Side blocs (1 seul bloc pour l'anneau 0)
-				const int32 Count = Ring == 0 ? 1 : 4 * Side;
-				if (Step >= Count) { ++Ring; Step = 0; continue; }
-				const int32 Along = Ring == 0 ? 0 : Step % Side;
-				switch (Ring == 0 ? 0 : Step / Side)
-				{
-				case 0:  Out = Center + FIntPoint(-Ring + Along, -Ring); break;   // bord sud, vers l'est
-				case 1:  Out = Center + FIntPoint(Ring, -Ring + Along);  break;   // bord est, vers le nord
-				case 2:  Out = Center + FIntPoint(Ring - Along, Ring);   break;   // bord nord, vers l'ouest
-				default: Out = Center + FIntPoint(-Ring, Ring - Along);  break;   // bord ouest, vers le sud
-				}
-				++Step;
-				return true;
-			}
-			return false;
-		}
-	};
 }
 
 // =====================================================================
@@ -237,9 +121,15 @@ void FSimUniformLand::SampleTile(const FIntPoint& Tile, TArray<FSimLandSample>& 
 			const int64 NorthM = (int64)(Tile.Y * TileCells + Y - 1) * CellMeters + CellMeters / 2;
 			FSimLandSample& S = Out[X + Y * SampleSide];
 			S.AltitudeCm = (int32)(BaseAltitudeCm + (EastM * RiseEastPerMille + NorthM * RiseNorthPerMille) / 10);   // m x pour mille / 10 = cm
-			S.Soil = Soil;
+			S.Soil = EastM >= EastSoilFromM ? EastSoil : Soil;
 			S.SoilDepthDm = SoilDepthDm;
 			S.Use = ELandUse::Free;
+			S.TreesPerMille = EastM >= ForestFromEastM ? 1000 : 0;
+			const FIntPoint Cell(Tile.X * TileCells + X - 1, Tile.Y * TileCells + Y - 1);
+			for (const FUseRect& R : Uses)
+			{
+				if (Cell.X >= R.Cells.Min.X && Cell.X < R.Cells.Max.X && Cell.Y >= R.Cells.Min.Y && Cell.Y < R.Cells.Max.Y) { S.Use = R.Use; }
+			}
 		}
 	}
 }
@@ -284,6 +174,20 @@ FSimLandFactors ComputeLandFactors(const FLandRules& Rules, const FSimLandCell& 
 	return F;
 }
 
+int32 CellFertilityPerMille(const FSimWorld& World, const FSimLandCell& Cell, int32 TerracePerMille)
+{
+	constexpr int32 AllHoles = SimLand::HoleSide * SimLand::HoleSide;
+	int32 Fertility = Cell.FertilityPerMille();
+	if (TerracePerMille < LandOne && Cell.SlopePercent > World.LandRules.EasySlopePercent && World.Land.IsValid())
+	{
+		// Une terrasse est un replat : on recalcule les six facteurs avec une pente reduite. Le reste de la cellule ne change pas.
+		FSimLandCell Flat = Cell;
+		Flat.SlopePercent = (uint8)((int32)Cell.SlopePercent * TerracePerMille / LandOne);
+		Fertility = ComputeLandFactors(World.LandRules, Flat, World.Land->SeaLevelM).Product() / 5 * 5;   // meme arrondi que FertilityHalfPercent
+	}
+	return (int32)((int64)Fertility * (AllHoles - FMath::CountBits(Cell.Holes)) / AllHoles);
+}
+
 int32 BuildLandAround(FSimLandMap& Map, const ISimLandSource& Source, const FLandRules& Rules, const FIntPoint& CenterMeters, int32 RadiusM)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_BuildLand);
@@ -312,120 +216,97 @@ int32 BuildLandAround(FSimLandMap& Map, const ISimLandSource& Source, const FLan
 // =====================================================================
 //  Les parcelles
 // =====================================================================
+// Qualite du champ et de chaque sole, relue dans la grille. Un trou dans une seule bande n'appauvrit que cette bande.
+void RefreshParcelQuality(const FSimWorld& World, FSimParcel& P)
+{
+	if (!World.Land.IsValid())
+	{
+		P.QualityPerMille = (uint16)World.LandRules.ReferencePerMille;
+		for (FSimSole& S : P.Soles) { S.QualityPerMille = P.QualityPerMille; }
+		return;
+	}
+	const int32 Terrace = P.IsTerraced() ? World.Tenure.TerraceSlopePerMille : LandOne;
+	int64 Total = 0;
+	for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
+	{
+		const FIntRect R = SoleCells(P, s);
+		int64 Sum = 0;
+		for (int32 Y = R.Min.Y; Y < R.Max.Y; ++Y)
+		{
+			for (int32 X = R.Min.X; X < R.Max.X; ++X)
+			{
+				const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
+				if (C) { Sum += CellFertilityPerMille(World, *C, Terrace); }   // hors de la grille : compte comme mort
+			}
+		}
+		P.Soles[s].QualityPerMille = (uint16)(Sum / FMath::Max(1, R.Area()));
+		Total += Sum;
+	}
+	P.QualityPerMille = (uint16)(Total / FMath::Max(1, (int32)P.SizeX * P.SizeY));
+}
+
+void MarkLandCells(FSimWorld& World, int32 CellX, int32 CellY, int32 SizeX, int32 SizeY, ELandUse Use)
+{
+	if (!World.Land.IsValid()) { return; }
+	for (int32 Y = CellY; Y < CellY + SizeY; ++Y)
+	{
+		for (int32 X = CellX; X < CellX + SizeX; ++X)
+		{
+			if (FSimLandCell* C = World.Land->Find(FIntPoint(X, Y))) { C->Use = Use; }
+		}
+	}
+}
+
+void LinkParcel(FSimWorld& World, int32 ParcelIndex)
+{
+	const FSimParcel& P = World.Parcels[ParcelIndex];
+	if (World.ParcelByLocation.Num() < World.Locations.Num())
+	{
+		const int32 Old = World.ParcelByLocation.Num();
+		World.ParcelByLocation.SetNum(World.Locations.Num());
+		for (int32 i = Old; i < World.ParcelByLocation.Num(); ++i) { World.ParcelByLocation[i] = INDEX_NONE; }
+	}
+	for (const FLocationId Id : { P.Home, P.Place })
+	{
+		const int32 Index = (int32)Id.Value - 1;
+		if (Id.IsValid() && World.ParcelByLocation.IsValidIndex(Index)) { World.ParcelByLocation[Index] = ParcelIndex; }
+	}
+}
+
+void RelinkAllParcels(FSimWorld& World)
+{
+	World.ParcelByLocation.Reset();
+	World.ParcelByLocation.Init(INDEX_NONE, World.Locations.Num());
+	for (int32 p = 0; p < World.Parcels.Num(); ++p) { LinkParcel(World, p); }
+}
+
+// Un champ sans parcelle (vieille sauvegarde, ou champ d'un foyer parti) est repris avec ses outils.
+FLocationId MakeParcelPlace(FSimWorld& World, const FSimJobDef& Job, const FIntVector& PositionMeters)
+{
+	for (FSimLocation& L : World.Locations)
+	{
+		if (L.Kind == ELocationKind::Workplace && L.Job == Job.Id && FindParcel(World, L.Id) == nullptr)
+		{
+			L.PositionMeters = PositionMeters;
+			return L.Id;
+		}
+	}
+	FSimLocation& L = World.Locations.AddDefaulted_GetRef();
+	L.Id.Value = (uint32)World.Locations.Num();               // position + 1, comme tous les lieux
+	L.Kind = ELocationKind::Workplace;
+	L.PositionMeters = PositionMeters;
+	L.Job = Job.Id;
+	L.PlaceType = Job.PlaceType;
+	L.PlaceTypeIndex = World.Catalog.IsValid() ? World.Catalog->FindPlaceType(Job.PlaceType) : FPlaceTypeIndex();
+	return L.Id;
+}
+
 const FSimParcel* FindParcel(const FSimWorld& World, FLocationId HomeOrPlace)
 {
 	const int32 Index = (int32)HomeOrPlace.Value - 1;
 	if (!HomeOrPlace.IsValid() || !World.ParcelByLocation.IsValidIndex(Index)) { return nullptr; }
 	const int32 Parcel = World.ParcelByLocation[Index];
 	return World.Parcels.IsValidIndex(Parcel) ? &World.Parcels[Parcel] : nullptr;
-}
-
-void AssignParcels(FSimWorld& World)
-{
-	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_AssignParcels);
-	const FSimJobDef* LandJob = World.Jobs.FindByPredicate([](const FSimJobDef& J) { return J.bWorksLand; });
-	if (!LandJob) { return; }
-	const FLandRules& Rules = World.LandRules;
-
-	// 1) Les foyers paysans, dans l'ordre du TABLEAU : c'est lui qui departage, donc le resultat est reproductible.
-	TArray<uint8> HomeSeen;
-	HomeSeen.SetNumZeroed(World.Locations.Num());
-	TArray<uint8> ParcelWorked;
-	ParcelWorked.SetNumZeroed(World.Parcels.Num());
-	TArray<FLocationId> Landless;
-	for (const FNpcRecord& R : World.Population)
-	{
-		if (!IsSimulatedNpc(R) || R.State.Job != LandJob->Id || !FindLocation(World, R.State.Home)) { continue; }
-		uint8& Seen = HomeSeen[(int32)R.State.Home.Value - 1];
-		if (Seen) { continue; }                                // un seul champ par foyer, meme avec deux paysans
-		Seen = 1;
-		if (const FSimParcel* P = FindParcel(World, R.State.Home)) { ParcelWorked[(int32)(P - World.Parcels.GetData())] = 1; }
-		else { Landless.Add(R.State.Home); }
-	}
-	if (Landless.Num() == 0) { return; }
-
-	// 2) Une terre dont le foyer n'a plus de paysan passe a un foyer qui en manque, avec ses outils et son grain.
-	//    Sans cela, chaque generation ouvrirait de nouveaux champs et la liste des lieux grossirait sans fin.
-	int32 NextLandless = 0;
-	for (int32 p = 0; p < ParcelWorked.Num() && NextLandless < Landless.Num(); ++p)
-	{
-		if (ParcelWorked[p]) { continue; }
-		FSimParcel& P = World.Parcels[p];
-		World.ParcelByLocation[(int32)P.Home.Value - 1] = INDEX_NONE;
-		P.Home = Landless[NextLandless++];
-		LandLink(World, p);
-	}
-	if (NextLandless >= Landless.Num()) { SumMouths(World); return; }
-
-	// 3) Sinon, une terre neuve : la plus proche du village qui soit libre et cultivable.
-	const FIntPoint Block(FMath::Clamp(Rules.ParcelCellsX, 1, 255), FMath::Clamp(Rules.ParcelCellsY, 1, 255));
-	TSet<FIntPoint> Taken;                                     // recherche seulement, jamais parcouru
-	for (const FSimParcel& P : World.Parcels)                  // un champ d'une autre taille (vieille sauvegarde) deborde sur plusieurs blocs
-	{
-		for (int32 Y = SimLand::FloorDiv(P.CellY, Block.Y); Y <= SimLand::FloorDiv(P.CellY + P.SizeY - 1, Block.Y); ++Y)
-		{
-			for (int32 X = SimLand::FloorDiv(P.CellX, Block.X); X <= SimLand::FloorDiv(P.CellX + P.SizeX - 1, Block.X); ++X) { Taken.Add(FIntPoint(X, Y)); }
-		}
-	}
-	int64 SumX = 0, SumY = 0, Houses = 0;
-	for (const FSimLocation& L : World.Locations)
-	{
-		Taken.Add(LandBlockOfMeters(L.PositionMeters, Block));   // ni sur une maison, ni sur un atelier, ni sur un autre champ
-		if (L.Kind == ELocationKind::House) { SumX += L.PositionMeters.X; SumY += L.PositionMeters.Y; ++Houses; }
-	}
-	if (Houses == 0) { return; }
-	const FIntVector Village((int32)(SumX / Houses), (int32)(SumY / Houses), 0);
-	const int32 BlockMeters = FMath::Min(Block.X, Block.Y) * SimLand::CellMeters;
-
-	FLandBlockCursor Cursor;
-	Cursor.Center = LandBlockOfMeters(Village, Block);
-	Cursor.MaxRing = FMath::Max(0, Rules.MaxParcelDistanceM / BlockMeters);
-	FIntPoint At;
-	while (NextLandless < Landless.Num() && Cursor.Next(At))
-	{
-		FSimParcel P;
-		P.CellX = At.X * Block.X;
-		P.CellY = At.Y * Block.Y;
-		P.SizeX = (uint8)Block.X;
-		P.SizeY = (uint8)Block.Y;
-		const FIntPoint Center = P.CenterMeters();
-		const int64 DX = Center.X - Village.X;
-		const int64 DY = Center.Y - Village.Y;
-		if (DX * DX + DY * DY > (int64)Rules.MaxParcelDistanceM * Rules.MaxParcelDistanceM || Taken.Contains(At)) { continue; }
-
-		int32 AltitudeM = Village.Z;
-		if (World.Land.IsValid())
-		{
-			bool bFree = true;
-			for (int32 Y = P.CellY; Y < P.CellY + Block.Y && bFree; ++Y)
-			{
-				for (int32 X = P.CellX; X < P.CellX + Block.X && bFree; ++X)
-				{
-					const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
-					bFree = C != nullptr && C->Use == ELandUse::Free;
-				}
-			}
-			if (!bFree) { continue; }
-			const FSimLandCell* Middle = World.Land->Find(SimLand::CellOfMeters(Center.X, Center.Y));
-			AltitudeM = Middle ? Middle->AltitudeM : 0;
-		}
-		LandRefreshQuality(World, P);
-		if (P.QualityPerMille < Rules.MinParcelPerMille) { continue; }
-
-		P.Home = Landless[NextLandless++];
-		// Pendant « l'histoire », le champ est suppose cultive depuis toujours. Ensuite, une terre neuve est nue.
-		InitParcelSoles(World, P, !World.bDailyLifeEnabled);
-		P.Place = LandMakePlace(World, *LandJob, FIntVector(Center.X, Center.Y, AltitudeM));
-		const int32 Index = World.Parcels.Add(P);
-		LandLink(World, Index);
-		LandMarkField(World, P);
-	}
-	SumMouths(World);                                          // qui vit de sa terre, qui vit de la halle : cela vient de changer
-	if (NextLandless < Landless.Num())
-	{
-		UE_LOG(LogSimLand, Log, TEXT("%d foyer(s) paysan(s) sans terre : plus rien de libre et de cultivable a moins de %d m"),
-			Landless.Num() - NextLandless, Rules.MaxParcelDistanceM);
-	}
 }
 
 void RebuildLandDerived(FSimWorld& World)
@@ -437,14 +318,13 @@ void RebuildLandDerived(FSimWorld& World)
 			if (FSimLandCell* C = World.Land->Find(FIntPoint(D.X, D.Y))) { C->Holes |= D.Holes; }
 		}
 	}
-	World.ParcelByLocation.Reset();
-	World.ParcelByLocation.Init(INDEX_NONE, World.Locations.Num());
-	for (int32 p = 0; p < World.Parcels.Num(); ++p)
+	RelinkAllParcels(World);
+	for (FSimParcel& P : World.Parcels)
 	{
-		LandLink(World, p);
-		LandMarkField(World, World.Parcels[p]);
-		LandRefreshQuality(World, World.Parcels[p]);
+		MarkLandCells(World, P.CellX, P.CellY, P.SizeX, P.SizeY, ELandUse::Field);
+		RefreshParcelQuality(World, P);
 	}
+	RefreshWildPlots(World);                                   // friches et vieux bois : ce que le terrain de base ignore aussi
 }
 
 // =====================================================================
@@ -502,7 +382,8 @@ int32 ApplyCrater(FSimWorld& World, const FInt64Vector& CenterCm, int32 RadiusCm
 	{
 		if (P.CellX <= Max.X && P.CellX + P.SizeX > Min.X && P.CellY <= Max.Y && P.CellY + P.SizeY > Min.Y)
 		{
-			LandRefreshQuality(World, P);
+			RefreshParcelQuality(World, P);
+			P.Flags |= ParcelFlag::Shaken;                     // un trou dans son champ : le foyer y repensera
 		}
 	}
 	return Touched;
@@ -636,6 +517,8 @@ const TCHAR* LandUseName(ELandUse Use)
 	case ELandUse::Building: return TEXT("batiment");
 	case ELandUse::Road:     return TEXT("route");
 	case ELandUse::Water:    return TEXT("eau");
+	case ELandUse::Fallow:   return TEXT("friche");
+	case ELandUse::Forest:   return TEXT("bois");
 	default:                 return TEXT("?");
 	}
 }

@@ -802,6 +802,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 
 	// 5) Une terre par foyer, aucune cellule a deux foyers.
 	if (!ValidateParcels(World, OutError)) { return false; }
+	if (!ValidateTenure(World, OutError)) { return false; }                // ni friche sous un champ, ni champ mal marque
 
 	// 6) La file ne designe que des dossiers existants.
 	for (const FSimEvent& E : World.EventHeap)

@@ -5,6 +5,7 @@
 #include "Sim/SimFarm.h"        // FSimSole, ECrop
 
 struct FSimWorld;
+struct FSimJobDef;
 
 // =====================================================================
 //  LA TERRE (roadmap PNJ, phase 1)
@@ -62,6 +63,8 @@ enum class ELandUse : uint8
 	Building = 2,
 	Road     = 3,
 	Water    = 4,
+	Fallow   = 5,  // friche : un champ abandonne. Facile a reprendre les premieres annees
+	Forest   = 6,  // bois : la foret du terrain, ou une friche que personne n'a reprise
 	Count
 };
 
@@ -79,6 +82,7 @@ struct FLandRules
 	int32 FarWaterM           = 2000;   // sol sec
 	int32 FarWaterPerMille    = 800;
 	int32 FloodReachM         = 1000;   // une riviere plus lointaine ne menace pas la cellule
+	int32 ForestTreesPerMille = 600;    // densite d'arbres du terrain a partir de laquelle une cellule est un bois
 
 	// --- Parcelles ---
 	// Trois soles de 60 m sur 240 m, dont une en jachere : 4,3 hectares. Le foyer mange, seme, et nourrit un artisan.
@@ -123,6 +127,7 @@ struct FSimLandSample
 	ELandSoil Soil = ELandSoil::Unknown;
 	uint8     SoilDepthDm = 0;
 	ELandUse  Use = ELandUse::Free;      // batiment ou route ; l'eau est trouvee par la simulation
+	uint16    TreesPerMille = 0;         // densite des arbres. Au-dessus de FLandRules::ForestTreesPerMille : un bois
 };
 
 // Un point d'une riviere ou d'un lac. Deux points voisins ne sont pas a plus de 20 m l'un de l'autre.
@@ -154,6 +159,11 @@ public:
 	ELandSoil Soil = ELandSoil::Loam;
 	uint8     SoilDepthDm = 10;
 	TArray<FSimWaterPoint> Water;        // aucune riviere par defaut
+	int32     ForestFromEastM = MAX_int32;   // un bois couvre tout ce qui est a l'est de cette ligne
+	int32     EastSoilFromM = MAX_int32;     // a l'est de cette ligne, la terre est EastSoil
+	ELandSoil EastSoil = ELandSoil::Sand;
+	struct FUseRect { FIntRect Cells; ELandUse Use = ELandUse::Building; };   // [Min, Max[ en cellules
+	TArray<FUseRect> Uses;               // routes et batiments inventes, pour les tests
 
 	virtual void SampleTile(const FIntPoint& Tile, TArray<FSimLandSample>& Out) const override;
 	virtual void GatherWater(const FIntPoint& Tile, int32 ReachM, TArray<FSimWaterPoint>& Out) const override;
@@ -184,7 +194,16 @@ struct FSimLandDamage
 	uint16 Holes = 0;
 };
 
-// La terre d'un foyer : un carre de cellules, coupe en trois soles. 100 octets.
+// Ce qu'une parcelle a de particulier. Bits SAUVEGARDES : ne jamais renumeroter.
+namespace ParcelFlag
+{
+	constexpr uint8 RowSoles  = 1 << 0;  // les soles sont des bandes est-ouest : sur une pente nord-sud, elles suivent les courbes de niveau
+	constexpr uint8 Terraces  = 1 << 1;  // le foyer y a bati (ou y batit) des terrasses
+	constexpr uint8 Clearing  = 1 << 2;  // le travail a faire est un defrichement de bois : il donne du bois et il a fallu l'accord du seigneur
+	constexpr uint8 Shaken    = 1 << 3;  // un choc (cratere, grosse perte) : le foyer reconsiderera sa terre au prochain jour du village
+}
+
+// La terre d'un foyer : un rectangle de cellules, coupe en trois soles. 112 octets.
 struct FSimParcel
 {
 	int32       CellX = 0, CellY = 0;    // coin sud-ouest
@@ -197,27 +216,45 @@ struct FSimParcel
 	uint16      LastHarvest = 0;         // et l'an dernier
 	uint16      QualityPerMille = 0;     // DERIVE : moyenne des cellules, crateres compris. Non sauvegarde.
 	FSimSole    Soles[FFarmRules::NumSoles];
+	int32       HeldSinceDay = 0;        // jour (depuis l'an 0) ou le foyer l'a prise : l'habitude et l'attachement en viennent
+	int32       PrepMinutesLeft = 0;     // travail avant le premier labour : retourner la prairie, defricher, batir les terrasses
+	uint8       Flags = 0;               // ParcelFlag
+	bool HasFlag(uint8 Flag) const { return (Flags & Flag) != 0; }
+	bool IsTerraced() const { return HasFlag(ParcelFlag::Terraces) && PrepMinutesLeft <= 0; }   // les terrasses ne comptent qu'une fois baties
 
 	int32 AreaM2() const { return (int32)SizeX * SizeY * SimLand::CellAreaM2; }
 	FIntPoint CenterMeters() const { return FIntPoint((2 * CellX + SizeX) * SimLand::CellMeters / 2, (2 * CellY + SizeY) * SimLand::CellMeters / 2); }
 	bool Contains(int32 X, int32 Y) const { return X >= CellX && X < CellX + SizeX && Y >= CellY && Y < CellY + SizeY; }
 };
-static_assert(sizeof(FSimParcel) == 100, "FSimParcel : 100 octets prevus par foyer paysan");
+static_assert(sizeof(FSimParcel) == 112, "FSimParcel : 112 octets prevus par foyer paysan");
 
 // ---------- La grille ----------
 VOXELAISIMULATIONMODULE_API FSimLandFactors ComputeLandFactors(const FLandRules& Rules, const FSimLandCell& Cell, int32 SeaLevelM);
+/** Fertilite d'une cellule, crateres compris. Avec des terrasses, la pente ne compte plus que pour TerracePerMille. */
+VOXELAISIMULATIONMODULE_API int32 CellFertilityPerMille(const FSimWorld& World, const FSimLandCell& Cell, int32 TerracePerMille = 1000);
 /** Calcule les tuiles manquantes a moins de RadiusM du centre. Lourd : a lancer hors du thread principal. Renvoie leur nombre. */
 VOXELAISIMULATIONMODULE_API int32 BuildLandAround(FSimLandMap& Map, const ISimLandSource& Source, const FLandRules& Rules,
 	const FIntPoint& CenterMeters, int32 RadiusM);
 
 // ---------- Les parcelles ----------
-/** Donne une terre a chaque foyer paysan qui n'en a pas : d'abord une terre sans paysan, sinon la plus proche du village
- *  qui soit libre et cultivable. Appele a la creation et chaque 1er janvier. PROVISOIRE : en phase 3, chaque foyer choisira. */
+/** Chaque foyer paysan sans terre en choisit une (SimTenure.h), avec l'accord du village. Appele a la creation et chaque 1er janvier. */
 VOXELAISIMULATIONMODULE_API void AssignParcels(FSimWorld& World);
 /** La parcelle liee a ce lieu : la maison du foyer, ou le champ. nullptr si aucune. */
 VOXELAISIMULATIONMODULE_API const FSimParcel* FindParcel(const FSimWorld& World, FLocationId HomeOrPlace);
 /** Remet d'accord cellules, parcelles et index avec l'etat sauvegarde. Appele a la creation et apres un chargement. */
 VOXELAISIMULATIONMODULE_API void RebuildLandDerived(FSimWorld& World);
+
+// ---------- Outils de la tenure (SimTenure.cpp) : la parcelle et la grille restent d'accord ----------
+/** Relit la qualite du champ et de chaque sole dans la grille (crateres et terrasses compris). */
+VOXELAISIMULATIONMODULE_API void RefreshParcelQuality(const FSimWorld& World, FSimParcel& Parcel);
+/** Pose cet usage sur les cellules du rectangle (rien sans grille). */
+VOXELAISIMULATIONMODULE_API void MarkLandCells(FSimWorld& World, int32 CellX, int32 CellY, int32 SizeX, int32 SizeY, ELandUse Use);
+/** Remet l'index lieu -> parcelle d'accord pour cette parcelle. */
+VOXELAISIMULATIONMODULE_API void LinkParcel(FSimWorld& World, int32 ParcelIndex);
+/** Refait tout l'index lieu -> parcelle (apres un retrait de parcelle). */
+VOXELAISIMULATIONMODULE_API void RelinkAllParcels(FSimWorld& World);
+/** Le lieu « champ » d'une parcelle neuve : un champ orphelin est repris avec ses outils, sinon un nouveau lieu. */
+VOXELAISIMULATIONMODULE_API FLocationId MakeParcelPlace(FSimWorld& World, const FSimJobDef& Job, const FIntVector& PositionMeters);
 
 // ---------- Les crateres ----------
 /** Une boule creusee dans le monde. Ne touche que les cellules dont le SOL est atteint. Renvoie leur nombre. */

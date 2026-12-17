@@ -22,6 +22,7 @@ enum class EOpinionReason : uint8
 	Compatibility = 5,   // accord ou desaccord des caracteres
 	// --- Stockees (ecrites par des evenements) ---
 	Married       = 6,   // "m'a epouse" : s'estompe avec les annees
+	LandDispute   = 7,   // "le village lui a donne la terre que je voulais" : rancune
 	Count
 };
 

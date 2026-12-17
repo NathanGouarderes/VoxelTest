@@ -4,6 +4,7 @@
 #include "Clock/WorldClockSubsystem.h"
 #include "Settlement/FSettlementPlan.h"
 #include "Structs/FTerrainGenerator.h"
+#include "Structs/FTreeScatter.h"
 #include "Sim/SimNpcSheet.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -61,6 +62,7 @@ namespace
 	public:
 		int32 VoxCm = 10;
 		FTerrainGenerator Generator;                         // instance privee : aucun partage, donc aucun verrou
+		FTreeScatterer Trees;                                // les memes bois que ceux que le jeu plante (meme graine, memes reglages)
 		TSharedPtr<const FSettlementPlan, ESPMode::ThreadSafe> Plan;
 		TArray<FSimWaterPoint> Water;                        // rivieres proches
 		TMap<FIntPoint, ELandUse> Uses;                      // cellules prises par une maison ou une route (recherche seulement)
@@ -172,6 +174,8 @@ namespace
 					S.SoilDepthDm = S.Soil == ELandSoil::Unknown ? 6 : (uint8)FMath::Min(G.SoilVox * VoxCm / 10, 255);
 					const ELandUse* Use = Uses.Find(Cell);
 					S.Use = Use ? *Use : ELandUse::Free;
+					// Densite des arbres au milieu de la cellule, en unites du monde. Arrondie tout de suite, comme l'altitude.
+					S.TreesPerMille = (uint16)FMath::Clamp(FMath::RoundToInt(Trees.ComputeForestDensity(VX * VoxCm, VY * VoxCm) * 1000.0f), 0, 1000);
 				}
 			}
 		}
@@ -301,6 +305,17 @@ bool UNpcLandSubsystem::TryStartBuild()
 	Source->VoxCm = VoxCm;
 	Source->Plan = Plan;
 	Source->Generator.SetConfig(M->TerrainConfig);
+	{
+		FTreeScatterParams Trees;                            // comme AChunckManager le fait pour planter ses arbres
+		Trees.WorldSeed = M->TreeWorldSeed;
+		Trees.CellSize = M->TreeCellSize;
+		Trees.JitterRatio = M->TreeJitterRatio;
+		Trees.MinDensity = M->TreeMinDensity;
+		Trees.ForestWaveLength = M->TreeForestWeveLength;
+		Trees.GlobalDensityScale = M->TreeGlobalDensityScale;
+		Trees.VoxelSize = (int8)M->VoxelSize;
+		Source->Trees.SetParams(Trees);
+	}
 	Source->CopyRivers(M->GetGeneratedRivers(), CenterM, ReachM);
 	const int32 SeaLevelM = NpcLandToMeters(FMath::FloorToInt((float)M->TerrainConfig->Global.SeaLevel), VoxCm);
 	const uint32 Households = (uint32)FMath::Min<int32>(Houses.Num(), NpcIdLayout::MaxHouseholds / 2);   // l'autre moitie sert aux enfants a naitre
@@ -432,7 +447,7 @@ FString UNpcLandSubsystem::DescribeVillage() const
 	return FString::Printf(TEXT("VILLAGE SIMULE | site %d en (%d m, %d m) : %d habitants, %d maisons | %s | retard %.0f min de jeu\n%s\n%s\n%s\n")
 		TEXT("calcul (hors thread principal) : terre %.0f ms, habitants %.0f ms | par frame : %.3f ms en moyenne, %.2f ms au pire, %lld evenements"),
 		SiteId, O.X, O.Y, Alive, Village->Town.HousePositionsMeters.Num(), *SimCalendar::FormatDate(Village->Now), LateMinutes, *DescribeLand(*Village),
-		*DescribeEconomy(*Village), *DescribeFarmYears(*Village, 5),
+		*(DescribeEconomy(*Village) + TEXT("\n") + DescribeLandChoices(*Village)), *DescribeFarmYears(*Village, 5),
 		LandMs, PeopleMs, TickCount > 0 ? TickTotalMs / TickCount : 0.0, TickWorstMs, EventCount);
 }
 

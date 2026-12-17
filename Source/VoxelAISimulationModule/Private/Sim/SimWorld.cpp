@@ -26,6 +26,7 @@ namespace
 		SimWorldDailyLife = 3,                                // + vie quotidienne, joueurs, types de lieux, stocks, compteurs
 		SimWorldLand = 4,                                     // + parcelles des foyers, cellules creusees
 		SimWorldFarm = 5,                                     // + soles, eau du sol, bourses des lieux, bouches, bilans annuels
+		SimWorldTenure = 6,                                   // + tenure des parcelles, champart, friches, raisons des choix
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -312,7 +313,9 @@ namespace
 	{
 		CompactSocial(W);
 		AssignJobs(W, Rng);
-		AssignParcels(W);                                          // un nouveau paysan a besoin d'une terre
+		// Un nouveau paysan a besoin d'une terre. En vie quotidienne, il la cherche a son jour de la saison (ReconsiderLand) :
+		// tout le village le meme jour serait un a-coup.
+		if (!W.bDailyLifeEnabled) { AssignParcels(W); }
 		ScheduleEvent(W, W.Now + SimTime::Year, ESimEventType::Housekeeping, FNpcId());
 	}
 }
@@ -370,6 +373,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Land = Config.Land;
 	World.Farm = Config.Farm;
 	World.Economy = Config.Economy;
+	World.Tenure = Config.Tenure;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -591,6 +595,25 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.FarmYears.Empty();
 	}
 
+	// --- Version 6 : tenir sa terre. Les parcelles et les bilans sont deja lus : leur nombre est connu. ---
+	if (Version >= SimWorldTenure)
+	{
+		for (FSimParcel& P : World.Parcels)
+		{
+			Ar << P.HeldSinceDay;
+			Ar << P.PrepMinutesLeft;
+			Ar << P.Flags;
+		}
+		for (FSimFarmYear& Y : World.FarmYears) { Ar << Y.RentKg; }
+		Ar << World.WildPlots;
+		Ar << World.LandChoices;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.WildPlots.Empty();                                   // une terre tenue depuis toujours : HeldSinceDay = 0
+		World.LandChoices.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -677,6 +700,18 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			break;
 		case EChronicleType::Marriage:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mariage de %u et %u\n"), Year, Day, E.A.Value, E.B.Value);
+			break;
+		case EChronicleType::LandTaken:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : le foyer de %u prend une nouvelle terre\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::LandDeal:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u cede une terre a %u contre dedommagement\n"), Year, Day, E.B.Value, E.A.Value);
+			break;
+		case EChronicleType::LandArbitration:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : le village donne a %u la terre que %u voulait aussi\n"), Year, Day, E.A.Value, E.B.Value);
+			break;
+		case EChronicleType::LandCleared:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : le foyer de %u a fini de preparer sa terre\n"), Year, Day, E.A.Value);
 			break;
 		default:
 			break;

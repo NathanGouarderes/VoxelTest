@@ -48,6 +48,7 @@ enum class EFarmStep : uint8
 	Glean,
 	Thresh,
 	Rest,          // aucun geste : la jachere passe l'hiver. Sans cette attente, une sole glanee tot serait fumee le meme ete.
+	Clear,         // preparer une terre neuve : retourner la prairie, defricher, batir les terrasses (SimTenure.h). Hors calendrier.
 	Count
 };
 
@@ -128,6 +129,8 @@ struct FFarmRules
 		{ TEXT("Moissonner"), 3600, 1000 },
 		{ TEXT("Glaner"),     1500,  300 },
 		{ TEXT("Battre"),      480,  250 },    // 100 kg de grain par journee de fleau
+		{ NAME_None,             0,    0 },    // le repos : aucun geste
+		{ TEXT("Defricher"),     0,  600 },    // la duree vient de la parcelle (PrepMinutesLeft) ; urgence fixe : sans lui, pas de recolte
 	};
 	// La suite des etapes. Les fins de dates sont croissantes dans chaque culture : une etape fermee ne revient pas avant trois ans.
 	FFarmStageRule Year[NumStages] = {
@@ -215,6 +218,7 @@ struct FSimFarmYear
 	int32 HelpSessions = 0;              // seances faites chez un autre
 	int32 GrainPrice = 0;                // prix du ble a la halle, en deniers le kilo, au dernier jour compte
 	int32 Mouths = 0;
+	int32 RentKg = 0;                    // la gerbe du seigneur : champart preleve a la moisson
 };
 
 // Ce qu'un PNJ peut faire au champ maintenant.
@@ -229,8 +233,8 @@ struct FFarmTask
 };
 
 // ---------- Les champs ----------
-/** Colonnes de cellules [Begin, End[ de la sole, comptees depuis le bord ouest du champ. */
-VOXELAISIMULATIONMODULE_API void  SoleColumns(const FSimParcel& Parcel, int32 Sole, int32& OutBegin, int32& OutEnd);
+/** Cellules [Min, Max[ de la sole, en coordonnees du monde. Bandes nord-sud, ou est-ouest si ParcelFlag::RowSoles. */
+VOXELAISIMULATIONMODULE_API FIntRect SoleCells(const FSimParcel& Parcel, int32 Sole);
 VOXELAISIMULATIONMODULE_API int32 SoleAreaM2(const FSimParcel& Parcel, int32 Sole);
 /** Met les trois soles la ou elles en sont a cette date. bAlreadyFarmed faux : une terre neuve, rien n'y pousse encore. */
 VOXELAISIMULATIONMODULE_API void  InitParcelSoles(const FSimWorld& World, FSimParcel& Parcel, bool bAlreadyFarmed);

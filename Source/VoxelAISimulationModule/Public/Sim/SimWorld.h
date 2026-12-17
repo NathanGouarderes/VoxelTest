@@ -12,6 +12,7 @@
 #include "Sim/SimWeather.h"
 #include "Sim/SimFarm.h"
 #include "Sim/SimEconomy.h"
+#include "Sim/SimTenure.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -43,6 +44,7 @@ struct FSimWorldConfig
 	TSharedPtr<FSimLandMap> Land;
 	FFarmRules         Farm;
 	FEconomyRules      Economy;
+	FTenureRules       Tenure;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -61,6 +63,7 @@ struct FSimWorld
 	TSharedPtr<FSimLandMap> Land;            // recalculee depuis le terrain, jamais sauvegardee ; peut servir a plusieurs villages
 	FFarmRules           Farm;
 	FEconomyRules        Economy;
+	FTenureRules         Tenure;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -90,6 +93,8 @@ struct FSimWorld
 	int32    SoilWaterTenthMm = 800;                // eau du sol, en dixiemes de mm : une seule reserve pour le village
 	FSimTime StocksSeededAt = -1;                   // date des stocks de depart : ils dependent de la saison
 	TArray<FSimFarmYear>         FarmYears;         // un bilan par annee vecue
+	TArray<FSimWildPlot>         WildPlots;         // champs abandonnes : friches, puis bois
+	TArray<FSimLandChoice>       LandChoices;       // la derniere decision de chaque foyer sur sa terre, triee par maison
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population

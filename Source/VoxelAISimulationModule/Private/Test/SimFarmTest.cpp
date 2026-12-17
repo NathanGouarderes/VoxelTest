@@ -28,7 +28,7 @@ namespace
 		}
 	};
 
-	void FarmTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, bool bMild, TSharedPtr<FSimLandMap> Land = nullptr)
+	void FarmTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, bool bMild, TSharedPtr<FSimLandMap> Land = nullptr, int32 FloodExposedDm = -1)
 	{
 		FPopulationGenParams P;
 		P.WorldSeed = Seed;
@@ -40,6 +40,7 @@ namespace
 		Config.DailyLife.bUseUtility = true;
 		Config.Land = Land;
 		if (bMild) { Config.Weather = MakeShared<FFarmTestMildWeather>(); }
+		if (FloodExposedDm >= 0) { Config.Tenure.FloodExposedDm = FloodExposedDm; }
 		CreateSimWorld(World, P, FSimRules(), Households, Config);
 		EnableDailyLife(World);
 	}
@@ -166,7 +167,8 @@ bool FSimFarmAccidentsTest::RunTest(const FString& Parameters)
 	const TSharedPtr<FSimLandMap> Map = MakeShared<FSimLandMap>();
 	BuildLandAround(*Map, Valley, FLandRules(), FIntPoint(160, 100), 2600);
 	FSimWorld World;
-	FarmTestMakeWorld(World, 12, 40, true, Map);
+	// Les foyers ne voient pas la crue (phase 3 : sinon personne ne cultive la berge) : ce test regarde ce qu'elle fait aux champs.
+	FarmTestMakeWorld(World, 12, 40, true, Map, 0);
 	AdvanceSimTo(World, World.Now + 170 * SimTime::Day);          // 20 juin : tout est sur pied, rien n'est coupe
 
 	auto Lost = [&World](ECropLoss Cause) { return CurrentFarmYear(World).LostKg[(int32)Cause]; };

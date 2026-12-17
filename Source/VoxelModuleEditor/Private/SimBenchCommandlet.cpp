@@ -91,6 +91,8 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Catalog = Catalog;
 	Config.DailyLife.bUseUtility = bUtility;
 	FParse::Value(*Params, TEXT("reach="), Config.LandRules.MaxParcelDistanceM);   // mille foyers ne tiennent pas dans 2 km
+	FParse::Value(*Params, TEXT("rent="), Config.Tenure.RentPerMille);             // champart, en pour mille de la moisson
+	FParse::Value(*Params, TEXT("habit="), Config.Tenure.HabitPerMille);           // ce qu'il faut de mieux pour quitter sa terre
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -186,6 +188,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeEconomy(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribePlaces(World));
 		UE_LOG(LogSimBench, Display, TEXT("Bilans :\n%s"), *DescribeFarmYears(World, 100));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLandChoices(World));
 		UE_LOG(LogSimBench, Display, TEXT("Fiche d'un PNJ :\n%s"), *BuildNpcSheet(World, FindSheetSubject(World)));
 	}
 

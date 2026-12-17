@@ -32,9 +32,11 @@ namespace
 		return P;
 	}
 
-	void LandTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, TSharedPtr<FSimLandMap> Land, bool bUtility)
+	void LandTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, TSharedPtr<FSimLandMap> Land, bool bUtility,
+		const FTenureRules& Tenure = FTenureRules())
 	{
 		FSimWorldConfig Config;
+		Config.Tenure = Tenure;
 		Config.Catalog = LoadDefaultSimCatalog();
 		Config.DailyLife.bUseUtility = bUtility;
 		Config.Land = Land;
@@ -135,10 +137,17 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 	Slope.RiseEastPerMille = 300;
 	Slope.BaseAltitudeCm = 100000;                                // assez haut pour que le bas du versant ne soit pas sous la mer
 	Plain.BaseAltitudeCm = 100000;                                // meme altitude au centre : elle ne doit pas expliquer l'ecart
+	// Depuis la phase 3, chacun choisit sa terre : sur la pente, il descendrait vers la vallee et batirait des terrasses.
+	// Ici on compare la TERRE, pas le choix : ni terrasses, ni terre a plus de 400 m de la maison.
+	FTenureRules Near;
+	Near.TerraceFromSlopePercent = 1000;
+	Near.SearchM = Near.FamineSearchM = 400;
 	FSimWorld A, B;
-	LandTestMakeWorld(A, 2026, 20, LandTestMap(Plain), true);
-	LandTestMakeWorld(B, 2026, 20, LandTestMap(Slope), true);
-	if (!TestTrue(TEXT("Des parcelles des deux cotes"), A.Parcels.Num() > 0 && A.Parcels.Num() == B.Parcels.Num())) { return false; }
+	LandTestMakeWorld(A, 2026, 20, LandTestMap(Plain), true, Near);
+	LandTestMakeWorld(B, 2026, 20, LandTestMap(Slope), true, Near);
+	// Le nombre de parcelles peut differer : sur la pente, une terre trop raide ne vaut pas d'etre prise. Ce qui compte : le meme fermier en a une des deux cotes.
+	AddInfo(FString::Printf(TEXT("Parcelles : plaine %d, pente %d"), A.Parcels.Num(), B.Parcels.Num()));
+	if (!TestTrue(TEXT("Des parcelles des deux cotes"), A.Parcels.Num() > 0 && B.Parcels.Num() > 0)) { return false; }
 
 	const FNpcId Farmer = FindSheetSubject(A);
 	TestEqual(TEXT("Le meme fermier dans les deux villages"), Farmer.Value, FindSheetSubject(B).Value);
@@ -148,6 +157,7 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 		&& FMemory::Memcmp(FA.Identity.Personality, FB.Identity.Personality, sizeof(FA.Identity.Personality)) == 0);
 
 	// 1) Le meme ble sur pied, au meme jour, sans rien d'autre.
+	if (!TestTrue(TEXT("Le fermier a une terre des deux cotes"), FindParcel(A, FA.State.Home) && FindParcel(B, FB.State.Home))) { return false; }
 	const FSimParcel& PA = *FindParcel(A, FA.State.Home);
 	const FSimParcel& PB = *FindParcel(B, FB.State.Home);
 	TestTrue(TEXT("A travail egal, la plaine rend plus"), SoleYieldKg(A.Farm, PA, 0) > SoleYieldKg(B.Farm, PB, 0) && SoleYieldKg(B.Farm, PB, 0) > 0);

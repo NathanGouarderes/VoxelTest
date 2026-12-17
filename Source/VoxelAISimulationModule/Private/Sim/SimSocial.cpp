@@ -66,6 +66,7 @@ namespace
 		case EOpinionReason::FormerSpouse:  return TEXT("FormerSpouse");
 		case EOpinionReason::Compatibility: return TEXT("Compatibility");
 		case EOpinionReason::Married:       return TEXT("Married");
+		case EOpinionReason::LandDispute:   return TEXT("LandDispute");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");

@@ -51,6 +51,7 @@ enum class ESeedDomain : uint64
 	FarmPlan = 12,           // choix des cultures d'un foyer, par an
 	Calves = 13,             // naissances a l'etable, par foyer et par an
 	FarmStart = 14,          // betes de trait de depart, par foyer
+	LandChoice = 15,         // terres tirees au hasard parmi celles qu'un foyer connait, par foyer et par jour
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

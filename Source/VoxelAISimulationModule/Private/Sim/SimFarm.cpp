@@ -1,5 +1,6 @@
 #include "Sim/SimFarm.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimTenure.h"
 #include "Sim/SimArchive.h"
 #include "Sim/SimCalendar.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -27,12 +28,16 @@ namespace
 	}
 
 	// Ajoute une perte : 30 % puis 30 % font 51 %, jamais plus de 100 %.
-	void FarmAddLoss(FSimWorld& World, const FSimParcel& P, int32 SoleIndex, FSimSole& S, ECropLoss Cause, int32 PerMille)
+	void FarmAddLoss(FSimWorld& World, FSimParcel& P, int32 SoleIndex, FSimSole& S, ECropLoss Cause, int32 PerMille)
 	{
 		if (PerMille <= 0) { return; }
 		const int32 Before = SoleYieldKg(World.Farm, P, SoleIndex);
+		const int32 StandingBefore = FarmStanding(S);
 		uint16& L = S.Loss[(int32)Cause];
 		L = (uint16)(L + (FarmOne - L) * FMath::Min(PerMille, FarmOne) / FarmOne);
+		// Un choc : la sole vient de perdre plus que le seuil. Le foyer reconsiderera sa terre au prochain jour du village.
+		const int32 Shock = FarmOne - World.Tenure.ShockLossPerMille;
+		if (StandingBefore > Shock && FarmStanding(S) <= Shock) { P.Flags |= ParcelFlag::Shaken; }
 		const int32 Uncut = World.Farm.Year[S.Stage].Step == EFarmStep::Harvest ? FarmOne - S.Done : FarmOne;   // ce qui est rentre est a l'abri
 		CurrentFarmYear(World).LostKg[(int32)Cause] += (Before - SoleYieldKg(World.Farm, P, SoleIndex)) * Uncut / FarmOne;
 	}
@@ -75,9 +80,10 @@ namespace
 		return (int32)(((int64)AreaM2 * Rules.Crops[(int32)Crop].SeedPerHectare * PerMille + 5000000) / 10000000);   // m2 -> ha, pour mille, arrondi
 	}
 
-	// Minutes de travail qui restent sur cette sole, a la vitesse donnee.
+	// Minutes de travail qui restent sur cette sole (ou sur toute la terre, pour la preparer), a la vitesse donnee.
 	int32 FarmMinutesLeft(const FFarmRules& Rules, const FSimParcel& P, int32 Sole, EFarmStep Step, int32 Speed)
 	{
+		if (Step == EFarmStep::Clear) { return (int32)FMath::Min<int64>(((int64)P.PrepMinutesLeft * FarmOne + Speed - 1) / Speed, MAX_int32); }
 		const FSimSole& S = P.Soles[Sole];
 		const int64 Full = Step == EFarmStep::Thresh
 			? (int64)S.SheafKg * Rules.Steps[(int32)Step].MinutesPerHectare / 100
@@ -237,6 +243,12 @@ namespace
 			Best.bHelp = !bOwner;
 		};
 
+		if (P.PrepMinutesLeft > 0)
+		{
+			// Une terre neuve : rien d'autre tant qu'elle n'est pas prete. Seul le foyer qui la tient y travaille.
+			if (bOwner) { Consider(0, EFarmStep::Clear, 1, Rules.Steps[(int32)EFarmStep::Clear].StakePerMille); }
+			return;
+		}
 		for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
 		{
 			const FSimSole& S = P.Soles[s];
@@ -264,17 +276,21 @@ namespace
 // =====================================================================
 //  Les champs
 // =====================================================================
-void SoleColumns(const FSimParcel& Parcel, int32 Sole, int32& OutBegin, int32& OutEnd)
+FIntRect SoleCells(const FSimParcel& Parcel, int32 Sole)
 {
-	OutBegin = (int32)Parcel.SizeX * Sole / FFarmRules::NumSoles;   // un champ de 5 colonnes (phase 1) : 1, 2 et 2
-	OutEnd = (int32)Parcel.SizeX * (Sole + 1) / FFarmRules::NumSoles;
+	// Trois bandes : de l'ouest a l'est (bandes nord-sud), ou du sud au nord sur une pente nord-sud. Un champ de 5 colonnes : 1, 2 et 2.
+	const bool bRows = Parcel.HasFlag(ParcelFlag::RowSoles);
+	const int32 Side = bRows ? Parcel.SizeY : Parcel.SizeX;
+	const int32 Begin = Side * Sole / FFarmRules::NumSoles;
+	const int32 End = Side * (Sole + 1) / FFarmRules::NumSoles;
+	return bRows
+		? FIntRect(Parcel.CellX, Parcel.CellY + Begin, Parcel.CellX + Parcel.SizeX, Parcel.CellY + End)
+		: FIntRect(Parcel.CellX + Begin, Parcel.CellY, Parcel.CellX + End, Parcel.CellY + Parcel.SizeY);
 }
 
 int32 SoleAreaM2(const FSimParcel& Parcel, int32 Sole)
 {
-	int32 Begin, End;
-	SoleColumns(Parcel, Sole, Begin, End);
-	return (End - Begin) * (int32)Parcel.SizeY * SimLand::CellAreaM2;
+	return SoleCells(Parcel, Sole).Area() * SimLand::CellAreaM2;
 }
 
 void InitParcelSoles(const FSimWorld& World, FSimParcel& Parcel, bool bAlreadyFarmed)
@@ -421,6 +437,38 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 	if (!Place || !Owner || !Mine) { return false; }
 	const bool bOwner = P.Home == Record.State.Home;
 	const int32 Day = FarmDayOfYear(World.Now);
+	FSimLocation* const Where[3] = { Place, Owner, bOwner ? nullptr : Mine };
+	const FSimLocation* const Look[3] = { Where[0], Where[1], Where[2] };
+	auto WearTools = [&World, &Recipe, &Where]()
+	{
+		for (const FSimToolNeed& Tool : World.Catalog->Recipe(Recipe).Tools)
+		{
+			for (FSimLocation* L : Where)
+			{
+				const int32 Line = L ? SimStock::FindTool(World, *L, Tool.TagBit) : INDEX_NONE;
+				if (Line != INDEX_NONE) { SimStock::Wear(World, *L, Line, Tool.WearPerUse); break; }   // un seul outil s'use
+			}
+		}
+	};
+
+	if (Step == EFarmStep::Clear)
+	{
+		// Preparer la terre : la seance retire ses minutes utiles du travail qui reste. Un bois abattu donne du bois, au champ.
+		if (!bOwner || P.PrepMinutesLeft <= 0) { return false; }
+		const int32 Before = P.PrepMinutesLeft;
+		const int64 Useful = FMath::Max<int64>(1, (int64)Minutes * FarmSpeed(World, Recipe, Look) / FarmOne);
+		P.PrepMinutesLeft = (int32)FMath::Max<int64>(0, Before - Useful);
+		if (P.HasFlag(ParcelFlag::Clearing) && World.Eco.Wood.IsValid())
+		{
+			// Le bois vient au rythme du travail. Difference de deux arrondis : la somme des seances ne perd rien en route.
+			const int64 Wood = (int64)Before * World.Tenure.ForestWoodPerHa / FMath::Max(1, World.Tenure.ForestMinutesPerHa)
+				- (int64)P.PrepMinutesLeft * World.Tenure.ForestWoodPerHa / FMath::Max(1, World.Tenure.ForestMinutesPerHa);
+			if (Wood > 0) { SimStock::Produce(World, *Place, World.Eco.Wood, (int32)Wood); }
+		}
+		WearTools();
+		if (P.PrepMinutesLeft <= 0) { FinishLandPrep(World, (int32)(&P - World.Parcels.GetData())); }
+		return true;
+	}
 
 	// La sole concernee : parmi celles ou ce travail existe, celle dont la date limite est la plus proche. En aout, le ble avant l'avoine.
 	int32 Sole = INDEX_NONE;
@@ -436,9 +484,6 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 	if (Sole == INDEX_NONE) { return false; }                  // fini par un autre pendant ce temps
 	FSimSole& S = P.Soles[Sole];
 	FSimFarmYear& Stats = CurrentFarmYear(World);
-
-	FSimLocation* const Where[3] = { Place, Owner, bOwner ? nullptr : Mine };
-	const FSimLocation* const Look[3] = { Where[0], Where[1], Where[2] };
 	const int64 Useful = (int64)Minutes * FarmSpeed(World, Recipe, Look) / FarmOne;
 
 	if (Step == EFarmStep::Thresh)
@@ -468,9 +513,13 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 			const int32 Cut = Yield * Part / FarmOne;
 			const int32 Wage = bOwner ? 0 : Cut * Rules.HelpGrainPerMille / FarmOne;
 			SimStock::Produce(World, *Mine, World.Eco.Crop[(int32)S.Crop], Wage);   // sa part, qu'il bat lui-meme le soir
+			// La gerbe du seigneur : le champart part a sa grange (la halle) le jour meme. Ses gens viennent la prendre au champ.
+			const int32 Rent = (Cut - Wage) * World.Tenure.RentPerMille / FarmOne;
+			if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall)) { SimStock::Produce(World, *Hall, World.Eco.Crop[(int32)S.Crop], Rent); }
+			Stats.RentKg += Rent;
 			if (S.SheafKg > 0 && S.SheafCrop != S.Crop) { S.SheafKg = 0; }          // de vieilles gerbes d'un autre grain : les souris les ont eues
 			S.SheafCrop = S.Crop;
-			S.SheafKg = (uint16)FMath::Min<int32>(S.SheafKg + Cut - Wage, MAX_uint16);
+			S.SheafKg = (uint16)FMath::Min<int32>(S.SheafKg + Cut - Wage - Rent, MAX_uint16);
 			P.YearHarvest = (uint16)FMath::Min<int32>(P.YearHarvest + Cut, MAX_uint16);
 			Stats.HarvestKg += Cut;
 		}
@@ -485,15 +534,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		S.Done = (uint16)(S.Done + Part);
 	}
 	Stats.HelpSessions += bOwner ? 0 : 1;
-
-	for (const FSimToolNeed& Tool : World.Catalog->Recipe(Recipe).Tools)
-	{
-		for (FSimLocation* L : Where)
-		{
-			const int32 Line = L ? SimStock::FindTool(World, *L, Tool.TagBit) : INDEX_NONE;
-			if (Line != INDEX_NONE) { SimStock::Wear(World, *L, Line, Tool.WearPerUse); break; }   // un seul outil s'use
-		}
-	}
+	WearTools();
 	if (Step != EFarmStep::Thresh && S.Done >= FarmOne) { FarmFinishStage(World, P, Sole); }
 	return true;
 }
@@ -562,11 +603,11 @@ void ApplyWeatherToCrops(FSimWorld& World, const FSimWeatherDay& Weather)
 			if (bHail) { FarmAddLoss(World, P, s, S, ECropLoss::Hail, Weather.HailPerMille); }
 			if (Weather.FloodDm > 0 && World.Land.IsValid())
 			{
-				int32 Begin, End, Wet = 0, Cells = 0;
-				SoleColumns(P, s, Begin, End);
-				for (int32 Y = P.CellY; Y < P.CellY + P.SizeY; ++Y)
+				const FIntRect R = SoleCells(P, s);
+				int32 Wet = 0, Cells = 0;
+				for (int32 Y = R.Min.Y; Y < R.Max.Y; ++Y)
 				{
-					for (int32 X = P.CellX + Begin; X < P.CellX + End; ++X)
+					for (int32 X = R.Min.X; X < R.Max.X; ++X)
 					{
 						const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
 						++Cells;
@@ -588,6 +629,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	if (Date.DayOfYear == 0)
 	{
 		for (FSimParcel& P : World.Parcels) { P.LastHarvest = P.YearHarvest; P.YearHarvest = 0; }
+		RefreshWildPlots(World);                               // les vieilles friches deviennent des bois
 	}
 
 	if (World.Weather.IsValid()) { ApplyWeatherToCrops(World, World.Weather->DayAt(World.Now / SimTime::Day)); }
@@ -617,6 +659,12 @@ void ExecuteVillageDay(FSimWorld& World)
 	ExecuteTownDues(World);
 	if (Date.DayOfMonth == 1) { JoinKin(World); }
 	EmptyDeadHomes(World);
+
+	// La terre : chaque foyer y repense au debut de chaque saison (a son jour, dans les premieres semaines), et apres un choc.
+	bool bShaken = false;
+	for (const FSimParcel& P : World.Parcels) { bShaken |= P.HasFlag(ParcelFlag::Shaken); }
+	if (Date.DayOfSeason < World.Tenure.SeasonSpreadDays) { ReconsiderLand(World, ELandTrigger::Season, Date.DayOfSeason); }
+	else if (bShaken) { ReconsiderLand(World, ELandTrigger::Shock); }
 	CountGrainToFind(World);
 
 	FSimFarmYear& Stats = CurrentFarmYear(World);
@@ -653,6 +701,7 @@ const TCHAR* FarmStepName(EFarmStep Step)
 	case EFarmStep::Glean:   return TEXT("glanage");
 	case EFarmStep::Thresh:  return TEXT("battage");
 	case EFarmStep::Rest:    return TEXT("repos");
+	case EFarmStep::Clear:   return TEXT("defrichage");
 	default:                 return TEXT("?");
 	}
 }

@@ -40,6 +40,10 @@ enum class EChronicleType : uint8
 	Death    = 1,   // A = defunt
 	Marriage = 2,   // A et B = les epoux
 	Famine   = 3,   // A = mort de faim
+	LandTaken       = 4,   // A = chef du foyer qui prend une terre
+	LandDeal        = 5,   // A = celui qui garde la terre, B = celui qui la lui cede contre dedommagement
+	LandArbitration = 6,   // A = celui a qui le village la donne, B = le deboute
+	LandCleared     = 7,   // A = chef du foyer qui a fini de defricher ou de batir ses terrasses
 	Count
 };
 
