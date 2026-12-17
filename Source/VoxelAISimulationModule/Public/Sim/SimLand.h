@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Npc/NpcRecord.h"      // FLocationId, FSimTime
+#include "Sim/SimFarm.h"        // FSimSole, ECrop
 
 struct FSimWorld;
 
@@ -80,20 +81,14 @@ struct FLandRules
 	int32 FloodReachM         = 1000;   // une riviere plus lointaine ne menace pas la cellule
 
 	// --- Parcelles ---
-	int32 ParcelCells         = 5;      // cote d'une parcelle, en cellules : 5 x 20 m = 1 hectare
+	// Trois soles de 60 m sur 240 m, dont une en jachere : 4,3 hectares. Le foyer mange, seme, et nourrit un artisan.
+	// Regle sur 20 ans simules : a 3,2 ha, une seule mauvaise annee affamait le village.
+	int32 ParcelCellsX        = 9;      // en cellules de 20 m. Un multiple de 3 : les trois soles sont egales
+	int32 ParcelCellsY        = 12;
 	int32 MaxParcelDistanceM  = 2000;   // distance maximale au centre du village
 	int32 MinParcelPerMille   = 150;    // en dessous, la terre ne vaut pas le labour
 	int32 ReferencePerMille   = 550;    // qualite quand le monde n'a PAS de grille : la moyenne mesuree autour d'un vrai village (539)
-
-	// --- Recolte ---
-	// Un « Ble » du catalogue = 1 kg. Un habitant mange environ 0,65 kg de ble par jour : un foyer de cinq, 1 200 kg par an.
-	// 2 200 kg/ha sur une terre PARFAITE (1000) font 1 200 kg sur une terre ordinaire (550) : un hectare fait vivre SON foyer.
-	// Il ne nourrit pas les artisans en plus : la surface par foyer sera revue en phase 2, avec la moisson annuelle.
-	int32 YieldPerHectareYear = 2200;
-	int32 WorkMinutesPerHectareDay = 480;   // ce qu'un hectare demande de travail par jour ; au-dela, il n'a plus rien a donner
-	// Part de l'annee, par mois (janvier d'abord). 1000 = un jour moyen. PROVISOIRE : en phase 2, la recolte devient annuelle.
-	// Moyenne ponderee par la longueur des mois : exactement 1000 (verifie par un test), sinon la table changerait le rendement.
-	int32 SeasonPerMille[12] = { 200, 200, 500, 730, 1200, 1700, 2400, 2200, 1500, 800, 300, 200 };
+	// Ce qu'on y cultive, quand et pour quel rendement : FFarmRules (SimFarm.h).
 };
 
 // Une cellule de 20 m. 12 octets : c'est la structure la plus nombreuse, ne rien y ajouter sans compter.
@@ -189,24 +184,25 @@ struct FSimLandDamage
 	uint16 Holes = 0;
 };
 
-// La terre d'un foyer : un carre de cellules. 32 octets.
+// La terre d'un foyer : un carre de cellules, coupe en trois soles. 100 octets.
 struct FSimParcel
 {
 	int32       CellX = 0, CellY = 0;    // coin sud-ouest
 	FLocationId Home;                    // le foyer qui la tient (sa maison)
 	FLocationId Place;                   // le champ lui-meme : outils et grain y sont ranges
-	int32       WorkedDay = -1;          // jour du dernier travail (Now / Day)
-	int32       RemainderMicro = 0;      // fraction de ble deja gagnee, en millioniemes : rien ne se perd a l'arrondi
-	uint16      YearHarvest = 0;         // ble de l'annee en cours (affichage), borne a 65 535
-	uint16      WorkedMinutes = 0;       // travail utile deja fait ce jour-la
 	uint8       SizeX = 0, SizeY = 0;    // en cellules
+	ECrop       WinterCrop = ECrop::None;   // ce que le foyer compte semer a l'automne, puis au printemps
+	ECrop       SpringCrop = ECrop::None;
+	uint16      YearHarvest = 0;         // kg de grain moissonnes cette annee, bornes a 65 535
+	uint16      LastHarvest = 0;         // et l'an dernier
 	uint16      QualityPerMille = 0;     // DERIVE : moyenne des cellules, crateres compris. Non sauvegarde.
+	FSimSole    Soles[FFarmRules::NumSoles];
 
 	int32 AreaM2() const { return (int32)SizeX * SizeY * SimLand::CellAreaM2; }
 	FIntPoint CenterMeters() const { return FIntPoint((2 * CellX + SizeX) * SimLand::CellMeters / 2, (2 * CellY + SizeY) * SimLand::CellMeters / 2); }
 	bool Contains(int32 X, int32 Y) const { return X >= CellX && X < CellX + SizeX && Y >= CellY && Y < CellY + SizeY; }
 };
-static_assert(sizeof(FSimParcel) == 32, "FSimParcel : 32 octets prevus par foyer paysan");
+static_assert(sizeof(FSimParcel) == 100, "FSimParcel : 100 octets prevus par foyer paysan");
 
 // ---------- La grille ----------
 VOXELAISIMULATIONMODULE_API FSimLandFactors ComputeLandFactors(const FLandRules& Rules, const FSimLandCell& Cell, int32 SeaLevelM);
@@ -223,17 +219,6 @@ VOXELAISIMULATIONMODULE_API const FSimParcel* FindParcel(const FSimWorld& World,
 /** Remet d'accord cellules, parcelles et index avec l'etat sauvegarde. Appele a la creation et apres un chargement. */
 VOXELAISIMULATIONMODULE_API void RebuildLandDerived(FSimWorld& World);
 
-// ---------- La recolte ----------
-VOXELAISIMULATIONMODULE_API int32 SeasonPerMilleAt(const FLandRules& Rules, FSimTime Time);
-/** Travail utile qu'une parcelle demande par jour, en minutes. */
-VOXELAISIMULATIONMODULE_API int32 ParcelDailyMinutes(const FLandRules& Rules, const FSimParcel& Parcel);
-/** surface x rendement x qualite x saison x travail fait, en millioniemes d'unite. */
-VOXELAISIMULATIONMODULE_API int64 HarvestMicro(const FLandRules& Rules, const FSimParcel& Parcel, int32 Season, int32 UsefulMinutes);
-/** Reste-t-il du travail utile aujourd'hui, une fois comptes ceux qui y sont deja ? */
-VOXELAISIMULATIONMODULE_API bool HasParcelWork(const FSimWorld& World, const FSimParcel& Parcel, int32 SessionMinutes);
-/** Fin d'une seance au champ : met la parcelle a jour et renvoie le ble recolte, en unites entieres. */
-VOXELAISIMULATIONMODULE_API int32 HarvestParcel(FSimWorld& World, FLocationId Place, int32 Minutes);
-
 // ---------- Les crateres ----------
 /** Une boule creusee dans le monde. Ne touche que les cellules dont le SOL est atteint. Renvoie leur nombre. */
 VOXELAISIMULATIONMODULE_API int32 ApplyCrater(FSimWorld& World, const FInt64Vector& CenterCm, int32 RadiusCm);
@@ -246,5 +231,7 @@ VOXELAISIMULATIONMODULE_API const TCHAR* LandSoilName(ELandSoil Soil);
 VOXELAISIMULATIONMODULE_API const TCHAR* LandUseName(ELandUse Use);
 
 // ---------- Sauvegarde ----------
-VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimParcel& Parcel);       // sans QualityPerMille (derive)
+VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimParcel& Parcel);       // sans les qualites (derivees)
+/** Saute les parcelles d'une sauvegarde de la phase 1 : un hectare recolte tous les jours n'a pas d'equivalent ici. */
+VOXELAISIMULATIONMODULE_API void SkipParcelsV4(FArchive& Ar);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimLandDamage& Damage);

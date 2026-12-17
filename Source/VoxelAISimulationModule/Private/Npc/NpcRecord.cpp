@@ -20,6 +20,7 @@ namespace
 	{
 		Initial = 0,                                             // version 0 : activite (From, Arrive...), Kind, bPresent
 		NpcActivityRecipe = 1,                                   // + FNpcActivity::Recipe (nom de la recette en cours)
+		NpcErrands = 2,                                          // + FNpcActivity::Via, FNpcState::HungryDays
 		// AjoutXxx,                                             // une ligne par evolution du format, toujours AVANT LatestPlusOne
 		// (avant : "NpcPlayersAndActivity" etait place APRES LatestPlusOne, donc jamais pris en compte ;
 		//  ses champs etaient deja ecrits sans condition en version 0. Ligne retiree.)
@@ -203,6 +204,8 @@ FArchive& operator<<(FArchive& Ar, FNpcActivity& Activity)
 	{
 		Activity.Recipe = FName();
 	}
+	if (Ar.CustomVer(NpcSaveGuid) >= ENpcSaveVersion::NpcErrands) { Ar << Activity.Via; }
+	else if (Ar.IsLoading()) { Activity.Via = FLocationId(); }
 	if (Ar.IsLoading())
 	{
 		Activity.RecipeIndex = FRecipeIndex();
@@ -263,6 +266,8 @@ FArchive& operator<<(FArchive& Ar, FNpcState& State)
 	Ar << State.Ambition;
 	Ar << State.Activity;
 	Ar << State.bPresent;
+	if (Ar.CustomVer(NpcSaveGuid) >= ENpcSaveVersion::NpcErrands) { Ar << State.HungryDays; }
+	else if (Ar.IsLoading()) { State.HungryDays = 0; }
 	return Ar;
 }
 

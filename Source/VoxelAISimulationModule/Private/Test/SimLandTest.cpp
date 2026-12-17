@@ -123,38 +123,6 @@ bool FSimLandFactorsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---------------- Les reglages : saisons equilibrees, un hectare fait vivre un foyer ----------------
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimLandRulesTest, "VoxelSim.Land.Rules",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-bool FSimLandRulesTest::RunTest(const FString& Parameters)
-{
-	const FLandRules Rules;
-	FSimParcel P;
-	P.SizeX = P.SizeY = (uint8)Rules.ParcelCells;
-	P.QualityPerMille = 1000;
-	TestEqual(TEXT("Une parcelle = un hectare"), P.AreaM2(), 10000);
-
-	int64 Season = 0, Micro = 0;
-	for (int32 Day = 0; Day < SimCalendar::DaysPerYear; ++Day)
-	{
-		const int32 S = SeasonPerMilleAt(Rules, (FSimTime)Day * SimTime::Day);
-		Season += S;
-		Micro += HarvestMicro(Rules, P, S, ParcelDailyMinutes(Rules, P));
-	}
-	TestEqual(TEXT("Les saisons font 1000 en moyenne"), Season, (int64)1000 * SimCalendar::DaysPerYear);
-	TestTrue(TEXT("Terre parfaite, travail complet : le rendement annuel"), FMath::Abs(Micro / 1000000 - Rules.YieldPerHectareYear) <= 1);
-	TestEqual(TEXT("Demi-journee : moitie moins"), HarvestMicro(Rules, P, 1000, 240) * 2, HarvestMicro(Rules, P, 1000, 480) / 2 * 2);
-
-	// Le foyer moyen : 5 personnes, environ 1,3 repas par jour, un pain par repas, un demi-ble par pain.
-	P.QualityPerMille = (uint16)Rules.ReferencePerMille;
-	int64 Good = 0;
-	for (int32 Day = 0; Day < SimCalendar::DaysPerYear; ++Day) { Good += HarvestMicro(Rules, P, SeasonPerMilleAt(Rules, (FSimTime)Day * SimTime::Day), 480); }
-	AddInfo(FString::Printf(TEXT("Un hectare de terre ordinaire : %lld de ble par an"), Good / 1000000));
-	TestTrue(TEXT("Un hectare ordinaire nourrit cinq personnes"), Good / 1000000 >= 5 * 365 * 13 / 20);
-	return true;
-}
-
 // ---------------- LE test de la phase : deux fermiers identiques, plaine contre forte pente ----------------
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimLandPlainVsSlopeTest, "VoxelSim.Land.PlainVsSlope",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -179,12 +147,10 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Meme graine, meme caractere"), FA.Identity.Seed == FB.Identity.Seed
 		&& FMemory::Memcmp(FA.Identity.Personality, FB.Identity.Personality, sizeof(FA.Identity.Personality)) == 0);
 
-	// 1) La meme journee de travail, sans rien d'autre.
+	// 1) Le meme ble sur pied, au meme jour, sans rien d'autre.
 	const FSimParcel& PA = *FindParcel(A, FA.State.Home);
 	const FSimParcel& PB = *FindParcel(B, FB.State.Home);
-	const int64 DayA = HarvestMicro(A.LandRules, PA, 1000, 480);
-	const int64 DayB = HarvestMicro(B.LandRules, PB, 1000, 480);
-	TestTrue(TEXT("A travail egal, la plaine rend plus"), DayA > DayB && DayB > 0);
+	TestTrue(TEXT("A travail egal, la plaine rend plus"), SoleYieldKg(A.Farm, PA, 0) > SoleYieldKg(B.Farm, PB, 0) && SoleYieldKg(B.Farm, PB, 0) > 0);
 
 	// 2) Une annee vecue : chacun mange, dort, travaille selon ses besoins.
 	if (!LandTestRun(*this, A, 364) || !LandTestRun(*this, B, 364)) { return false; }
@@ -196,50 +162,6 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Village : plaine %lld de ble produit, forte pente %lld"), LandTestProduced(A, TEXT("Ble")), LandTestProduced(B, TEXT("Ble"))));
 	AddInfo(TEXT("Fiche, plaine :\n") + BuildNpcSheet(A, Farmer));
 	AddInfo(TEXT("Fiche, pente :\n") + BuildNpcSheet(B, Farmer));
-	return true;
-}
-
-// ---------------- La saison et le travail comptent ; travailler plus que la terre ne demande ne sert a rien ----------------
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimLandHarvestTest, "VoxelSim.Land.WorkAndSeason",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-bool FSimLandHarvestTest::RunTest(const FString& Parameters)
-{
-	FSimWorld World;
-	LandTestMakeWorld(World, 11, 20, nullptr, true);             // sans grille : qualite de reference
-	if (!TestTrue(TEXT("Des parcelles"), World.Parcels.Num() > 0)) { return false; }
-	FSimParcel& P = World.Parcels[0];
-	TestEqual(TEXT("Sans grille : qualite de reference"), (int32)P.QualityPerMille, World.LandRules.ReferencePerMille);
-
-	auto DayOf = [&World, &P](int64 DayOfYear, int32 Minutes)     // ble d'un jour, en millioniemes, reste compris
-	{
-		World.Now = 1000 * SimTime::Year + DayOfYear * SimTime::Day + 18 * SimTime::Hour;
-		P.WorkedDay = -1;
-		P.WorkedMinutes = 0;
-		P.RemainderMicro = 0;
-		const int64 Units = HarvestParcel(World, P.Place, Minutes);
-		return Units * 1000000 + P.RemainderMicro;
-	};
-	const int64 January = DayOf(10, 480);
-	const int64 July = DayOf(195, 480);
-	TestTrue(TEXT("Juillet rend bien plus que janvier"), July > 5 * January && January > 0);
-	TestTrue(TEXT("Deux fois moins de travail, deux fois moins de ble"), FMath::Abs(DayOf(195, 240) * 2 - July) <= 2);
-	TestEqual(TEXT("Travailler au-dela de ce que la terre demande ne rapporte rien"), DayOf(195, 2000), July);
-	TestFalse(TEXT("La terre n'a plus besoin de personne aujourd'hui"), HasParcelWork(World, P, 480));
-
-	// Rien ne se perd a l'arrondi : 960 petites seances valent 20 journees. Du 6 au 25 juillet : la saison ne change pas.
-	World.Now = 1000 * SimTime::Year + 186 * SimTime::Day;
-	P.RemainderMicro = 0;
-	int64 Units = 0;
-	for (int32 d = 0; d < 20; ++d)
-	{
-		for (int32 i = 0; i < 48; ++i) { Units += HarvestParcel(World, P.Place, 10); }
-		World.Now += SimTime::Day / 2;                            // deux demi-pas : le deuxieme tombe le meme jour et ne rapporte rien
-		Units += HarvestParcel(World, P.Place, 10);
-		World.Now += SimTime::Day / 2;
-	}
-	const int64 Total = Units * 1000000 + P.RemainderMicro;
-	TestTrue(TEXT("Dix minutes par dix minutes : le meme total"), FMath::Abs(Total - 20 * July) <= 20 * 48);
 	return true;
 }
 
@@ -264,10 +186,10 @@ bool FSimLandCraterTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Une ligne sauvegardee par cellule touchee"), World.LandDamage.Num(), Touched);
 	TestEqual(TEXT("Le meme trou une seconde fois : rien de neuf"), ApplyCrater(World, FInt64Vector(X, Y, Ground), 2500), 0);
 
-	// 25 m de rayon = 1963 m2 sur 10 000 : le champ perd un cinquieme.
+	// 25 m de rayon = 1963 m2 sur 32 400 : le champ perd un dix-septieme.
 	const int32 Lost = (Before[0] - World.Parcels[0].QualityPerMille) * 1000 / Before[0];
 	AddInfo(FString::Printf(TEXT("Cratere de 25 m : %d cellules, qualite %d -> %d (-%d pour mille)"), Touched, Before[0], (int32)World.Parcels[0].QualityPerMille, Lost));
-	TestTrue(TEXT("Le champ perd la surface du trou"), Lost > 150 && Lost < 250);
+	TestTrue(TEXT("Le champ perd la surface du trou"), Lost > 45 && Lost < 80);
 	for (int32 p = 1; p < World.Parcels.Num(); ++p)
 	{
 		TestEqual(*FString::Printf(TEXT("Parcelle %d intacte"), p), (int32)World.Parcels[p].QualityPerMille, Before[p]);

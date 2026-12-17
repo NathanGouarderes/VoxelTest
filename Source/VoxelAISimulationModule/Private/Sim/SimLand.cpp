@@ -13,8 +13,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogSimLand, Log, All);
 namespace
 {
 	constexpr int32 LandOne = 1000;                           // 1,0 en pour mille
-	constexpr int64 LandMicro = 1000000;                      // une unite de ble, en millioniemes
-	constexpr int32 LandDaysPerYear = 365;
 
 	// Racine carree ENTIERE (Newton) : meme resultat sur toutes les machines.
 	int64 LandISqrt(int64 N)
@@ -107,27 +105,41 @@ namespace
 
 	// Les positions des villages et des champs sont alignees sur des blocs de la taille d'une parcelle : deux parcelles
 	// occupent le meme bloc ou n'ont aucune cellule en commun.
-	FIntPoint LandBlockOfMeters(const FIntVector& Meters, int32 BlockCells)
+	FIntPoint LandBlockOfMeters(const FIntVector& Meters, const FIntPoint& BlockCells)
 	{
 		const FIntPoint Cell = SimLand::CellOfMeters(Meters.X, Meters.Y);
-		return FIntPoint(SimLand::FloorDiv(Cell.X, BlockCells), SimLand::FloorDiv(Cell.Y, BlockCells));
+		return FIntPoint(SimLand::FloorDiv(Cell.X, BlockCells.X), SimLand::FloorDiv(Cell.Y, BlockCells.Y));
 	}
 
-	int32 LandParcelQuality(const FSimWorld& World, const FSimParcel& P)
+	// Qualite du champ et de chaque sole, relue dans la grille. Un trou dans une seule bande n'appauvrit que cette bande.
+	void LandRefreshQuality(const FSimWorld& World, FSimParcel& P)
 	{
-		if (!World.Land.IsValid()) { return FMath::Clamp(World.LandRules.ReferencePerMille, 0, LandOne); }
-		constexpr int32 AllHoles = SimLand::HoleSide * SimLand::HoleSide;
-		int64 Sum = 0;
-		for (int32 Y = P.CellY; Y < P.CellY + P.SizeY; ++Y)
+		if (!World.Land.IsValid())
 		{
-			for (int32 X = P.CellX; X < P.CellX + P.SizeX; ++X)
-			{
-				const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
-				if (!C) { continue; }                              // hors de la grille : compte comme mort
-				Sum += (int64)C->FertilityPerMille() * (AllHoles - FMath::CountBits(C->Holes)) / AllHoles;
-			}
+			P.QualityPerMille = (uint16)World.LandRules.ReferencePerMille;
+			for (FSimSole& S : P.Soles) { S.QualityPerMille = P.QualityPerMille; }
+			return;
 		}
-		return (int32)(Sum / FMath::Max(1, (int32)P.SizeX * P.SizeY));
+		constexpr int32 AllHoles = SimLand::HoleSide * SimLand::HoleSide;
+		int64 Total = 0;
+		for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
+		{
+			int32 Begin, End;
+			SoleColumns(P, s, Begin, End);
+			int64 Sum = 0;
+			for (int32 Y = P.CellY; Y < P.CellY + P.SizeY; ++Y)
+			{
+				for (int32 X = P.CellX + Begin; X < P.CellX + End; ++X)
+				{
+					const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
+					if (!C) { continue; }                          // hors de la grille : compte comme mort
+					Sum += (int64)C->FertilityPerMille() * (AllHoles - FMath::CountBits(C->Holes)) / AllHoles;
+				}
+			}
+			P.Soles[s].QualityPerMille = (uint16)(Sum / FMath::Max(1, (End - Begin) * (int32)P.SizeY));
+			Total += Sum;
+		}
+		P.QualityPerMille = (uint16)(Total / FMath::Max(1, (int32)P.SizeX * P.SizeY));
 	}
 
 	void LandMarkField(FSimWorld& World, const FSimParcel& P)
@@ -343,11 +355,18 @@ void AssignParcels(FSimWorld& World)
 		P.Home = Landless[NextLandless++];
 		LandLink(World, p);
 	}
-	if (NextLandless >= Landless.Num()) { return; }
+	if (NextLandless >= Landless.Num()) { SumMouths(World); return; }
 
 	// 3) Sinon, une terre neuve : la plus proche du village qui soit libre et cultivable.
-	const int32 Block = FMath::Clamp(Rules.ParcelCells, 1, 255);
+	const FIntPoint Block(FMath::Clamp(Rules.ParcelCellsX, 1, 255), FMath::Clamp(Rules.ParcelCellsY, 1, 255));
 	TSet<FIntPoint> Taken;                                     // recherche seulement, jamais parcouru
+	for (const FSimParcel& P : World.Parcels)                  // un champ d'une autre taille (vieille sauvegarde) deborde sur plusieurs blocs
+	{
+		for (int32 Y = SimLand::FloorDiv(P.CellY, Block.Y); Y <= SimLand::FloorDiv(P.CellY + P.SizeY - 1, Block.Y); ++Y)
+		{
+			for (int32 X = SimLand::FloorDiv(P.CellX, Block.X); X <= SimLand::FloorDiv(P.CellX + P.SizeX - 1, Block.X); ++X) { Taken.Add(FIntPoint(X, Y)); }
+		}
+	}
 	int64 SumX = 0, SumY = 0, Houses = 0;
 	for (const FSimLocation& L : World.Locations)
 	{
@@ -356,7 +375,7 @@ void AssignParcels(FSimWorld& World)
 	}
 	if (Houses == 0) { return; }
 	const FIntVector Village((int32)(SumX / Houses), (int32)(SumY / Houses), 0);
-	const int32 BlockMeters = Block * SimLand::CellMeters;
+	const int32 BlockMeters = FMath::Min(Block.X, Block.Y) * SimLand::CellMeters;
 
 	FLandBlockCursor Cursor;
 	Cursor.Center = LandBlockOfMeters(Village, Block);
@@ -365,9 +384,10 @@ void AssignParcels(FSimWorld& World)
 	while (NextLandless < Landless.Num() && Cursor.Next(At))
 	{
 		FSimParcel P;
-		P.CellX = At.X * Block;
-		P.CellY = At.Y * Block;
-		P.SizeX = P.SizeY = (uint8)Block;
+		P.CellX = At.X * Block.X;
+		P.CellY = At.Y * Block.Y;
+		P.SizeX = (uint8)Block.X;
+		P.SizeY = (uint8)Block.Y;
 		const FIntPoint Center = P.CenterMeters();
 		const int64 DX = Center.X - Village.X;
 		const int64 DY = Center.Y - Village.Y;
@@ -377,9 +397,9 @@ void AssignParcels(FSimWorld& World)
 		if (World.Land.IsValid())
 		{
 			bool bFree = true;
-			for (int32 Y = P.CellY; Y < P.CellY + Block && bFree; ++Y)
+			for (int32 Y = P.CellY; Y < P.CellY + Block.Y && bFree; ++Y)
 			{
-				for (int32 X = P.CellX; X < P.CellX + Block && bFree; ++X)
+				for (int32 X = P.CellX; X < P.CellX + Block.X && bFree; ++X)
 				{
 					const FSimLandCell* C = World.Land->Find(FIntPoint(X, Y));
 					bFree = C != nullptr && C->Use == ELandUse::Free;
@@ -389,15 +409,18 @@ void AssignParcels(FSimWorld& World)
 			const FSimLandCell* Middle = World.Land->Find(SimLand::CellOfMeters(Center.X, Center.Y));
 			AltitudeM = Middle ? Middle->AltitudeM : 0;
 		}
-		P.QualityPerMille = (uint16)LandParcelQuality(World, P);
+		LandRefreshQuality(World, P);
 		if (P.QualityPerMille < Rules.MinParcelPerMille) { continue; }
 
 		P.Home = Landless[NextLandless++];
+		// Pendant « l'histoire », le champ est suppose cultive depuis toujours. Ensuite, une terre neuve est nue.
+		InitParcelSoles(World, P, !World.bDailyLifeEnabled);
 		P.Place = LandMakePlace(World, *LandJob, FIntVector(Center.X, Center.Y, AltitudeM));
 		const int32 Index = World.Parcels.Add(P);
 		LandLink(World, Index);
 		LandMarkField(World, P);
 	}
+	SumMouths(World);                                          // qui vit de sa terre, qui vit de la halle : cela vient de changer
 	if (NextLandless < Landless.Num())
 	{
 		UE_LOG(LogSimLand, Log, TEXT("%d foyer(s) paysan(s) sans terre : plus rien de libre et de cultivable a moins de %d m"),
@@ -420,61 +443,8 @@ void RebuildLandDerived(FSimWorld& World)
 	{
 		LandLink(World, p);
 		LandMarkField(World, World.Parcels[p]);
-		World.Parcels[p].QualityPerMille = (uint16)LandParcelQuality(World, World.Parcels[p]);
+		LandRefreshQuality(World, World.Parcels[p]);
 	}
-}
-
-// =====================================================================
-//  La recolte
-// =====================================================================
-int32 SeasonPerMilleAt(const FLandRules& Rules, FSimTime Time)
-{
-	return Rules.SeasonPerMille[FMath::Clamp(SimCalendar::ToDate(Time).Month, 0, 11)];
-}
-
-int32 ParcelDailyMinutes(const FLandRules& Rules, const FSimParcel& Parcel)
-{
-	return (int32)FMath::Clamp<int64>((int64)Rules.WorkMinutesPerHectareDay * Parcel.AreaM2() / 10000, 1, MAX_uint16);
-}
-
-int64 HarvestMicro(const FLandRules& Rules, const FSimParcel& Parcel, int32 Season, int32 UsefulMinutes)
-{
-	// unites = (m2 / 10 000) x (unites/ha/an) / 365 x (qualite / 1000) x (saison / 1000) x (minutes / minutes demandees)
-	// Les deux divisions par 1000 sont absorbees par le passage en millioniemes. Au plus 2e13 pour un hectare : loin de 2^63.
-	const int64 Top = (int64)Parcel.AreaM2() * Rules.YieldPerHectareYear * Parcel.QualityPerMille * Season * UsefulMinutes;
-	return Top / ((int64)10000 * LandDaysPerYear * ParcelDailyMinutes(Rules, Parcel));
-}
-
-bool HasParcelWork(const FSimWorld& World, const FSimParcel& Parcel, int32 SessionMinutes)
-{
-	const int32 Today = (int32)(World.Now / SimTime::Day);
-	const int32 Done = Parcel.WorkedDay == Today ? Parcel.WorkedMinutes : 0;
-	const FSimLocation* Place = FindLocation(World, Parcel.Place);
-	const int32 UnderWay = Place ? Place->Occupants * SessionMinutes : 0;   // ceux du foyer qui y sont deja
-	return Done + UnderWay < ParcelDailyMinutes(World.LandRules, Parcel);
-}
-
-int32 HarvestParcel(FSimWorld& World, FLocationId Place, int32 Minutes)
-{
-	const FSimParcel* Found = FindParcel(World, Place);
-	if (!Found) { return 0; }
-	FSimParcel& P = World.Parcels[(int32)(Found - World.Parcels.GetData())];
-	const int32 Today = (int32)(World.Now / SimTime::Day);
-	if (P.WorkedDay != Today)
-	{
-		if (P.WorkedDay / LandDaysPerYear != Today / LandDaysPerYear) { P.YearHarvest = 0; }
-		P.WorkedDay = Today;
-		P.WorkedMinutes = 0;
-	}
-	// Une terre ne donne pas plus parce qu'on s'y met a trois : au-dela du travail qu'elle demande, rien.
-	const int32 Useful = FMath::Clamp(Minutes, 0, FMath::Max(0, ParcelDailyMinutes(World.LandRules, P) - (int32)P.WorkedMinutes));
-	P.WorkedMinutes = (uint16)(P.WorkedMinutes + Useful);
-
-	const int64 Micro = HarvestMicro(World.LandRules, P, SeasonPerMilleAt(World.LandRules, World.Now), Useful) + P.RemainderMicro;
-	const int32 Units = (int32)(Micro / LandMicro);
-	P.RemainderMicro = (int32)(Micro % LandMicro);            // la fraction attend la prochaine seance
-	P.YearHarvest = (uint16)FMath::Min<int32>(P.YearHarvest + Units, MAX_uint16);
-	return Units;
 }
 
 // =====================================================================
@@ -532,7 +502,7 @@ int32 ApplyCrater(FSimWorld& World, const FInt64Vector& CenterCm, int32 RadiusCm
 	{
 		if (P.CellX <= Max.X && P.CellX + P.SizeX > Min.X && P.CellY <= Max.Y && P.CellY + P.SizeY > Min.Y)
 		{
-			P.QualityPerMille = (uint16)LandParcelQuality(World, P);
+			LandRefreshQuality(World, P);
 		}
 	}
 	return Touched;
@@ -579,10 +549,16 @@ bool ValidateParcels(const FSimWorld& World, FString& OutError)
 				}
 			}
 		}
-		if (P.RemainderMicro < 0 || P.RemainderMicro >= LandMicro)
+		for (const FSimSole& S : P.Soles)
 		{
-			OutError = FString::Printf(TEXT("Parcelle %d : reste de recolte impossible (%d)"), p, P.RemainderMicro);
-			return false;
+			bool bOk = S.Stage < FFarmRules::NumStages && S.Crop < ECrop::Count && S.SheafCrop < ECrop::Count
+				&& S.Done <= 1000 && S.Soil <= 1000 && S.Sown <= 1000 && S.Care <= 1000 && (S.Sown == 0 || S.Crop != ECrop::None);
+			for (const uint16 L : S.Loss) { bOk &= L <= 1000; }
+			if (!bOk)
+			{
+				OutError = FString::Printf(TEXT("Parcelle %d : sole incoherente (etape %d, faite %d, force %d, semee %d)"), p, (int32)S.Stage, (int32)S.Done, (int32)S.Soil, (int32)S.Sown);
+				return false;
+			}
 		}
 	}
 	return true;
@@ -600,7 +576,7 @@ FString DescribeLand(const FSimWorld& World)
 		BestQ = FMath::Max(BestQ, (int32)P.QualityPerMille);
 	}
 	const int32 N = World.Parcels.Num();
-	FString Text = FString::Printf(TEXT("Terres : %d parcelles, qualite %lld pour mille en moyenne (%d a %d), %lld de ble cette annee ; %d cellules abimees"),
+	FString Text = FString::Printf(TEXT("Terres : %d parcelles, qualite %lld pour mille en moyenne (%d a %d), %lld kg de grain moissonnes cette annee ; %d cellules abimees"),
 		N, N > 0 ? Quality / N : 0, N > 0 ? Worst : 0, BestQ, Harvest, World.LandDamage.Num());
 	if (!World.Land.IsValid()) { return Text + TEXT(" ; pas de grille de terres (qualite de reference)"); }
 
@@ -673,13 +649,24 @@ FArchive& operator<<(FArchive& Ar, FSimParcel& P)
 	Ar << P.CellY;
 	Ar << P.Home;
 	Ar << P.Place;
-	Ar << P.WorkedDay;
-	Ar << P.RemainderMicro;
-	Ar << P.YearHarvest;
-	Ar << P.WorkedMinutes;
 	Ar << P.SizeX;
 	Ar << P.SizeY;
+	SimArchive::SerializeEnum(Ar, P.WinterCrop);
+	SimArchive::SerializeEnum(Ar, P.SpringCrop);
+	Ar << P.YearHarvest;
+	Ar << P.LastHarvest;
+	for (FSimSole& S : P.Soles) { Ar << S; }
 	return Ar;
+}
+
+void SkipParcelsV4(FArchive& Ar)
+{
+	int32 Num = 0;
+	Ar << Num;
+	// 4 entiers (coin, maison, champ), 2 entiers (jour, reste), 2 demi-entiers, 2 octets : le format exact de la phase 1.
+	constexpr int64 Bytes = 6 * sizeof(int32) + 2 * sizeof(uint16) + 2 * sizeof(uint8);
+	if (Num < 0 || Ar.Tell() + Num * Bytes > Ar.TotalSize()) { Ar.SetError(); return; }
+	Ar.Seek(Ar.Tell() + Num * Bytes);
 }
 
 FArchive& operator<<(FArchive& Ar, FSimLandDamage& D)

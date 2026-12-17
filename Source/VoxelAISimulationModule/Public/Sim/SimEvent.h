@@ -11,6 +11,7 @@ enum class ESimEventType : uint8
 	Birth           = 2,   // Primary = mere, Secondary = pere
 	Housekeeping    = 3,   // menage annuel : aucun personnage
 	ActivityEnd = 4,       // Primary = le PNJ. Valide seulement si Seq == State.Activity.EndEventSeq.
+	VillageDay  = 5,       // chaque nuit a 3 h : meteo, champs, greniers, gages. Aucun personnage.
 	Count
 };
 
@@ -38,6 +39,7 @@ enum class EChronicleType : uint8
 	Birth    = 0,   // A = enfant, B = mere
 	Death    = 1,   // A = defunt
 	Marriage = 2,   // A et B = les epoux
+	Famine   = 3,   // A = mort de faim
 	Count
 };
 

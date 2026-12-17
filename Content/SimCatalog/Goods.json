@@ -12,5 +12,11 @@
 	{ "Name": "Minerai",  "DisplayName": "Minerai de fer",  "Tags": ["Marchandise.Matiere.Minerai"],  "WeightG": 2000, "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 4 },
 	{ "Name": "Pain",     "DisplayName": "Pain",            "Tags": ["Marchandise.Nourriture"],       "WeightG": 500,  "Bulk": 1, "MaxDurability": 0,   "ReferenceValue": 3 },
 	{ "Name": "Pince",    "DisplayName": "Pince",           "Tags": ["Marchandise.Outil", "Outil.Pince"],   "WeightG": 800,  "Bulk": 1, "MaxDurability": 400, "ReferenceValue": 15 },
-	{ "Name": "Pioche",   "DisplayName": "Pioche",          "Tags": ["Marchandise.Outil", "Outil.Pioche"],  "WeightG": 2000, "Bulk": 2, "MaxDurability": 300, "ReferenceValue": 18 }
+	{ "Name": "Pioche",   "DisplayName": "Pioche",          "Tags": ["Marchandise.Outil", "Outil.Pioche"],  "WeightG": 2000, "Bulk": 2, "MaxDurability": 300, "ReferenceValue": 18 },
+	{ "Name": "Avoine", "DisplayName": "Avoine", "Tags": ["Marchandise.Cereale"], "WeightG": 1000, "Bulk": 1, "MaxDurability": 0, "ReferenceValue": 1 },
+	{ "Name": "Boeuf", "DisplayName": "Bœuf de trait", "Tags": ["Marchandise.Bete", "Outil.Attelage"], "WeightG": 0, "Bulk": 20, "MaxDurability": 10, "ReferenceValue": 200 },
+	{ "Name": "Charrue", "DisplayName": "Charrue", "Tags": ["Marchandise.Outil", "Outil.Charrue"], "WeightG": 25000, "Bulk": 10, "MaxDurability": 400, "ReferenceValue": 40 },
+	{ "Name": "Legumes", "DisplayName": "Pois et fèves", "Tags": ["Marchandise.Legume"], "WeightG": 1000, "Bulk": 1, "MaxDurability": 0, "ReferenceValue": 2 },
+	{ "Name": "Potage", "DisplayName": "Potage", "Tags": ["Marchandise.Nourriture"], "WeightG": 500, "Bulk": 1, "MaxDurability": 0, "ReferenceValue": 3 },
+	{ "Name": "Seigle", "DisplayName": "Seigle", "Tags": ["Marchandise.Cereale"], "WeightG": 1000, "Bulk": 1, "MaxDurability": 0, "ReferenceValue": 2 }
 ]

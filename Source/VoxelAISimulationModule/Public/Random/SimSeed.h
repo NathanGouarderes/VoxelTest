@@ -47,6 +47,10 @@ enum class ESeedDomain : uint64
 	JobAssignment = 8,   // attribution initiale des metiers (Phase A)
 	DailyLifeStart  = 9,     // premiere activite de chaque PNJ a l'allumage
 	PlayerCharacter = 10,    // graine d'un dossier joueur
+	Weather = 11,            // la meteo simple, par jour
+	FarmPlan = 12,           // choix des cultures d'un foyer, par an
+	Calves = 13,             // naissances a l'etable, par foyer et par an
+	FarmStart = 14,          // betes de trait de depart, par foyer
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

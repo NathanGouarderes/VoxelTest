@@ -7,6 +7,7 @@
 
 struct FSimWorld;
 struct FSimEvent;
+struct FSimLocation;
 
 // =====================================================================
 //  VIE QUOTIDIENNE (tuto Phase 0.5) : l'ordre du tick, quand un PNJ finit son activite.
@@ -34,7 +35,7 @@ struct FDailyLifeRules
 	int32 IdleMinutes  = 60;             // "attendre une heure" de la regle bete
 
 	// --- Seuils de la regle bete (besoins en pour mille : 0 = satisfait, 1000 = critique) ---
-	int32 HungryThreshold    = 500;
+	int32 HungryThreshold    = 600;      // presque une portion entiere : manger plus tot gaspillerait du pain
 	int32 TiredThreshold     = 600;
 	int32 ExhaustedThreshold = 900;      // au-dela, meme la regle bete ne travaille plus
 
@@ -46,7 +47,8 @@ struct FDailyLifeRules
 	int32 RatesIdle [(int32)ENeed::Count] = {  40,  30,   20,  -5 };
 
 	// --- Effets ponctuels en fin d'activite ---
-	int32 HungerAfterMeal   = 0;         // il a mange du pain : faim remise a ce niveau
+	// Ce qu'une portion (un demi-kilo) calme. Une journee donne environ 860 de faim : 1,4 portion, donc 680 g de grain.
+	int32 HungerPerPortion  = 630;
 	int32 StressAfterBeer   = 300;       // une biere a la taverne : stress baisse de tant en plus
 
 	// --- Choix de l'activite ---
@@ -89,6 +91,7 @@ struct FSimActivityChoice
 	FLocationId  Location;                 // ou
 	FRecipeIndex Recipe;                   // Work : quelle recette
 	int32        DurationMinutes = 60;     // sur place, trajet NON compris
+	FLocationId  Via;                      // Carry : ou l'on passe d'abord
 };
 
 // ---------- Temps ----------
@@ -114,16 +117,19 @@ VOXELAISIMULATIONMODULE_API void ExecuteActivityEnd(FSimWorld& World, const FSim
 VOXELAISIMULATIONMODULE_API void LeaveDailyLife(FSimWorld& World, FNpcId Id);
 
 // ---------- Economie (catalogue) ----------
-/** Remplit les stocks de depart des lieux (scenario de la phase 0) et initialise les compteurs. Une seule fois. */
+/** Remplit les stocks et les bourses de depart, et initialise les compteurs. Une seule fois. Tout depend de la DATE :
+ *  un village qui commence en janvier a du grain jusqu'en aout. */
 VOXELAISIMULATIONMODULE_API void SeedInitialStocks(FSimWorld& World);
 /** Quantite d'une marchandise dans un lieu. */
 VOXELAISIMULATIONMODULE_API int32 StockQuantity(const FSimWorld& World, FLocationId Location, FGoodIndex Good);
 /** Vrai si le lieu a les entrees ET les outils de la recette, et l'equipement qu'elle exige. */
 VOXELAISIMULATIONMODULE_API bool CanRunRecipe(const FSimWorld& World, FLocationId Location, FRecipeIndex Recipe);
+/** Places d'un lieu, 0 = illimite. Il n'y a qu'un lieu par metier : il vaut pour tous les ateliers de la ville, donc il grandit avec elle. */
+VOXELAISIMULATIONMODULE_API int32 PlaceCapacity(const FSimWorld& World, const FSimLocation& Location);
 /** Capacite restante d'un lieu (INT32_MAX si illimite). */
 VOXELAISIMULATIONMODULE_API int32 FreePlaces(const FSimWorld& World, FLocationId Location);
-/** Premiere recette du metier faisable maintenant a son lieu de travail (entrees, outils, place, et pour un champ du
- *  travail encore utile aujourd'hui). Invalide sinon. */
+/** Ce que cette personne peut faire de son metier maintenant : la recette la plus rentable de l'atelier, ou pour un paysan
+ *  le travail du champ le plus pressant. Invalide sinon. */
 VOXELAISIMULATIONMODULE_API FRecipeIndex FindRunnableRecipe(const FSimWorld& World, const FNpcRecord& Record, FLocationId& OutWorkplace);
 /** La regle bete de la phase 0 : travaille si possible, sinon mange s'il a faim, dort s'il est fatigue, attend une heure. */
 VOXELAISIMULATIONMODULE_API FSimActivityChoice ChooseActivityDumb(const FSimWorld& World, const FNpcRecord& Record);

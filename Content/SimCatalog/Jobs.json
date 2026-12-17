@@ -1,7 +1,8 @@
 [
-	{ "Name": "Farmer",     "DisplayName": "Paysan",    "Recipes": ["Cultiver", "CuirePain"],                 "PlaceTypes": ["Farm"],     "MainSkill": "Agriculture" },
+	{ "Name": "Farmer",     "DisplayName": "Paysan",    "Recipes": ["Fumer", "Labourer", "Herser", "Semer", "Desherber", "Moissonner", "Glaner", "Battre"], "PlaceTypes": ["Farm"], "MainSkill": "Agriculture" },
+	{ "Name": "Foyer",      "DisplayName": "Tenir le foyer", "Recipes": ["CuirePain", "CuirePainDeSeigle", "CuirePotage", "CuireBouillie", "RamasserBois"], "PlaceTypes": ["House"], "MainSkill": "Boulangerie" },
 	{ "Name": "Innkeeper",  "DisplayName": "Aubergiste","Recipes": ["Brasser"],                               "PlaceTypes": ["Tavern"],   "MainSkill": "Brasserie" },
 	{ "Name": "Miner",      "DisplayName": "Mineur",    "Recipes": ["ExtraireMinerai"],                       "PlaceTypes": ["Mine"],     "MainSkill": "Minage" },
-	{ "Name": "Smith",      "DisplayName": "Forgeron",  "Recipes": ["FondreFer", "FondreEpee", "ForgerEpee", "ForgerArmure", "ForgerMarteau", "ForgerPince", "ForgerPioche", "ForgerHache", "ForgerFaux"], "PlaceTypes": ["Forge"], "MainSkill": "Forge" },
+	{ "Name": "Smith",      "DisplayName": "Forgeron",  "Recipes": ["FondreFer", "FondreEpee", "ForgerEpee", "ForgerArmure", "ForgerMarteau", "ForgerPince", "ForgerPioche", "ForgerHache", "ForgerFaux", "ForgerCharrue"], "PlaceTypes": ["Forge"], "MainSkill": "Forge" },
 	{ "Name": "Woodcutter", "DisplayName": "Bûcheron",  "Recipes": ["CouperBois", "FaireCharbon"],            "PlaceTypes": ["WoodCamp"], "MainSkill": "Bucheronnage" }
 ]

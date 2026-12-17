@@ -101,7 +101,8 @@ enum class ENpcActivity : uint8
 	Work = 3,
 	Eat = 4,                 // a la maison : consomme du pain s'il y en a
 	Relax = 5,               // a la taverne : consomme une biere s'il y en a
-	Count                    // B3 ajoutera Drink, Visit, Buy, Watch...
+	Carry = 6,               // une course : passe par Via (le champ, la halle), finit a Location (la maison, l'atelier)
+	Count                    // B3 ajoutera Drink, Visit, Watch...
 };
 
 // =====================================================================
@@ -160,6 +161,7 @@ struct FNpcItemStack                                             // objet en vra
 struct FNpcActivity
 {
 	ENpcActivity Type = ENpcActivity::None;
+	FLocationId  Via;                      // Carry : ou il charge et marchande. Invalide sinon.
 	FLocationId  From;                     // lieu de depart du trajet
 	FLocationId  Location;                 // lieu de l'activite (destination)
 	FSimTime     Start = 0;               // depart
@@ -191,6 +193,7 @@ struct FNpcState
 	FAmbitionId  Ambition;                                       // moteur des histoires a long terme
 	FNpcActivity Activity;                                       // B1 : ce qu'il fait maintenant
 	bool         bPresent = true;                                // joueurs : connecte ou non. Toujours vrai pour un PNJ.
+	uint16       HungryDays = 0;                                 // reveils le ventre vide, moins les bons : au bout, la mort
 };
 
 // =====================================================================

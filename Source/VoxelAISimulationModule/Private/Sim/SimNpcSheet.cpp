@@ -48,10 +48,6 @@ namespace
 			return;
 		}
 		const FLandRules& Rules = World.LandRules;
-		const int32 Season = SeasonPerMilleAt(Rules, World.Now);
-		const int32 Daily = ParcelDailyMinutes(Rules, *P);
-		const int32 Today = (int32)(World.Now / SimTime::Day);
-		const int32 Done = P->WorkedDay == Today ? P->WorkedMinutes : 0;
 		const FIntPoint Center = P->CenterMeters();
 		const FSimLocation* Home = FindLocation(World, R.State.Home);
 		const double Distance = Home ? FVector2D::Distance(FVector2D(Center.X, Center.Y), FVector2D(Home->PositionMeters.X, Home->PositionMeters.Y)) : 0.0;
@@ -62,10 +58,25 @@ namespace
 		{
 			Text += FString::Printf(TEXT("    au milieu : %s\n"), *FormatLandCell(Rules, *World.Land, SimLand::CellOfMeters(Center.X, Center.Y)));
 		}
-		Text += FString::Printf(TEXT("    aujourd'hui : %d minutes de travail utile faites sur %d ; saison %d pour mille\n"), Done, Daily, Season);
-		Text += FString::Printf(TEXT("    une journee pleine rapporte %.1f de ble en cette saison, une annee pleine %.0f ; recolte cette annee : %d\n"),
-			HarvestMicro(Rules, *P, Season, Daily) / 1.0e6, HarvestMicro(Rules, *P, 1000, Daily) * 365 / 1.0e6, (int32)P->YearHarvest);
+		Text += FString::Printf(TEXT("    moissonne cette annee : %d kg ; l'an dernier : %d kg ; a semer : %s a l'automne, %s au printemps\n"),
+			(int32)P->YearHarvest, (int32)P->LastHarvest, CropName(P->WinterCrop), CropName(P->SpringCrop));
+		for (int32 s = 0; s < FFarmRules::NumSoles; ++s) { Text += TEXT("    ") + FormatSole(World, *P, s) + TEXT("\n"); }
 		Text += FString::Printf(TEXT("    au champ : %s\n"), *SheetStock(World, P->Place));
+	}
+
+	// Le foyer : ce qu'il a, combien de temps il tient, ce qu'il doit garder.
+	void SheetAppendHousehold(const FSimWorld& World, const FNpcRecord& R, FString& Text)
+	{
+		const FSimLocation* Home = FindLocation(World, R.State.Home);
+		if (!World.Eco.IsReady() || !Home) { return; }
+		const FHomeFood F = CountHomeFood(World, *Home);
+		Text += FString::Printf(TEXT("  Grenier : %d repas prets, %d kg de grain libre, de quoi tenir %d jours ; %d kg gardes pour semer et nourrir les betes\n"),
+			F.Portions, F.TotalFreeKg, F.DaysLeft, F.ReservedKg);
+		Text += FString::Printf(TEXT("  Bourse du foyer : %lld deniers%s ; reveils le ventre vide : %d (mort a %d)\n"),
+			Home->Money, Home->Money < 0 ? TEXT(" (une dette envers la halle)") : TEXT(""), (int32)R.State.HungryDays, World.Economy.HungerDeathDays);
+		if (IsRationing(World, F)) { Text += FString::Printf(TEXT("  Disette : la halle n'a que %d pour mille de ce qu'il faudrait d'ici la moisson, on ne mange que le soir\n"), GrainPlenty(World)); }
+		const FSimErrand E = FindErrand(World, R, F);
+		if (E.Via.IsValid()) { Text += FString::Printf(TEXT("  Course a faire : %s (urgence %d)\n"), E.Why, E.Urgency); }
 	}
 
 	// Les options pesees par l'utilite, en ce moment. Le tirage au sort est refait avec un flux A PART : il ne consomme
@@ -120,6 +131,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	Text += FString::Printf(TEXT("  Metier : %s%s%s  |  argent %lld\n"), Job ? *Job->Name : TEXT("aucun"),
 		Job ? TEXT(", travaille a ") : TEXT(""), Job ? *SheetPlace(World, FindWorkplaceOf(World, *R)) : TEXT(""), R->State.Money);
 	Text += FString::Printf(TEXT("  En ce moment : %s%s\n"), *FormatActivity(World, Id), R->State.Activity.Arrive > Now ? TEXT(", en chemin") : TEXT(""));
+	SheetAppendHousehold(World, *R, Text);
 	SheetAppendLand(World, *R, Text);
 	SheetAppendOptions(World, *R, Text);
 	return Text;
@@ -148,8 +160,8 @@ FString DescribeParcels(const FSimWorld& World, int32 MaxLines)
 	{
 		const FSimParcel& P = World.Parcels[Order[i]];
 		const FIntPoint C = P.CenterMeters();
-		Text += FString::Printf(TEXT("parcelle %d en (%d m, %d m) : qualite %d, recolte %d cette annee, maison %u\n"),
-			Order[i], C.X, C.Y, (int32)P.QualityPerMille, (int32)P.YearHarvest, P.Home.Value);
+		Text += FString::Printf(TEXT("parcelle %d en (%d m, %d m) : qualite %d, moisson %d kg cette annee, %d l'an dernier, maison %u\n"),
+			Order[i], C.X, C.Y, (int32)P.QualityPerMille, (int32)P.YearHarvest, (int32)P.LastHarvest, P.Home.Value);
 	}
 	return Text;
 }

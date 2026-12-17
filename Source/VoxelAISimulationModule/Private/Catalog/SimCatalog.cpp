@@ -456,7 +456,7 @@ bool CompileSimCatalog(const FSimCatalogSource& InSource, FSimCatalog& Out, TArr
 		};
 		ResolveList(S.Inputs, D.Inputs, TEXT("Inputs"));
 		ResolveList(S.Outputs, D.Outputs, TEXT("Outputs"));
-		if (S.Outputs.Num() == 0)
+		if (S.Outputs.Num() == 0 && !S.bExtraction)            // le travail de la terre ne donne rien tout de suite : son resultat est dans la parcelle
 		{
 			OutErrors.Add(FString::Printf(TEXT("[Recipes] ligne '%s', champ 'Outputs' : une recette doit produire quelque chose"), *S.Id.ToString()));
 		}

@@ -15,12 +15,6 @@ namespace
 {
 	constexpr FSimTime DLMinute = 60;
 
-	FSimLocation* DLLocation(FSimWorld& W, FLocationId Id)
-	{
-		const int32 Index = (int32)Id.Value - 1;
-		return (Id.IsValid() && W.Locations.IsValidIndex(Index)) ? &W.Locations[Index] : nullptr;
-	}
-
 	// Les activites qui OCCUPENT une place du lieu (capacite). Dormir chez soi ou attendre n'en prennent pas.
 	bool DLOccupiesPlace(ENpcActivity Type)
 	{
@@ -35,6 +29,7 @@ namespace
 		case ENpcActivity::Work:  return Rules.RatesWork;
 		case ENpcActivity::Eat:   return Rules.RatesEat;
 		case ENpcActivity::Relax: return Rules.RatesRelax;
+		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
 		default:                  return Rules.RatesIdle;
 		}
 	}
@@ -51,77 +46,6 @@ namespace
 			Y = (X + N / X) / 2;
 		}
 		return X;
-	}
-
-	// --- Stocks ---
-	FSimGoodLedger* DLLedger(FSimWorld& W, FGoodIndex Good)
-	{
-		if (!Good.IsValid() || !W.LedgerByGood.IsValidIndex(Good.Value)) { return nullptr; }
-		const int32 Index = W.LedgerByGood[Good.Value];
-		return W.Ledger.IsValidIndex(Index) ? &W.Ledger[Index] : nullptr;
-	}
-
-	/** Ajoute Quantity unites. Un OUTIL (MaxDurability > 0) = une ligne par unite, durabilite pleine. */
-	void DLAddStock(FSimWorld& W, FSimLocation& Loc, FGoodIndex Good, int32 Quantity)
-	{
-		if (!W.Catalog.IsValid() || !Good.IsValid() || Quantity <= 0) { return; }
-		const FSimGoodDef& Def = W.Catalog->Good(Good);
-		if (Def.MaxDurability > 0)
-		{
-			for (int32 i = 0; i < Quantity; ++i)
-			{
-				FSimStockLine& Line = Loc.Stock.AddDefaulted_GetRef();
-				Line.Good = Def.Id;
-				Line.GoodIndex = Good;
-				Line.Quantity = 1;
-				Line.Durability = Def.MaxDurability;
-			}
-			return;
-		}
-		for (FSimStockLine& Line : Loc.Stock)          // ordre du tableau : deterministe
-		{
-			if (Line.GoodIndex == Good)
-			{
-				Line.Quantity += Quantity;
-				return;
-			}
-		}
-		FSimStockLine& Line = Loc.Stock.AddDefaulted_GetRef();
-		Line.Good = Def.Id;
-		Line.GoodIndex = Good;
-		Line.Quantity = Quantity;
-	}
-
-	/** Retire jusqu'a Quantity unites ; renvoie ce qui a vraiment ete retire. Les lignes vides disparaissent. */
-	int32 DLTakeStock(FSimLocation& Loc, FGoodIndex Good, int32 Quantity)
-	{
-		int32 Taken = 0;
-		for (int32 i = 0; i < Loc.Stock.Num() && Taken < Quantity; )
-		{
-			FSimStockLine& Line = Loc.Stock[i];
-			if (Line.GoodIndex != Good) { ++i; continue; }
-			const int32 Take = FMath::Min(Line.Quantity, Quantity - Taken);
-			Line.Quantity -= Take;
-			Taken += Take;
-			if (Line.Quantity <= 0) { Loc.Stock.RemoveAt(i); }   // RemoveAt garde l'ordre des autres lignes
-			else { ++i; }
-		}
-		return Taken;
-	}
-
-	/** Premiere ligne d'outil qui porte le bit demande (ordre du tableau). */
-	int32 DLFindTool(const FSimWorld& W, const FSimLocation& Loc, int32 TagBit)
-	{
-		const uint64 Bit = uint64(1) << TagBit;
-		for (int32 i = 0; i < Loc.Stock.Num(); ++i)
-		{
-			const FSimStockLine& Line = Loc.Stock[i];
-			if (Line.GoodIndex.IsValid() && Line.Quantity > 0 && (W.Catalog->Good(Line.GoodIndex).ToolMask & Bit) != 0)
-			{
-				return i;
-			}
-		}
-		return INDEX_NONE;
 	}
 
 	void DLLog(FSimWorld& W, ESimLogKind Kind, const FNpcRecord& R, int32 Detail)
@@ -147,6 +71,13 @@ namespace
 		A.Location = Choice.Location.IsValid() ? Choice.Location : R.State.CurrentLocation;
 		A.Start = W.Now;
 		A.Arrive = W.Now + TravelTime(W, A.From, A.Location);
+		if (A.Type == ENpcActivity::Carry)
+		{
+			// Une course a deux trajets : jusqu'a ce qu'on charge, puis jusqu'a la maison ou l'atelier.
+			A.Via = Choice.Via;
+			A.Arrive = W.Now + TravelTime(W, A.From, A.Via) + W.Economy.HandlingMinutes * DLMinute + TravelTime(W, A.Via, A.Location);
+			if (FSimLocation* Loc = SimStock::Find(W, A.Location)) { ++Loc->Errands; }
+		}
 		const int32 Minutes = FMath::Max(Choice.DurationMinutes, W.DailyLife.MinActivityMinutes);
 		A.End = A.Arrive + Minutes * DLMinute;
 
@@ -157,18 +88,21 @@ namespace
 			const FSimRecipeDef& Recipe = W.Catalog->Recipe(Choice.Recipe);
 			A.Recipe = Recipe.Id;
 			A.RecipeIndex = Choice.Recipe;
-			if (FSimLocation* Loc = DLLocation(W, A.Location))
+			if (FSimLocation* Loc = SimStock::Find(W, A.Location))
 			{
+				const bool bKitchen = Loc->Kind == ELocationKind::House;
+				const FHomeFood Food = bKitchen ? CountHomeFood(W, *Loc) : FHomeFood();
 				for (const FSimQuantity& In : Recipe.Inputs)
 				{
-					const int32 Taken = DLTakeStock(*Loc, In.Good, In.Quantity);
-					if (FSimGoodLedger* L = DLLedger(W, In.Good)) { L->Consumed += Taken; }
+					const int32 Taken = SimStock::Consume(W, *Loc, In.Good, In.Quantity);
+					const ECrop Crop = bKitchen ? W.Eco.CropOf(In.Good) : ECrop::None;
+					if (Crop != ECrop::None) { CurrentFarmYear(W).SeedEatenKg += FMath::Max(0, Taken - Food.FreeKg[(int32)Crop]); }
 				}
 			}
 		}
 		if (DLOccupiesPlace(A.Type))
 		{
-			if (FSimLocation* Loc = DLLocation(W, A.Location)) { ++Loc->Occupants; }
+			if (FSimLocation* Loc = SimStock::Find(W, A.Location)) { ++Loc->Occupants; }
 		}
 
 		// Les besoins changent de RYTHME : la valeur continue d'etre calculee a la lecture (tuto 0.5, etape 3).
@@ -247,21 +181,22 @@ FSimTime TravelTime(const FSimWorld& World, FLocationId From, FLocationId To)
 int32 StockQuantity(const FSimWorld& World, FLocationId Location, FGoodIndex Good)
 {
 	const FSimLocation* Loc = FindLocation(World, Location);
-	if (!Loc) { return 0; }
-	int32 Total = 0;
-	for (const FSimStockLine& Line : Loc->Stock)
-	{
-		if (Line.GoodIndex == Good) { Total += Line.Quantity; }
-	}
-	return Total;
+	return Loc ? SimStock::Count(*Loc, Good) : 0;
+}
+
+int32 PlaceCapacity(const FSimWorld& World, const FSimLocation& Location)
+{
+	if (!World.Catalog.IsValid() || !Location.PlaceTypeIndex.IsValid()) { return 0; }
+	const int32 Capacity = World.Catalog->PlaceType(Location.PlaceTypeIndex).Capacity;
+	const bool bField = FindParcel(World, Location.Id) != nullptr;   // un champ, lui, est vraiment un seul champ
+	return bField ? Capacity : Capacity * FMath::Max(1, (World.MouthsTotal + 99) / 100);
 }
 
 int32 FreePlaces(const FSimWorld& World, FLocationId Location)
 {
 	const FSimLocation* Loc = FindLocation(World, Location);
 	if (!Loc) { return 0; }
-	if (!World.Catalog.IsValid() || !Loc->PlaceTypeIndex.IsValid()) { return MAX_int32; }
-	const int32 Capacity = World.Catalog->PlaceType(Loc->PlaceTypeIndex).Capacity;
+	const int32 Capacity = PlaceCapacity(World, *Loc);
 	return Capacity <= 0 ? MAX_int32 : FMath::Max(0, Capacity - Loc->Occupants);
 }
 
@@ -282,7 +217,7 @@ bool CanRunRecipe(const FSimWorld& World, FLocationId Location, FRecipeIndex Rec
 	}
 	for (const FSimToolNeed& Tool : Recipe.Tools)
 	{
-		if (DLFindTool(World, *Loc, Tool.TagBit) == INDEX_NONE) { return false; }
+		if (SimStock::FindTool(World, *Loc, Tool.TagBit) == INDEX_NONE) { return false; }
 	}
 	return true;
 }
@@ -293,17 +228,16 @@ FRecipeIndex FindRunnableRecipe(const FSimWorld& World, const FNpcRecord& Record
 	if (!World.Catalog.IsValid()) { return FRecipeIndex(); }
 	const FSimJobDef* Job = FindJob(World, Record.State.Job);
 	if (!Job || !Job->CatalogJobIndex.IsValid()) { return FRecipeIndex(); }
-	OutWorkplace = FindWorkplaceOf(World, Record);
-	if (!OutWorkplace.IsValid() || FreePlaces(World, OutWorkplace) <= 0) { return FRecipeIndex(); }
-	const FSimParcel* Parcel = Job->bWorksLand ? FindParcel(World, OutWorkplace) : nullptr;
-	for (const FRecipeIndex R : World.Catalog->Job(Job->CatalogJobIndex).Recipes)   // ordre du fichier : deterministe
+	if (Job->bWorksLand)
 	{
-		// Cultiver une terre qui a deja recu tout son travail du jour ne rapporterait rien : l'action n'existe pas.
-		const FSimRecipeDef& Recipe = World.Catalog->Recipe(R);
-		if (Parcel && Recipe.bExtraction && !HasParcelWork(World, *Parcel, Recipe.DurationMinutes)) { continue; }
-		if (CanRunRecipe(World, OutWorkplace, R)) { return R; }
+		const FFarmTask Task = FindFarmTask(World, Record);
+		OutWorkplace = Task.Place;                             // son champ, ou celui d'un voisin qui a besoin d'aide
+		return Task.Recipe;
 	}
-	return FRecipeIndex();
+	OutWorkplace = FindWorkplaceOf(World, Record);
+	const FSimLocation* Shop = FindLocation(World, OutWorkplace);
+	if (!Shop || FreePlaces(World, OutWorkplace) <= 0) { return FRecipeIndex(); }
+	return FindShopRecipe(World, *Shop);
 }
 
 // =====================================================================
@@ -329,8 +263,34 @@ FSimActivityChoice ChooseActivityDumb(const FSimWorld& World, const FNpcRecord& 
 			return Choice;
 		}
 	}
-	// 2) Sinon il mange s'il a faim (chez lui).
-	if (Record.Needs[(int32)ENeed::Hunger].ValueAt(Now) >= Rules.HungryThreshold)
+	// 2) Sinon il mange s'il a faim (chez lui) ; s'il n'y a rien de pret, il cuisine, ou il va chercher de quoi.
+	const FSimLocation* Home = FindLocation(World, Record.State.Home);
+	const bool bEconomy = World.Eco.IsReady() && Home != nullptr;
+	const FHomeFood Food = bEconomy ? CountHomeFood(World, *Home) : FHomeFood();
+	const bool bHungry = Record.Needs[(int32)ENeed::Hunger].ValueAt(Now) >= Rules.HungryThreshold;
+	const bool bRested = Record.Needs[(int32)ENeed::Fatigue].ValueAt(Now) < Rules.TiredThreshold;
+	if (bEconomy && (bHungry ? Food.Portions == 0 : bRested))
+	{
+		const FRecipeIndex Recipe = FindCooking(World, Record, Food);
+		if (Recipe.IsValid())
+		{
+			Choice.Type = ENpcActivity::Work;
+			Choice.Location = Home->Id;
+			Choice.Recipe = Recipe;
+			Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
+			return Choice;
+		}
+		const FSimErrand Errand = FindErrand(World, Record, Food);
+		if (Errand.Via.IsValid())
+		{
+			Choice.Type = ENpcActivity::Carry;
+			Choice.Via = Errand.Via;
+			Choice.Location = Errand.Destination;
+			Choice.DurationMinutes = Rules.MinActivityMinutes;
+			return Choice;
+		}
+	}
+	if (bHungry)
 	{
 		Choice.Type = ENpcActivity::Eat;
 		Choice.Location = Record.State.Home;
@@ -384,7 +344,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 	// Etape 2 : appliquer les effets de l'activite terminee.
 	FNpcActivity& A = R->State.Activity;
 	R->State.CurrentLocation = A.Location;                     // il est arrive, et il y est encore
-	FSimLocation* Loc = DLLocation(World, A.Location);
+	FSimLocation* Loc = SimStock::Find(World, A.Location);
 	int32 Detail = 0;
 
 	switch (A.Type)
@@ -393,28 +353,26 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		if (Loc && A.RecipeIndex.IsValid() && World.Catalog.IsValid())
 		{
 			const FSimRecipeDef& Recipe = World.Catalog->Recipe(A.RecipeIndex);
-			// Sur une parcelle, ce qu'on tire du sol depend de la TERRE, du travail et de la saison (SimLand.h), pas du catalogue.
-			// Partout ailleurs, la recette donne ses quantites.
-			const bool bFromLand = Recipe.bExtraction && FindParcel(World, A.Location) != nullptr;
-			const int32 Harvest = bFromLand ? HarvestParcel(World, A.Location, (int32)((A.End - A.Arrive) / DLMinute)) : 0;
-			for (const FSimQuantity& Out : Recipe.Outputs)
+			EFarmStep Step;
+			if (FindFarmStep(World, A.RecipeIndex, Step))
 			{
-				const int32 Quantity = bFromLand ? Harvest : Out.Quantity;
-				DLAddStock(World, *Loc, Out.Good, Quantity);
-				if (FSimGoodLedger* L = DLLedger(World, Out.Good)) { L->Produced += Quantity; }
+				// La terre : le resultat depend de la sole, des outils et de la date (SimFarm.h), pas du catalogue.
+				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, (int32)((A.End - A.Arrive) / DLMinute)) ? 1 : 0;
+				World.DailyRecipes += Detail;
+				break;
 			}
-			// Outils uses, PAS consommes. Use jusqu'a zero : casse (compte comme "detruit").
-			for (const FSimToolNeed& Tool : Recipe.Tools)
+			const bool bShop = Loc->Kind == ELocationKind::Workplace && World.Eco.IsReady();
+			const int64 Gain = bShop ? RecipeGain(World, *Loc, Recipe) : 0;   // avant de poser les sorties : elles pesent sur le prix
+			for (const FSimQuantity& Out : Recipe.Outputs) { SimStock::Produce(World, *Loc, Out.Good, Out.Quantity); }
+			for (const FSimToolNeed& Tool : Recipe.Tools)      // outils uses, PAS consommes. L'outil a pu casser entre-temps : rien a user.
 			{
-				const int32 Line = DLFindTool(World, *Loc, Tool.TagBit);
-				if (Line == INDEX_NONE) { continue; }        // l'outil a disparu pendant le travail (casse par un autre)
-				FSimStockLine& T = Loc->Stock[Line];
-				T.Durability -= Tool.WearPerUse;
-				if (T.Durability <= 0)
-				{
-					if (FSimGoodLedger* L = DLLedger(World, T.GoodIndex)) { L->Destroyed += T.Quantity; }
-					Loc->Stock.RemoveAt(Line);
-				}
+				const int32 Line = SimStock::FindTool(World, *Loc, Tool.TagBit);
+				if (Line != INDEX_NONE) { SimStock::Wear(World, *Loc, Line, Tool.WearPerUse); }
+			}
+			if (FSimLocation* Home = bShop ? SimStock::Find(World, R->State.Home) : nullptr)
+			{
+				// Paye a la tache, sur la valeur qu'il vient de creer, dans la limite de la caisse.
+				PayMoney(*Loc, *Home, FMath::Clamp<int64>(Gain * World.Economy.WageSharePerMille / 1000, 0, FMath::Max<int64>(0, Loc->Money)));
 			}
 			++World.DailyRecipes;
 			Detail = 1;
@@ -422,21 +380,57 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		break;
 
 	case ENpcActivity::Eat:
-		if (Loc && World.FoodGood.IsValid() && DLTakeStock(*Loc, World.FoodGood, 1) == 1)
+		for (const FGoodIndex Food : World.Eco.Foods)          // du pain, sinon du potage
 		{
-			if (FSimGoodLedger* L = DLLedger(World, World.FoodGood)) { L->Consumed += 1; }
-			R->Needs[(int32)ENeed::Hunger].SetValue(World.DailyLife.HungerAfterMeal, World.Now);
+			if (!Loc || SimStock::Consume(World, *Loc, Food, 1) == 0) { continue; }
+			FNpcNeed& Hunger = R->Needs[(int32)ENeed::Hunger];
+			Hunger.SetValue(Hunger.ValueAt(World.Now) - World.DailyLife.HungerPerPortion, World.Now);
+			// Un repas vaut un jour de moins a mourir de faim : une demi-ration ne tue qu'au bout de six mois, rien du tout en deux.
+			R->State.HungryDays = R->State.HungryDays > 0 ? R->State.HungryDays - 1 : 0;
 			Detail = 1;                                        // 0 = rien a manger : la faim reste
+			break;
 		}
 		break;
 
 	case ENpcActivity::Relax:
-		if (Loc && World.DrinkGood.IsValid() && DLTakeStock(*Loc, World.DrinkGood, 1) == 1)
+		if (Loc && SimStock::Count(*Loc, World.DrinkGood) > 0)
 		{
-			if (FSimGoodLedger* L = DLLedger(World, World.DrinkGood)) { L->Consumed += 1; }
+			FSimLocation* Home = SimStock::Find(World, R->State.Home);
+			const int64 Price = World.Eco.IsReady() ? HallPrice(World, World.DrinkGood, SimStock::Count(*Loc, World.DrinkGood)) : 0;
+			if (!Home || Home->Money < Price) { break; }       // bourse vide : il regarde les autres boire
+			PayMoney(*Home, *Loc, Price);
+			SimStock::Consume(World, *Loc, World.DrinkGood, 1);
 			FNpcNeed& Stress = R->Needs[(int32)ENeed::Stress];
 			Stress.SetValue(Stress.ValueAt(World.Now) - World.DailyLife.StressAfterBeer, World.Now);
 			Detail = 1;
+		}
+		break;
+
+	case ENpcActivity::Carry:
+		if (Loc) { Loc->Errands = Loc->Errands > 0 ? Loc->Errands - 1 : 0; }
+		Detail = ExecuteErrand(World, A.Via, A.Location);      // grammes deplaces ; 0 = le marche n'a pas pu se faire
+		break;
+
+	case ENpcActivity::Sleep:
+		// Le corps tient des semaines a moitie nourri, pas des mois. Un reveil le ventre vide compte un jour, un bon en efface un.
+		if (World.Eco.IsReady() && World.Economy.HungerDeathDays > 0)
+		{
+			const bool bStarving = R->Needs[(int32)ENeed::Hunger].ValueAt(World.Now) >= 1000;
+			R->State.HungryDays = (uint16)FMath::Max(0, R->State.HungryDays + (bStarving ? 1 : -1));
+			CurrentFarmYear(World).HungryDays += bStarving ? 1 : 0;
+			if (R->State.HungryDays >= World.Economy.HungerDeathDays)
+			{
+				++CurrentFarmYear(World).HungerDeaths;
+				if (const FSimLocation* Home = FindLocation(World, R->State.Home))
+				{
+					const FHomeFood Food = CountHomeFood(World, *Home);
+					UE_LOG(LogSimDailyLife, Log, TEXT("Mort de faim : foyer %u, %u, %d ans, jour %lld ; foyer de %d, %d repas, %d kg libres, %d kg gardes, bois %d, bourse %lld, champ %d"),
+						Home->Id.Value, R->Identity.Id.Value, R->GetAgeYears(World.Now), World.Now / SimTime::Day, (int32)Home->Mouths, Food.Portions, Food.TotalFreeKg, Food.ReservedKg,
+						SimStock::Count(*Home, World.Eco.Wood), Home->Money, FindParcel(World, Home->Id) ? 1 : 0);
+				}
+				KillNpc(World, Event.Primary, EChronicleType::Famine);
+				return;                                        // plus rien a choisir
+			}
 		}
 		break;
 
@@ -459,9 +453,14 @@ void LeaveDailyLife(FSimWorld& World, FNpcId Id)
 	FNpcRecord* R = World.FindNpc(Id);
 	if (!R) { return; }
 	FNpcActivity& A = R->State.Activity;
+	if (A.Type == ENpcActivity::Carry)
+	{
+		FSimLocation* Loc = SimStock::Find(World, A.Location);    // la course n'aura pas lieu : rien n'avait encore bouge
+		if (Loc && Loc->Errands > 0) { --Loc->Errands; }
+	}
 	if (DLOccupiesPlace(A.Type))
 	{
-		if (FSimLocation* Loc = DLLocation(World, A.Location)) { Loc->Occupants = FMath::Max(0, Loc->Occupants - 1); }
+		if (FSimLocation* Loc = SimStock::Find(World, A.Location)) { Loc->Occupants = FMath::Max(0, Loc->Occupants - 1); }
 	}
 	// Les entrees deja prises restent consommees : la conservation tient (le compteur l'a note).
 	A = FNpcActivity();                                        // EndEventSeq = 0 : son evenement de fin sera ignore
@@ -472,6 +471,22 @@ void EnableDailyLife(FSimWorld& World)
 	if (World.bDailyLifeEnabled)
 	{
 		return;
+	}
+	if (World.Catalog.IsValid())
+	{
+		if (World.StocksSeededAt != World.Now)
+		{
+			// « L'histoire » a fait passer des annees sans que personne mange ni seme. Les stocks de depart etaient ceux d'une autre saison
+			// et les foyers ont change : on recommence, a la date d'aujourd'hui.
+			for (FSimLocation& L : World.Locations) { L.Stock.Empty(); L.Money = 0; }
+			for (FSimGoodLedger& L : World.Ledger) { L.Initial = L.Produced = L.Consumed = L.Destroyed = 0; }
+			for (FSimParcel& P : World.Parcels) { InitParcelSoles(World, P, true); }
+			World.SoilWaterTenthMm = ReplaySoilWater(World);
+			World.bStocksSeeded = false;
+			SeedInitialStocks(World);
+			World.InitialMoneyTotal = TotalMoney(World);
+		}
+		ScheduleEvent(World, NextTimeOfDay(World.Now, 3 * SimTime::Hour), ESimEventType::VillageDay, FNpcId());
 	}
 	World.bDailyLifeEnabled = true;
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
@@ -501,6 +516,18 @@ void SeedInitialStocks(FSimWorld& World)
 	{
 		return;
 	}
+	RebuildDailyLifeDerived(World);                            // indices resolus, compteurs prets
+	CountMouths(World);
+	JoinKin(World);                                            // avant de partager : qui n'a ni terre ni metier vit chez les siens
+	const FEconomyRules& E = World.Economy;
+	auto Give = [&World](FSimLocation& L, FGoodIndex Good, int32 Quantity)
+	{
+		if (!Good.IsValid() || Quantity <= 0) { return; }
+		SimStock::Add(World, L, Good, Quantity);
+		if (FSimGoodLedger* Ledger = SimStock::Ledger(World, Good)) { Ledger->Initial += Quantity; }
+	};
+
+	// 1) Les ateliers : de quoi commencer, une caisse. Les marchandises absentes du catalogue sont signalees.
 	struct FSeedLine { const TCHAR* PlaceType; const TCHAR* Good; int32 Quantity; };
 	static const FSeedLine Scenario[] =
 	{
@@ -508,29 +535,63 @@ void SeedInitialStocks(FSimWorld& World)
 		{ TEXT("Forge"),    TEXT("Marteau"), 1 },  { TEXT("Forge"), TEXT("Pince"),    1 },
 		{ TEXT("Mine"),     TEXT("Pioche"),  2 },
 		{ TEXT("WoodCamp"), TEXT("Hache"),   2 },
-		{ TEXT("Farm"),     TEXT("Faux"),    3 },  { TEXT("Farm"),  TEXT("Ble"),     20 },
-		{ TEXT("Farm"),     TEXT("Bois"),   10 },
-		{ TEXT("Tavern"),   TEXT("Ble"),    10 },  { TEXT("Tavern"), TEXT("Biere"),  10 },
-		{ TEXT("House"),    TEXT("Pain"),    6 },
+		{ TEXT("Farm"),     TEXT("Faux"),    2 },  { TEXT("Farm"),  TEXT("Charrue"),  1 },
+		{ TEXT("Tavern"),   TEXT("Ble"),    12 },  { TEXT("Tavern"), TEXT("Biere"),  20 },
 	};
-
-	RebuildDailyLifeDerived(World);                            // indices resolus, compteurs prets
 	for (FSimLocation& Loc : World.Locations)
 	{
 		for (const FSeedLine& S : Scenario)
 		{
 			if (Loc.PlaceType != FName(S.PlaceType)) { continue; }
 			const FGoodIndex Good = World.Catalog->FindGood(FName(S.Good));
-			if (!Good.IsValid())
-			{
-				UE_LOG(LogSimDailyLife, Warning, TEXT("Scenario : marchandise '%s' absente du catalogue"), S.Good);
-				continue;
-			}
-			DLAddStock(World, Loc, Good, S.Quantity);
-			if (FSimGoodLedger* L = DLLedger(World, Good)) { L->Initial += S.Quantity; }
+			if (!Good.IsValid()) { UE_LOG(LogSimDailyLife, Warning, TEXT("Scenario : marchandise '%s' absente du catalogue"), S.Good); }
+			Give(Loc, Good, S.Quantity);
+		}
+		if (Loc.Kind == ELocationKind::Workplace && Loc.Id != World.Eco.Hall && !FindParcel(World, Loc.Id)) { Loc.Money += E.StartShopBox; }
+	}
+
+	// 2) Les maisons. Un foyer paysan a le grain de sa derniere moisson : jusqu'a la prochaine, plus les semences et l'avoine des betes.
+	const int32 HomeDays = DaysToNewGrain(World.Farm, World.Now) + E.HomeSafetyDays;
+	const int32 Days = DaysToNewGrain(World.Farm, World.Now) + E.SafetyDays;
+	const FGoodIndex Wheat = World.Eco.Crop[(int32)ECrop::Wheat];
+	for (FSimLocation& Loc : World.Locations)
+	{
+		if (Loc.Kind != ELocationKind::House || Loc.Mouths == 0) { continue; }
+		Loc.Money += (int64)E.StartPursePerMouth * Loc.Mouths;
+		if (World.Eco.Foods.Num() > 0) { Give(Loc, World.Eco.Foods[0], 2 * Loc.Mouths); }
+		Give(Loc, World.Eco.Wood, 3 + Loc.Mouths * E.WoodPer100MouthsDay * E.WoodHighDays / 100);
+		const FSimParcel* Parcel = FindParcel(World, Loc.Id);
+		const int32 GrainDays = Parcel ? HomeDays : FMath::Min(Days, E.FoodHighDays);
+		const int32 GrainKg = (int32)((int64)Loc.Mouths * E.FoodGramsPerDay * GrainDays / 1000);
+		Give(Loc, Wheat, GrainKg * 7 / 10);
+		Give(Loc, World.Eco.Crop[(int32)ECrop::Legumes], GrainKg - GrainKg * 7 / 10);
+		if (!Parcel) { continue; }
+		FSimRandom Rng(SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::FarmStart), Loc.Id.Value));
+		if (World.Eco.Team.IsValid() && Rng.ChancePerMille(World.Farm.StartTeamPerMille))
+		{
+			// De tous les ages : sinon toutes les betes du village mourraient la meme annee.
+			const int32 OldAge = FMath::Max(2, World.Catalog->Good(World.Eco.Team).MaxDurability);
+			for (int32 k = 0; k < World.Farm.KeepAnimals; ++k) { SimStock::AddWorn(World, Loc, World.Eco.Team, 1, (int32)Rng.RangeInt(2, OldAge)); }
+			if (FSimGoodLedger* Ledger = SimStock::Ledger(World, World.Eco.Team)) { Ledger->Initial += World.Farm.KeepAnimals; }
+			Give(Loc, World.Eco.Crop[(int32)ECrop::Oats], FeedReserveKg(World, Loc));
+		}
+		for (int32 c = 1; c < (int32)ECrop::Count; ++c) { Give(Loc, World.Eco.Crop[c], SeedReserveKg(World, *Parcel, (ECrop)c)); }
+	}
+
+	// 3) La halle : de quoi mener les foyers sans terre jusqu'a la moisson, et de tout un peu.
+	if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall))
+	{
+		Hall->Money += (int64)E.StartHallPerMouth * World.MouthsTotal;
+		Give(*Hall, Wheat, (int32)((int64)World.MouthsWithoutLand * E.FoodGramsPerDay * Days / 1000 * E.StartHallReserves));
+		for (int32 g = 0; g < World.Eco.HallTarget.Num(); ++g)
+		{
+			const int32 PerHundred = World.Eco.HallTarget[g];
+			if (PerHundred > 0) { Give(*Hall, FGoodIndex::Make(g), FMath::Max(1, PerHundred * World.MouthsTotal / 100)); }
 		}
 	}
+	CountGrainToFind(World);
 	World.bStocksSeeded = true;
+	World.StocksSeededAt = World.Now;
 }
 
 // =====================================================================
@@ -550,9 +611,12 @@ void RebuildDailyLifeDerived(FSimWorld& World)
 	}
 
 	World.RelaxLocation = FLocationId();
+	FIntVector Houses = FIntVector::ZeroValue;                 // X et Y : somme des positions, Z : nombre. Un village tient dans 32 bits
 	for (FSimLocation& Loc : World.Locations)
 	{
 		Loc.Occupants = 0;
+		Loc.Errands = 0;
+		if (Loc.Kind == ELocationKind::House) { Houses += FIntVector(Loc.PositionMeters.X, Loc.PositionMeters.Y, 1); }
 		Loc.PlaceTypeIndex = (Cat && !Loc.PlaceType.IsNone()) ? Cat->FindPlaceType(Loc.PlaceType) : FPlaceTypeIndex();
 		if (!World.RelaxLocation.IsValid() && Loc.PlaceType == FName(TEXT("Tavern")))
 		{
@@ -584,12 +648,10 @@ void RebuildDailyLifeDerived(FSimWorld& World)
 			}
 			World.LedgerByGood[g] = Found;
 		}
-		World.FoodGood = Cat->FindGood(TEXT("Pain"));
 		World.DrinkGood = Cat->FindGood(TEXT("Biere"));
 	}
 	else
 	{
-		World.FoodGood = FGoodIndex();
 		World.DrinkGood = FGoodIndex();
 	}
 
@@ -600,9 +662,16 @@ void RebuildDailyLifeDerived(FSimWorld& World)
 		A.RecipeIndex = (Cat && !A.Recipe.IsNone()) ? Cat->FindRecipe(A.Recipe) : FRecipeIndex();
 		if (IsSimulatedNpc(R) && DLOccupiesPlace(A.Type))
 		{
-			if (FSimLocation* Loc = DLLocation(World, A.Location)) { ++Loc->Occupants; }
+			if (FSimLocation* Loc = SimStock::Find(World, A.Location)) { ++Loc->Occupants; }
+		}
+		if (IsSimulatedNpc(R) && A.Type == ENpcActivity::Carry)
+		{
+			if (FSimLocation* Loc = SimStock::Find(World, A.Location)) { ++Loc->Errands; }
 		}
 	}
+	World.VillageCenterMeters = Houses.Z > 0 ? FIntPoint(Houses.X / Houses.Z, Houses.Y / Houses.Z) : FIntPoint::ZeroValue;
+	RebuildEconomyIndex(World);
+	SumMouths(World);
 }
 
 // =====================================================================
@@ -651,9 +720,8 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 		}
 	}
 
-	// 2) L'argent total ne change pas : sans marche, rien ne le cree ni ne le detruit.
-	int64 Money = 0;
-	for (const FNpcRecord& R : World.Population) { Money += R.State.Money; }
+	// 2) L'argent total ne change pas : il passe d'une bourse a l'autre, rien ne le cree ni ne le detruit.
+	const int64 Money = TotalMoney(World);
 	if (Money != World.InitialMoneyTotal)
 	{
 		OutError = FString::Printf(TEXT("Argent : total %lld, attendu %lld"), Money, World.InitialMoneyTotal);
@@ -663,6 +731,8 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
 	Occupants.SetNumZeroed(World.Locations.Num());
+	TArray<int32> Errands;
+	Errands.SetNumZeroed(World.Locations.Num());
 	for (const FNpcRecord& R : World.Population)
 	{
 		const uint32 Id = R.Identity.Id.Value;
@@ -700,6 +770,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 				return false;
 			}
 			if (DLOccupiesPlace(A.Type)) { ++Occupants[(int32)A.Location.Value - 1]; }
+			if (A.Type == ENpcActivity::Carry) { ++Errands[(int32)A.Location.Value - 1]; }
 		}
 	}
 
@@ -712,10 +783,16 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 			OutError = FString::Printf(TEXT("Lieu %u : compteur d'occupants %d, recompte %d"), Loc.Id.Value, Loc.Occupants, Occupants[i]);
 			return false;
 		}
+		if ((int32)Loc.Errands != Errands[i])
+		{
+			OutError = FString::Printf(TEXT("Lieu %u : compteur de courses %d, recompte %d"), Loc.Id.Value, (int32)Loc.Errands, Errands[i]);
+			return false;
+		}
 		if (World.Catalog.IsValid() && Loc.PlaceTypeIndex.IsValid())
 		{
-			const int32 Cap = World.Catalog->PlaceType(Loc.PlaceTypeIndex).Capacity;
-			if (Cap > 0 && Occupants[i] > Cap)
+			const int32 Cap = PlaceCapacity(World, Loc);
+			// Les ateliers retrecissent avec la ville : ceux qui y sont finissent leur seance. Seul un champ a une limite stricte.
+			if (Cap > 0 && Occupants[i] > Cap && FindParcel(World, Loc.Id))
 			{
 				OutError = FString::Printf(TEXT("Lieu %u (%s) : %d occupants pour %d places"), Loc.Id.Value, *Loc.PlaceType.ToString(), Occupants[i], Cap);
 				return false;
@@ -773,12 +850,8 @@ FString DailySummaryCsvHeader(const FSimWorld& World)
 FString DailySummaryCsvRow(const FSimWorld& World, int64 Day)
 {
 	int32 Alive = 0;
-	int64 Money = 0;
-	for (const FNpcRecord& R : World.Population)
-	{
-		Alive += IsSimulatedNpc(R) ? 1 : 0;
-		Money += R.State.Money;
-	}
+	const int64 Money = TotalMoney(World);
+	for (const FNpcRecord& R : World.Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
 	FString Row = FString::Printf(TEXT("%lld;%d;%lld;%d"), Day, Alive, Money, World.DailyRecipes);
 	for (int32 a = 1; a < (int32)ENpcActivity::Count; ++a)
 	{
@@ -813,6 +886,7 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Work:  return TEXT("Travailler");
 	case ENpcActivity::Eat:   return TEXT("Manger");
 	case ENpcActivity::Relax: return TEXT("Detente");
+	case ENpcActivity::Carry: return TEXT("Porter");
 	default:                  return TEXT("?");
 	}
 }
@@ -825,6 +899,7 @@ FString FormatActivity(const FSimWorld& World, FNpcId Id)
 	const FSimTime EndOfDay = TimeOfDay(A.End);
 	FString Text = FString::Printf(TEXT("%u : %s au lieu %u jusqu'au jour %lld a %02lld:%02lld"),
 		Id.Value, ActivityName(A.Type), A.Location.Value, A.End / SimTime::Day, EndOfDay / SimTime::Hour, (EndOfDay % SimTime::Hour) / 60);
+	if (A.Via.IsValid()) { Text += FString::Printf(TEXT(", en passant par le lieu %u"), A.Via.Value); }
 	if (!A.Recipe.IsNone()) { Text += FString::Printf(TEXT(" (%s)"), *A.Recipe.ToString()); }
 	return Text;
 }

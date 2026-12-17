@@ -25,7 +25,7 @@ enum class ELocationKind : uint8
 //  Le stock vit dans le LIEU, pas dans le personnage : quand le forgeron meurt, la forge garde ses outils.
 //  - Good : identifiant du catalogue. C'est LUI qui est sauvegarde (jamais l'indice, qui peut changer).
 //  - GoodIndex : le meme, resolu en indice dense. Derive : recalcule au chargement.
-//  - Durability : pour un OUTIL, durabilite restante d'UNE unite (Quantity vaut alors 1).
+//  - Durability : pour un OUTIL, durabilite restante de chaque unite de la ligne (meme usure = meme ligne).
 //    Pour une marchandise ordinaire : 0.
 // =====================================================================
 struct FSimStockLine
@@ -44,9 +44,12 @@ struct FSimLocation
 	FJobId        Job;                              // Workplace : le metier exerce ici. House : invalide.
 	FName         PlaceType;                        // ligne de la table PlaceTypes du catalogue ("House", "Forge"...)
 	TArray<FSimStockLine> Stock;                    // ce que contient le lieu (sauvegarde)
+	int64         Money = 0;                        // la bourse du foyer, la caisse de l'atelier ou de la halle, en deniers. Negatif = dette
+	uint16        Mouths = 0;                       // maison : habitants au dernier compte, chaque nuit (sauvegarde : les prix en dependent)
 
 	// ---------- Derive : jamais sauvegarde ----------
 	FPlaceTypeIndex PlaceTypeIndex;                 // resolu depuis PlaceType
+	uint16          Errands = 0;                    // courses en cours qui finissent ici
 	int32           Occupants = 0;                  // PNJ qui y travaillent / s'y detendent en ce moment
 };
 
@@ -98,6 +101,12 @@ VOXELAISIMULATIONMODULE_API FLocationId         FindWorkplaceOf(const FSimWorld&
 // Cree les lieux de travail puis une maison par foyer, et attribue Home + CurrentLocation.
 // Ne fait rien si des lieux existent deja.
 VOXELAISIMULATIONMODULE_API void BuildPlaces(FSimWorld& World);
+/** LE seul endroit ou un habitant change de maison, une fois le village bati. */
+VOXELAISIMULATIONMODULE_API void SetHome(FSimWorld& World, FNpcRecord& Record, FLocationId Home);
+/** Les jeunes maries : chez lui, chez elle, ou dans une maison vide. La ou il y aura le plus de terre par bouche. */
+/** Une maison sans champ ni metier (vieillards, orphelins) : ses habitants rejoignent un proche qui a de quoi vivre. Mouths doit etre a jour. */
+VOXELAISIMULATIONMODULE_API void JoinKin(FSimWorld& World);
+VOXELAISIMULATIONMODULE_API void SettleCouple(FSimWorld& World, FNpcRecord& Husband, FNpcRecord& Wife);
 // Retraites puis embauches, dans l'ordre du tableau. Appelee a la creation et au menage annuel.
 VOXELAISIMULATIONMODULE_API void AssignJobs(FSimWorld& World, FSimRandom& Rng);
 

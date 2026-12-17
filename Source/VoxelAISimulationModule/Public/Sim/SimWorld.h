@@ -9,6 +9,9 @@
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimPlayers.h"
 #include "Sim/SimLand.h"
+#include "Sim/SimWeather.h"
+#include "Sim/SimFarm.h"
+#include "Sim/SimEconomy.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -21,6 +24,8 @@ struct FSimRules
 	int32 RetryMaxDays = 400;  // ...et 400 jours
 	int32 MaxChildrenPerCouple = 6;
 	int32 FirstBirthDelayDays = 280;  // pas de naissance avant ce delai apres le mariage
+	// Une maison sans champ vit d'un metier. Pour la comparer a une ferme, on dit qu'elle « vaut » un hectare.
+	int32 LandlessHomeM2 = 10000;
 };
 
 // Configuration optionnelle passee a CreateSimWorld. Non sauvegardee.
@@ -36,6 +41,10 @@ struct FSimWorldConfig
 	FLandRules         LandRules;
 	// Grille de terres (SimLand.h). Nulle = chaque parcelle vaut LandRules.ReferencePerMille.
 	TSharedPtr<FSimLandMap> Land;
+	FFarmRules         Farm;
+	FEconomyRules      Economy;
+	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
+	TSharedPtr<const ISimWeather> Weather;
 };
 
 struct FSimWorld
@@ -50,6 +59,9 @@ struct FSimWorld
 	TSharedPtr<const FSimCatalog> Catalog;   // fige, partage : a reinjecter AVANT un chargement, comme le reste
 	FLandRules           LandRules;
 	TSharedPtr<FSimLandMap> Land;            // recalculee depuis le terrain, jamais sauvegardee ; peut servir a plusieurs villages
+	FFarmRules           Farm;
+	FEconomyRules        Economy;
+	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
 	uint64   WorldSeed = 0;
@@ -74,6 +86,10 @@ struct FSimWorld
 	bool     bStocksSeeded = false;                 // stocks de depart deja poses
 	TArray<FSimParcel>           Parcels;           // la terre de chaque foyer paysan
 	TArray<FSimLandDamage>       LandDamage;        // cellules creusees, triees par (Y, X) : ce que le terrain de base ignore
+	int64    GrainToFindKg = 0;                     // ce que les foyers devront trouver a la halle d'ici la moisson (compte du matin)
+	int32    SoilWaterTenthMm = 800;                // eau du sol, en dixiemes de mm : une seule reserve pour le village
+	FSimTime StocksSeededAt = -1;                   // date des stocks de depart : ils dependent de la saison
+	TArray<FSimFarmYear>         FarmYears;         // un bilan par annee vecue
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -82,8 +98,11 @@ struct FSimWorld
 	TMap<uint32, TArray<uint32>> ChildrenByParent;  // Id d'un parent -> Id de ses enfants
 	TMap<FGuid, int32>           PlayerLinkByGuid;  // UUID -> position dans PlayerCharacters
 	TArray<int32>                LedgerByGood;      // indice de marchandise -> position dans Ledger
-	FGoodIndex                   FoodGood;          // "Pain" resolu une fois : on ne cherche jamais un nom pendant le tick
-	FGoodIndex                   DrinkGood;         // "Biere"
+	FGoodIndex                   DrinkGood;         // "Biere" resolu une fois : on ne cherche jamais un nom pendant le tick
+	FSimEconomyIndex             Eco;               // cultures, plats, outils, halle : meme raison
+	int32                        MouthsTotal = 0;        // somme des Mouths des maisons
+	int32                        MouthsWithoutLand = 0;  // celles des foyers sans champ : ils vivent de la halle
+	FIntPoint                    VillageCenterMeters = FIntPoint::ZeroValue;   // milieu des maisons
 	FLocationId                  RelaxLocation;     // la taverne (premier lieu de type "Tavern")
 	TArray<int32>                ParcelByLocation;  // position d'un lieu (maison OU champ) -> position dans Parcels, INDEX_NONE sinon
 
@@ -107,5 +126,7 @@ VOXELAISIMULATIONMODULE_API void    RebuildIndex(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API uint64  ScheduleEvent(FSimWorld& World, FSimTime Time, ESimEventType Type,
 	FNpcId Primary, FNpcId Secondary = FNpcId());
 VOXELAISIMULATIONMODULE_API int32   AdvanceSimTo(FSimWorld& World, FSimTime Target);
+/** Le SEUL chemin vers la mort d'un PNJ : place liberee, chronique, souvenirs des proches. Faux s'il etait deja mort. */
+VOXELAISIMULATIONMODULE_API bool    KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause = EChronicleType::Death);
 VOXELAISIMULATIONMODULE_API bool    SerializeSimWorld(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API FString FormatChronicle(const FSimWorld& World, int32 MaxLines);

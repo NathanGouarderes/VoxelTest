@@ -4,6 +4,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimNpcSheet.h"
+#include "Sim/SimCalendar.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
@@ -55,6 +56,8 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("out="), OutDir);
 	const bool bUtility = FParse::Param(*Params, TEXT("utility"));
 	const bool bJournal = !FParse::Param(*Params, TEXT("nojournal"));
+	int32 EconomyMonths = 0;   // -econ=12 : un releve des echanges chaque mois, pendant les 12 premiers
+	FParse::Value(*Params, TEXT("econ="), EconomyMonths);
 	// Terrain invente : -land=none (aucune grille, comme avant), plain (plaine) ou slope (30 % de pente).
 	FString LandKind = TEXT("plain");
 	FParse::Value(*Params, TEXT("land="), LandKind);
@@ -87,6 +90,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	FSimWorldConfig Config;
 	Config.Catalog = Catalog;
 	Config.DailyLife.bUseUtility = bUtility;
+	FParse::Value(*Params, TEXT("reach="), Config.LandRules.MaxParcelDistanceM);   // mille foyers ne tiennent pas dans 2 km
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -153,6 +157,10 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 			Fingerprints += FString::Printf(TEXT("%d;%016llx\n"), Day, ComputeSimWorldFingerprint(World));
 		}
 		Summary += DailySummaryCsvRow(World, Day) + TEXT("\n");
+		if (Day % 30 == 0 && Day / 30 <= EconomyMonths)
+		{
+			UE_LOG(LogSimBench, Display, TEXT("MOIS %d (%s) : %d bouches\n%s"), Day / 30, *SimCalendar::FormatDate(World.Now), World.MouthsTotal, *DescribeEconomy(World));
+		}
 		ResetDailyStats(World);
 
 		// Journal integral : un fichier par mois de jeu (30 jours).
@@ -175,6 +183,9 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		FMemoryWriter Writer(SaveBytes, /*bIsPersistent*/ true);
 		SerializeSimWorld(Writer, World);
 		UE_LOG(LogSimBench, Display, TEXT("Sauvegarde : %d octets. %s"), SaveBytes.Num(), *DescribeLand(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeEconomy(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribePlaces(World));
+		UE_LOG(LogSimBench, Display, TEXT("Bilans :\n%s"), *DescribeFarmYears(World, 100));
 		UE_LOG(LogSimBench, Display, TEXT("Fiche d'un PNJ :\n%s"), *BuildNpcSheet(World, FindSheetSubject(World)));
 	}
 

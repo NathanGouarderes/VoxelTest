@@ -73,31 +73,81 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 	const int32 Evening = (MinuteOfDay >= 17 * 60 && MinuteOfDay < 23 * 60) ? One : 200;
 	const int8* P = R.Identity.Personality;
 
-	TArray<FUtilityOption, TInlineAllocator<8>> Options;
+	TArray<FUtilityOption, TInlineAllocator<10>> Options;
 
-	// --- Travailler : reposer, pas affame, de jour, ET une recette faisable (sinon l'action n'existe pas) ---
+	const FSimLocation* Home = FindLocation(World, R.State.Home);
+	const bool bEconomy = World.Eco.IsReady() && Home != nullptr;
+	const FHomeFood Food = bEconomy ? CountHomeFood(World, *Home) : FHomeFood();
+	// Ce que tout travail demande : etre repose, pas affame, y voir clair. La nuit est presque un veto, pas tout a fait (urgence).
+	// La faim freine le travail sans l'interdire : sinon, sans pain, plus personne ne produit (vu dans le banc d'essai).
+	const int32 Able[] = { InvQuadratic(Fatigue), FMath::Max(250, InvQuadratic(Hunger)), FMath::Max(50, Light) };
+	const int32 AbleScore = Combine(Able, UE_ARRAY_COUNT(Able));
+	// Personnalite : un travailleur discipline et ambitieux survalorise le travail.
+	const int32 Zeal = (PersonalityWeight(P[(int32)EPersonalityAxis::Discipline]) + PersonalityWeight(P[(int32)EPersonalityAxis::Ambition])) / 2;
+
+	// --- Son atelier : une recette faisable ET rentable, sinon l'action n'existe pas ---
+	const FSimJobDef* Job = FindJob(World, R.State.Job);
+	if (Job && !Job->bWorksLand)
 	{
 		FLocationId Workplace;
 		const FRecipeIndex Recipe = FindRunnableRecipe(World, R, Workplace);
 		if (Recipe.IsValid())
 		{
-			const int32 C[] = {
-				InvQuadratic(Fatigue),                         // reste haut tant qu'on n'est pas vraiment fatigue
-				FMath::Max(250, InvQuadratic(Hunger)),         // la faim freine le travail sans l'interdire : sinon,
-				                                               // sans pain, plus personne ne produit (vu dans le banc d'essai)
-				FMath::Max(50, Light),                         // la nuit : presque nul, mais pas un veto (urgence)
-			};
-			int32 S = Combine(C, UE_ARRAY_COUNT(C));
-			// Personnalite : un travailleur discipline et ambitieux survalorise le travail.
-			S = UtilWeighted(S, (PersonalityWeight(P[(int32)EPersonalityAxis::Discipline]) + PersonalityWeight(P[(int32)EPersonalityAxis::Ambition])) / 2);
-			S = UtilWeighted(S, UtilInterest(R, EInterest::Craft));
 			FUtilityOption& O = Options.AddDefaulted_GetRef();
 			O.Choice.Type = ENpcActivity::Work;
 			O.Choice.Location = Workplace;
 			O.Choice.Recipe = Recipe;
 			O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
-			O.Score = S;
+			O.Score = UtilWeighted(UtilWeighted(AbleScore, Zeal), UtilInterest(R, EInterest::Craft));
 			O.Label = TEXT("Travailler");
+		}
+	}
+
+	// --- La terre : la sienne ou celle d'un voisin. Plus l'etape est en retard, plus elle l'emporte sur le reste. ---
+	// Personne ne dit a un forgeron d'aller moissonner : il y va quand le champ de son foyer presse plus que sa forge.
+	{
+		const FFarmTask Task = FindFarmTask(World, R);
+		if (Task.Place.IsValid())
+		{
+			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			O.Choice.Type = ENpcActivity::Work;
+			O.Choice.Location = Task.Place;
+			O.Choice.Recipe = Task.Recipe;
+			O.Choice.DurationMinutes = Task.Minutes;
+			O.Score = UtilWeighted(UtilWeighted(UtilWeighted(AbleScore, Zeal), UtilInterest(R, EInterest::Nature)), 600 + Task.Urgency * 6 / 10);
+			O.Label = Task.bHelp ? TEXT("Aider") : TEXT("Champ");
+		}
+	}
+
+	// --- Cuisiner : quand il ne reste presque plus rien de pret ---
+	if (bEconomy)
+	{
+		const FRecipeIndex Recipe = FindCooking(World, R, Food);
+		if (Recipe.IsValid())
+		{
+			const int32 C[] = {
+				400 + 600 * Ramp(Food.Portions * 10 / Food.Mouths, World.Economy.CookBelowTenths, 0) / One,
+				InvQuadratic(Fatigue),
+			};
+			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			O.Choice.Type = ENpcActivity::Work;
+			O.Choice.Location = R.State.Home;
+			O.Choice.Recipe = Recipe;
+			O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
+			O.Score = UtilWeighted(Combine(C, UE_ARRAY_COUNT(C)), One + Hunger / 2);   // le ventre vide, on s'y met plus vite
+			O.Label = TEXT("Cuisiner");
+		}
+		const FSimErrand Errand = FindErrand(World, R, Food);
+		if (Errand.Via.IsValid())
+		{
+			const int32 C[] = { Errand.Urgency, AbleScore };
+			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			O.Choice.Type = ENpcActivity::Carry;
+			O.Choice.Via = Errand.Via;
+			O.Choice.Location = Errand.Destination;
+			O.Choice.DurationMinutes = Rules.MinActivityMinutes;
+			O.Score = UtilWeighted(Combine(C, UE_ARRAY_COUNT(C)), 1400);
+			O.Label = TEXT("Porter");
 		}
 	}
 
@@ -115,12 +165,14 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 		O.Label = TEXT("Dormir");
 	}
 
-	// --- Manger : faim, et y a-t-il du pain a la maison ? ---
+	// --- Manger : faim, et y a-t-il quelque chose de pret a la maison ? ---
 	{
-		const bool bFood = World.FoodGood.IsValid() && StockQuantity(World, R.State.Home, World.FoodGood) > 0;
+		const bool bFood = Food.Portions > 0;
+		// Disette : un seul repas, le soir. On tient un mois et demi de plus avec le meme sac.
+		const bool bWait = bEconomy && MinuteOfDay < 16 * 60 && IsRationing(World, Food);
 		const int32 C[] = {
-			Linear(Hunger),
-			bFood ? One : 0,                                   // sans pain : veto. Sinon il "mange du vide" en boucle
+			Ramp(Hunger, World.DailyLife.HungerPerPortion - 80, 950),   // tant qu'une portion serait en partie gaspillee, on attend
+			bFood && !bWait ? One : 0,                         // sans pain : veto. Sinon il "mange du vide" en boucle
 			                                                   // (3 000 repas vides par jour vus dans le banc d'essai)
 		};
 		FUtilityOption& O = Options.AddDefaulted_GetRef();
@@ -173,7 +225,7 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 
 	// --- Hasard dirige : tirage pondere parmi les meilleures ---
 	// Tri STABLE par score decroissant : a egalite, l'ordre d'ecriture ci-dessus departage (deterministe).
-	TArray<int32, TInlineAllocator<8>> Order;
+	TArray<int32, TInlineAllocator<10>> Order;
 	for (int32 i = 0; i < Options.Num(); ++i) { Order.Add(i); }
 	Order.StableSort([&Options](int32 A, int32 B) { return Options[A].Score > Options[B].Score; });
 

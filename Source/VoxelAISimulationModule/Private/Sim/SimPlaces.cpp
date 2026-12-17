@@ -64,6 +64,32 @@ namespace
 		return FLocationId();
 	}
 
+	// La terre qui reviendrait a chacun dans cette maison : ce que compare quelqu'un qui choisit ou vivre.
+	int64 PlacesLandShare(const FSimWorld& World, FLocationId House, int32 Mouths)
+	{
+		const FSimParcel* P = FindParcel(World, House);
+		const int64 Land = P ? FMath::Max<int64>(P->AreaM2(), World.Rules.LandlessHomeM2) : World.Rules.LandlessHomeM2;
+		return Land / FMath::Max(1, Mouths);
+	}
+
+	// Demenager avec sa part de ce que la maison possede. Les dettes et les outils restent avec la maison et sa terre.
+	void PlacesMoveWithShare(FSimWorld& World, FNpcRecord& R, FLocationId To, int32 LivingHere)
+	{
+		FSimLocation* From = SimStock::Find(World, R.State.Home);
+		FSimLocation* Dest = SimStock::Find(World, To);
+		if (World.Eco.IsReady() && From && Dest && From != Dest && LivingHere > 0)
+		{
+			PayMoney(*From, *Dest, FMath::Max<int64>(0, From->Money) / LivingHere);
+			for (int32 g = 0; g < World.Catalog->Goods.Num(); ++g)
+			{
+				const FGoodIndex Good = FGoodIndex::Make(g);
+				if (World.Catalog->Good(Good).MaxDurability > 0) { continue; }
+				SimStock::Move(World, *From, *Dest, Good, SimStock::Count(*From, Good) / LivingHere);
+			}
+		}
+		SetHome(World, R, To);
+	}
+
 	bool PlacesIsEligible(const FSimJobDef& Job, int32 AgeYears)
 	{
 		return AgeYears >= Job.MinAgeYears && AgeYears <= Job.MaxAgeYears;
@@ -88,16 +114,18 @@ TArray<FSimJobDef> MakeDefaultJobs()
 			Job.PlaceType = PlaceType;
 			Jobs.Add(Job);
 		};
+	// Les PARTS, elles, peuvent changer : on ne licencie personne, la ville y vient au fil des menages annuels.
+	// Presque tout le monde cultive. Les autres sont ce que la ville peut occuper : une faux dure neuf ans, un forgeron en nourrit beaucoup.
 	// ORDRE FIGE : les Id sont sauvegardes dans les dossiers. Ajouter a la FIN uniquement.
-	AddJob(TEXT("Farmer"), 30, TEXT("Farmer"), TEXT("Farm"));
+	AddJob(TEXT("Farmer"), 45, TEXT("Farmer"), TEXT("Farm"));
 	Jobs.Last().bWorksLand = true;
-	AddJob(TEXT("Woodcutter"), 8, TEXT("Woodcutter"), TEXT("WoodCamp"));
-	AddJob(TEXT("Smith"), 4, TEXT("Smith"), TEXT("Forge"));
-	AddJob(TEXT("Merchant"), 6, NAME_None, TEXT("Market"));
-	AddJob(TEXT("Guard"), 5, NAME_None, TEXT("Barracks"));
+	AddJob(TEXT("Woodcutter"), 4, TEXT("Woodcutter"), TEXT("WoodCamp"));
+	AddJob(TEXT("Smith"), 2, TEXT("Smith"), TEXT("Forge"));
+	AddJob(TEXT("Merchant"), 3, NAME_None, TEXT("Market"));
+	AddJob(TEXT("Guard"), 3, NAME_None, TEXT("Barracks"));
 	// Ajoutes pour le catalogue de la phase 0 (a la FIN : les Id 1 a 5 ne bougent pas).
-	AddJob(TEXT("Miner"), 6, TEXT("Miner"), TEXT("Mine"));
-	AddJob(TEXT("Innkeeper"), 3, TEXT("Innkeeper"), TEXT("Tavern"));
+	AddJob(TEXT("Miner"), 2, TEXT("Miner"), TEXT("Mine"));
+	AddJob(TEXT("Innkeeper"), 2, TEXT("Innkeeper"), TEXT("Tavern"));
 	return Jobs;
 }
 
@@ -193,6 +221,126 @@ void BuildPlaces(FSimWorld& World)
 		}
 		Record.State.Home = Home;
 		Record.State.CurrentLocation = Home;          // au depart, tout le monde est chez soi
+	}
+}
+
+void SetHome(FSimWorld& World, FNpcRecord& Record, FLocationId Home)
+{
+	if (Record.State.Home == Home) { return; }
+	// Mouths sert entre deux recomptes (CountMouths, chaque jour) : on le tient juste.
+	if (FSimLocation* Old = SimStock::Find(World, Record.State.Home)) { Old->Mouths = Old->Mouths > 0 ? Old->Mouths - 1 : 0; }
+	if (FSimLocation* New = SimStock::Find(World, Home)) { ++New->Mouths; }
+	Record.State.Home = Home;
+	Record.State.CurrentLocation = Home;
+}
+
+void SettleCouple(FSimWorld& World, FNpcRecord& Husband, FNpcRecord& Wife)
+{
+	if (!FindLocation(World, Husband.State.Home) || !FindLocation(World, Wife.State.Home)) { return; }
+
+	// Qui habite ou : recompte ici, car sans vie quotidienne (l'« histoire ») personne ne tient Mouths a jour.
+	TArray<int32> Living;
+	Living.SetNumZeroed(World.Locations.Num());
+	for (const FNpcRecord& R : World.Population)
+	{
+		const int32 Index = (int32)R.State.Home.Value - 1;
+		if (IsSimulatedNpc(R) && Living.IsValidIndex(Index)) { ++Living[Index]; }
+	}
+
+	// Ceux qui suivent le couple : ses enfants encore petits qui vivent avec lui (remariage).
+	TArray<FNpcId, TInlineAllocator<8>> Children;
+	const FNpcRecord* Parents[2] = { &Husband, &Wife };
+	for (const FNpcRecord* Parent : Parents)
+	{
+		const TArray<uint32>* Known = World.ChildrenByParent.Find(Parent->Identity.Id.Value);
+		for (int32 k = 0; Known && k < Known->Num(); ++k)
+		{
+			FNpcId Id;
+			Id.Value = (*Known)[k];
+			const FNpcRecord* Child = World.FindNpc(Id);
+			if (Child && IsSimulatedNpc(*Child) && Child->State.Home == Parent->State.Home
+				&& Child->GetAgeYears(World.Now) < World.Rules.MinMarriageAgeYears) { Children.AddUnique(Id); }
+		}
+	}
+	const int32 Family = 2 + Children.Num();
+
+	// La part de chacun apres l'arrivee. Les deux maisons natales d'abord : a egalite, on reste pres des siens.
+	const FLocationId Natal[2] = { Husband.State.Home, Wife.State.Home };
+	FLocationId Best;
+	int64 BestShare = -1;
+	auto Consider = [&](const FSimLocation& House, int32 MouthsAfter)
+	{
+		const int64 Share = PlacesLandShare(World, House.Id, MouthsAfter);
+		if (Share > BestShare) { BestShare = Share; Best = House.Id; }
+	};
+	for (const FLocationId Id : Natal)
+	{
+		int32 Already = 0;                                     // ceux de la famille qui y vivent deja ne s'ajoutent pas
+		Already += Husband.State.Home == Id ? 1 : 0;
+		Already += Wife.State.Home == Id ? 1 : 0;
+		for (const FNpcId ChildId : Children) { Already += World.FindNpc(ChildId)->State.Home == Id ? 1 : 0; }
+		Consider(*FindLocation(World, Id), Living[(int32)Id.Value - 1] - Already + Family);
+	}
+	for (const FSimLocation& L : World.Locations)              // ordre du tableau : deterministe
+	{
+		if (L.Kind == ELocationKind::House && Living[(int32)L.Id.Value - 1] == 0) { Consider(L, Family); }
+	}
+
+	auto Move = [&](FNpcRecord& R)
+	{
+		const int32 OldIndex = (int32)R.State.Home.Value - 1;
+		if (R.State.Home != Best) { PlacesMoveWithShare(World, R, Best, Living[OldIndex]--); }
+	};
+	Move(Husband);
+	Move(Wife);
+	for (const FNpcId ChildId : Children) { Move(*World.FindNpc(ChildId)); }
+}
+
+void JoinKin(FSimWorld& World)
+{
+	const int32 N = World.Locations.Num();
+	TArray<uint8> Living;                                      // 1 : cette maison a une terre ou quelqu'un qui a un metier
+	Living.SetNumZeroed(N);
+	for (const FSimParcel& P : World.Parcels)
+	{
+		if (FindLocation(World, P.Home)) { Living[(int32)P.Home.Value - 1] = 1; }
+	}
+	for (const FNpcRecord& R : World.Population)
+	{
+		const int32 Index = (int32)R.State.Home.Value - 1;
+		if (IsSimulatedNpc(R) && R.State.Job.IsValid() && Living.IsValidIndex(Index)) { Living[Index] = 1; }
+	}
+
+	// Pour chaque maison demunie, le proche chez qui il y aura le plus de terre par bouche. Toute la maison part ensemble.
+	TArray<FLocationId> Host;
+	Host.SetNum(N);
+	TArray<int64> HostShare;
+	HostShare.Init(-1, N);
+	for (const FNpcRecord& R : World.Population)
+	{
+		const int32 Index = (int32)R.State.Home.Value - 1;
+		if (!IsSimulatedNpc(R) || !Living.IsValidIndex(Index) || Living[Index]) { continue; }
+		auto Consider = [&](uint32 KinValue)
+		{
+			FNpcId Id;
+			Id.Value = KinValue;
+			const FNpcRecord* Kin = Id.IsValid() ? World.FindNpc(Id) : nullptr;
+			const int32 KinHome = Kin ? (int32)Kin->State.Home.Value - 1 : INDEX_NONE;
+			if (!Kin || !IsSimulatedNpc(*Kin) || !Living.IsValidIndex(KinHome) || !Living[KinHome]) { return; }
+			const int64 Share = PlacesLandShare(World, Kin->State.Home, World.Locations[KinHome].Mouths + World.Locations[Index].Mouths);
+			if (Share > HostShare[Index]) { HostShare[Index] = Share; Host[Index] = Kin->State.Home; }
+		};
+		// Ses enfants, ses parents, puis ses freres et soeurs (les enfants de sa mere).
+		if (const TArray<uint32>* Children = World.ChildrenByParent.Find(R.Identity.Id.Value)) { for (const uint32 C : *Children) { Consider(C); } }
+		Consider(R.Identity.Mother.Value);
+		Consider(R.Identity.Father.Value);
+		if (const TArray<uint32>* Siblings = World.ChildrenByParent.Find(R.Identity.Mother.Value)) { for (const uint32 C : *Siblings) { Consider(C); } }
+	}
+	for (FNpcRecord& R : World.Population)                     // aucun Add ici : reference sure
+	{
+		const int32 Index = (int32)R.State.Home.Value - 1;
+		if (!IsSimulatedNpc(R) || !Host.IsValidIndex(Index) || !Host[Index].IsValid()) { continue; }
+		PlacesMoveWithShare(World, R, Host[Index], World.Locations[Index].Mouths);
 	}
 }
 

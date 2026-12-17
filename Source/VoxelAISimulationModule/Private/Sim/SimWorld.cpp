@@ -25,6 +25,7 @@ namespace
 		SimWorldPlaces = 2,                                   // + Locations
 		SimWorldDailyLife = 3,                                // + vie quotidienne, joueurs, types de lieux, stocks, compteurs
 		SimWorldLand = 4,                                     // + parcelles des foyers, cellules creusees
+		SimWorldFarm = 5,                                     // + soles, eau du sol, bourses des lieux, bouches, bilans annuels
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -133,28 +134,24 @@ namespace
 	}
 
 	// --- Les executeurs : chacun verifie d'abord que l'evenement a encore un sens ---
-	void ExecuteDeath(FSimWorld& W, const FSimEvent& E)
+	// La mort elle-meme, quelle qu'en soit la cause. Appelee par KillNpc seulement.
+	void ApplyDeath(FSimWorld& W, const FNpcId DeadId, EChronicleType Cause)
 	{
-		FNpcRecord* R = W.FindNpc(E.Primary);
-		if (!R || !R->State.bAlive)
-		{
-			return;                                                // annulation paresseuse
-		}
+		FNpcRecord* R = W.FindNpc(DeadId);
 		R->State.bAlive = false;
 		R->State.DeathTime = W.Now;
 		// Spouse INCHANGE : c'est l'historique. Ses evenements futurs s'annuleront tout seuls.
 		R = nullptr;
-		LeaveDailyLife(W, E.Primary);                             // libere sa place a la forge, efface son activite
-		R = W.FindNpc(E.Primary);
+		LeaveDailyLife(W, DeadId);                                // libere sa place a la forge, efface son activite
+		R = W.FindNpc(DeadId);
 
 		// On copie les Id : la suite n'utilise plus R (plus de pointeur garde a travers des appels).
-		const FNpcId DeadId = E.Primary;
 		const FNpcId SpouseId = R->State.Spouse;
 		const FNpcId FatherId = R->Identity.Father;
 		const FNpcId MotherId = R->Identity.Mother;
 		R = nullptr;
 
-		const int32 DeathEntry = AddChronicle(W, EChronicleType::Death, DeadId);
+		const int32 DeathEntry = AddChronicle(W, Cause, DeadId);
 		const FSocialRules& S = W.Social;
 
 		// Le conjoint ACTUEL (lien reciproque, vivant) se souvient de sa mort.
@@ -239,12 +236,7 @@ namespace
 		FNpcRecord& Husband = (Seeker->Identity.Sex == ENpcSex::Male) ? *Seeker : Partner;
 		FNpcRecord& Wife = (Seeker->Identity.Sex == ENpcSex::Male) ? Partner : *Seeker;
 
-		// Foyer : l'epouse rejoint la maison du mari (regle provisoire, sans limite de place).
-		if (Husband.State.Home.IsValid())
-		{
-			Wife.State.Home = Husband.State.Home;
-			Wife.State.CurrentLocation = Husband.State.Home;
-		}
+		SettleCouple(W, Husband, Wife);
 
 		ScheduleCoupleBirths(W, Husband, Wife, W.Now + SimDays(W.Rules.FirstBirthDelayDays), 0, Rng);
 		// La recherche deja programmee du partenaire s'annulera seule : il est marie.
@@ -376,8 +368,12 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Catalog = Config.Catalog;
 	World.LandRules = Config.LandRules;
 	World.Land = Config.Land;
+	World.Farm = Config.Farm;
+	World.Economy = Config.Economy;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
+	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
+	World.SoilWaterTenthMm = ReplaySoilWater(World);
 
 	GenerateTown(Params, NumHouseholds, World.Population);
 	World.NextBirthHousehold = NumHouseholds;                      // les naissances commencent apres les foyers generes
@@ -401,10 +397,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 		World.CatalogFingerprint = World.Catalog->Fingerprint;
 		SeedInitialStocks(World);
 	}
-	for (const FNpcRecord& R : World.Population)
-	{
-		World.InitialMoneyTotal += R.State.Money;                  // reference de l'invariant "argent constant"
-	}
+	World.InitialMoneyTotal = TotalMoney(World);                   // reference de l'invariant "argent constant", bourses comprises
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
 	// jamais a un parcours : son ordre n'influence donc aucune decision.
@@ -443,6 +436,14 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	ScheduleEvent(World, SimNextNewYear(World.Now), ESimEventType::Housekeeping, FNpcId());
 }
 
+bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause)
+{
+	const FNpcRecord* R = World.FindNpc(Id);
+	if (!R || !R->State.bAlive) { return false; }                  // annulation paresseuse : une mort programmee peut arriver trop tard
+	ApplyDeath(World, Id, Cause);
+	return true;
+}
+
 int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 {
 	check(Target >= World.Now);                                    // on ne remonte jamais le temps
@@ -457,11 +458,12 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		FSimRandom Rng = EventStream(World, Event);
 		switch (Event.Type)
 		{
-		case ESimEventType::Death:           ExecuteDeath(World, Event);                break;
+		case ESimEventType::Death:           KillNpc(World, Event.Primary);             break;   // deja mort : sans effet
 		case ESimEventType::MarriageAttempt: ExecuteMarriageAttempt(World, Event, Rng); break;
 		case ESimEventType::Birth:           ExecuteBirth(World, Event, Rng);           break;
 		case ESimEventType::Housekeeping:    ExecuteHousekeeping(World, Rng);           break;
 		case ESimEventType::ActivityEnd:     ExecuteActivityEnd(World, Event, Rng);     break;
+		case ESimEventType::VillageDay:      ExecuteVillageDay(World);                  break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -561,15 +563,32 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	}
 
 	// --- Version 4 : la terre. La grille elle-meme n'est PAS ici : elle se recalcule depuis le terrain. ---
-	if (Version >= SimWorldLand)
-	{
-		Ar << World.Parcels;
-		Ar << World.LandDamage;
-	}
+	if (Version >= SimWorldFarm) { Ar << World.Parcels; }
 	else if (Ar.IsLoading())
 	{
 		World.Parcels.Empty();
-		World.LandDamage.Empty();
+		if (Version >= SimWorldLand) { SkipParcelsV4(Ar); }       // les foyers recoivent plus bas une terre de la nouvelle taille
+	}
+	if (Version >= SimWorldLand) { Ar << World.LandDamage; }
+	else if (Ar.IsLoading()) { World.LandDamage.Empty(); }
+
+	// --- Version 5 : l'annee agricole et les bourses ---
+	if (Version >= SimWorldFarm)
+	{
+		for (FSimLocation& Location : World.Locations)            // le nombre de lieux est deja connu (v2)
+		{
+			Ar << Location.Money;
+			Ar << Location.Mouths;
+		}
+		Ar << World.SoilWaterTenthMm;
+		Ar << World.GrainToFindKg;
+		Ar << World.StocksSeededAt;
+		Ar << World.FarmYears;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.StocksSeededAt = -1;
+		World.FarmYears.Empty();
 	}
 
 	if (Ar.IsLoading() && !Ar.IsError())
@@ -593,14 +612,28 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 			}
 		}
 		RebuildPlayerIndex(World);
+		if (!World.Weather.IsValid()) { World.Weather = MakeShared<FSimSimpleWeather>(World.WorldSeed); }
 		RebuildLandDerived(World);
-		if (Version < SimWorldLand)
-		{
-			// Ancienne sauvegarde : les paysans partageaient une seule ferme. Le premier foyer la garde avec ses outils,
-			// les autres recoivent une terre nue : on n'invente pas de faux, la conservation des biens l'interdit.
-			AssignParcels(World);
-		}
 		RebuildDailyLifeDerived(World);
+		if (Version < SimWorldFarm)
+		{
+			// Ancienne sauvegarde : la recolte etait quotidienne, personne n'a de reserve, d'argent ni de semences. Sans rien faire,
+			// tout le village mourrait avant aout. On donne les terres, les stocks et les bourses d'un village qui commence a cette date,
+			// en plus de ce qu'il a. Les compteurs le notent comme un nouveau depart.
+			World.SoilWaterTenthMm = ReplaySoilWater(World);
+			const bool bEnabled = World.bDailyLifeEnabled;
+			World.bDailyLifeEnabled = false;                       // des champs deja cultives, pas des friches
+			AssignParcels(World);
+			World.bDailyLifeEnabled = bEnabled;
+			RebuildDailyLifeDerived(World);
+			World.bStocksSeeded = false;
+			SeedInitialStocks(World);
+			World.InitialMoneyTotal = TotalMoney(World);
+			if (bEnabled && World.Catalog.IsValid())
+			{
+				ScheduleEvent(World, NextTimeOfDay(World.Now, 3 * SimTime::Hour), ESimEventType::VillageDay, FNpcId());
+			}
+		}
 		// Le catalogue a-t-il change depuis la sauvegarde ? (tuto 0.6, etape 6 : un avertissement clair suffit pour l'instant)
 		if (World.Catalog.IsValid() && World.CatalogFingerprint != 0 && World.CatalogFingerprint != World.Catalog->Fingerprint)
 		{
@@ -639,6 +672,9 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de %u, %d ans\n"), Year, Day, E.A.Value, Age);
 			break;
 		}
+		case EChronicleType::Famine:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de faim de %u\n"), Year, Day, E.A.Value);
+			break;
 		case EChronicleType::Marriage:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mariage de %u et %u\n"), Year, Day, E.A.Value, E.B.Value);
 			break;
