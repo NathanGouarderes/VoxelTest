@@ -27,6 +27,7 @@ namespace
 		SimWorldLand = 4,                                     // + parcelles des foyers, cellules creusees
 		SimWorldFarm = 5,                                     // + soles, eau du sol, bourses des lieux, bouches, bilans annuels
 		SimWorldTenure = 6,                                   // + tenure des parcelles, champart, friches, raisons des choix
+		SimWorldBelief = 7,                                   // + croyances des foyers sur la terre, clients de la taverne
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -374,6 +375,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Farm = Config.Farm;
 	World.Economy = Config.Economy;
 	World.Tenure = Config.Tenure;
+	World.Belief = Config.Belief;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -612,6 +614,21 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	{
 		World.WildPlots.Empty();                                   // une terre tenue depuis toujours : HeldSinceDay = 0
 		World.LandChoices.Empty();
+	}
+
+	// --- Version 7 : ce que croient les foyers. Plus ancien : chacun croit ce que racontent les anciens (tire de la graine). ---
+	if (Version >= SimWorldBelief)
+	{
+		Ar << World.HouseBeliefs;
+		Ar << World.TavernTalkers;
+		Ar << World.TavernNext;
+		for (FSimLandChoice& C : World.LandChoices) { SerializeLandChoiceOwn(Ar, C); }   // meme ordre que le tableau lu plus haut
+	}
+	else if (Ar.IsLoading())
+	{
+		World.HouseBeliefs.Empty();
+		World.TavernTalkers.Empty();
+		World.TavernNext = 0;
 	}
 
 	if (Ar.IsLoading() && !Ar.IsError())

@@ -393,6 +393,8 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		break;
 
 	case ENpcActivity::Relax:
+		// A la taverne, on parle : de la terre, des crues, des voisins qui recoltent bien. Avec ou sans biere.
+		if (Loc && Loc->Id == World.RelaxLocation) { BeliefTavernVisit(World, R->Identity.Id); }
 		if (Loc && SimStock::Count(*Loc, World.DrinkGood) > 0)
 		{
 			FSimLocation* Home = SimStock::Find(World, R->State.Home);
@@ -803,6 +805,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	// 5) Une terre par foyer, aucune cellule a deux foyers.
 	if (!ValidateParcels(World, OutError)) { return false; }
 	if (!ValidateTenure(World, OutError)) { return false; }                // ni friche sous un champ, ni champ mal marque
+	if (!ValidateBeliefs(World, OutError)) { return false; }               // une seule case de croyances par maison
 
 	// 6) La file ne designe que des dossiers existants.
 	for (const FSimEvent& E : World.EventHeap)

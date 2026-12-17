@@ -32,9 +32,11 @@ namespace
 		return Map;
 	}
 
-	void TenureTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, TSharedPtr<FSimLandMap> Land, const FTenureRules& Tenure, bool bPresent)
+	void TenureTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, TSharedPtr<FSimLandMap> Land, const FTenureRules& Tenure, bool bPresent,
+		const FBeliefRules& Belief = FBeliefRules())
 	{
 		FSimWorldConfig Config;
+		Config.Belief = Belief;
 		Config.Catalog = LoadDefaultSimCatalog();
 		Config.DailyLife.bUseUtility = true;
 		Config.Land = Land;
@@ -118,13 +120,20 @@ bool FSimTenureCharacterTest::RunTest(const FString& Parameters)
 	Valley.Uses = Built.Uses;
 	AddInfo(FString::Printf(TEXT("Maison en (%d, %d) m, riviere en x = %d m, limon jusqu'a x = %d m"), HomeM.X, HomeM.Y, RiverX, Valley.EastSoilFromM));
 
+	// Ici on compare deux CARACTERES : les croyances sont exactes et les memes pour tous (la crue ordinaire monte a 2 m).
+	FBeliefRules Exact;
+	Exact.QualityErrorPerMille = 0;
+	Exact.InitialFloodLineDm = 20;
+	Exact.InitialFloodSpreadPerMille = 0;
+	Exact.InitialBadHeardMax = 0;
+	Exact.InitialYearsKnown = 0;                                  // un village neuf : risque de depart (1 + 0) / (5 + 0), comme en phase 3
 	int32 Exposed[2] = {};
 	int32 TopExposed[2] = {};
 	FIntPoint Chosen[2];
 	for (int32 k = 0; k < 2; ++k)
 	{
 		FSimWorld World;
-		TenureTestMakeWorld(World, 31, 30, TenureTestMap(Built), FTenureRules(), true);
+		TenureTestMakeWorld(World, 31, 30, TenureTestMap(Built), FTenureRules(), true, Exact);
 		TestEqual(TEXT("Tout etait bati : aucune parcelle"), World.Parcels.Num(), 0);
 		TestTrue(TEXT("La meme maison au meme endroit"), FindLocation(World, Home) && FindLocation(World, Home)->PositionMeters == HomeM);
 		World.Land = TenureTestMap(Valley, FIntPoint(HomeM.X, HomeM.Y));   // la vallee, toute batie elle aussi : rien ne change pour le village

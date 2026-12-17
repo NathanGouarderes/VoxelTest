@@ -447,7 +447,7 @@ FString UNpcLandSubsystem::DescribeVillage() const
 	return FString::Printf(TEXT("VILLAGE SIMULE | site %d en (%d m, %d m) : %d habitants, %d maisons | %s | retard %.0f min de jeu\n%s\n%s\n%s\n")
 		TEXT("calcul (hors thread principal) : terre %.0f ms, habitants %.0f ms | par frame : %.3f ms en moyenne, %.2f ms au pire, %lld evenements"),
 		SiteId, O.X, O.Y, Alive, Village->Town.HousePositionsMeters.Num(), *SimCalendar::FormatDate(Village->Now), LateMinutes, *DescribeLand(*Village),
-		*(DescribeEconomy(*Village) + TEXT("\n") + DescribeLandChoices(*Village)), *DescribeFarmYears(*Village, 5),
+		*(DescribeEconomy(*Village) + TEXT("\n") + DescribeLandChoices(*Village) + TEXT("\n") + DescribeBeliefs(*Village)), *DescribeFarmYears(*Village, 5),
 		LandMs, PeopleMs, TickCount > 0 ? TickTotalMs / TickCount : 0.0, TickWorstMs, EventCount);
 }
 

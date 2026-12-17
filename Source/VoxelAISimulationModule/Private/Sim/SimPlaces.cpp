@@ -291,6 +291,9 @@ void SettleCouple(FSimWorld& World, FNpcRecord& Husband, FNpcRecord& Wife)
 		const int32 OldIndex = (int32)R.State.Home.Value - 1;
 		if (R.State.Home != Best) { PlacesMoveWithShare(World, R, Best, Living[OldIndex]--); }
 	};
+	// Un foyer neuf emporte les croyances des deux maisons natales ; sinon, celui qui arrive raconte ce qu'il sait.
+	if (Best != Natal[0] && Best != Natal[1]) { BeliefFoundHousehold(World, Best, Natal[0], Natal[1]); }
+	else { BeliefJoinHousehold(World, Best, Best == Natal[0] ? Natal[1] : Natal[0]); }
 	Move(Husband);
 	Move(Wife);
 	for (const FNpcId ChildId : Children) { Move(*World.FindNpc(ChildId)); }
@@ -335,6 +338,11 @@ void JoinKin(FSimWorld& World)
 		Consider(R.Identity.Mother.Value);
 		Consider(R.Identity.Father.Value);
 		if (const TArray<uint32>* Siblings = World.ChildrenByParent.Find(R.Identity.Mother.Value)) { for (const uint32 C : *Siblings) { Consider(C); } }
+	}
+	// Ceux qui arrivent racontent ce qu'ils savent de la terre : leurs crues, leurs mauvaises annees, les champs qu'ils ont vus.
+	for (int32 i = 0; i < N; ++i)
+	{
+		if (Host[i].IsValid()) { BeliefJoinHousehold(World, Host[i], World.Locations[i].Id); }
 	}
 	for (FNpcRecord& R : World.Population)                     // aucun Add ici : reference sure
 	{

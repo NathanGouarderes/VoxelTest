@@ -100,6 +100,8 @@ namespace
 		if (IsRationing(World, F)) { Text += FString::Printf(TEXT("  Disette : la halle n'a que %d pour mille de ce qu'il faudrait d'ici la moisson, on ne mange que le soir\n"), GrainPlenty(World)); }
 		const FSimErrand E = FindErrand(World, R, F);
 		if (E.Via.IsValid()) { Text += FString::Printf(TEXT("  Course a faire : %s (urgence %d)\n"), E.Why, E.Urgency); }
+		// Ce que le foyer croit de la terre : c'est avec cela, et non avec la verite, qu'il choisit ses champs.
+		Text += TEXT("  Croyances du foyer : ") + FormatBelief(World, BeliefOf(World, R.State.Home)) + TEXT("\n");
 	}
 
 	// Les options pesees par l'utilite, en ce moment. Le tirage au sort est refait avec un flux A PART : il ne consomme

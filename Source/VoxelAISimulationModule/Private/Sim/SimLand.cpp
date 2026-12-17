@@ -120,7 +120,8 @@ void FSimUniformLand::SampleTile(const FIntPoint& Tile, TArray<FSimLandSample>& 
 			const int64 EastM  = (int64)(Tile.X * TileCells + X - 1) * CellMeters + CellMeters / 2;
 			const int64 NorthM = (int64)(Tile.Y * TileCells + Y - 1) * CellMeters + CellMeters / 2;
 			FSimLandSample& S = Out[X + Y * SampleSide];
-			S.AltitudeCm = (int32)(BaseAltitudeCm + (EastM * RiseEastPerMille + NorthM * RiseNorthPerMille) / 10);   // m x pour mille / 10 = cm
+			S.AltitudeCm = (int32)(BaseAltitudeCm + (EastM * RiseEastPerMille + NorthM * RiseNorthPerMille) / 10   // m x pour mille / 10 = cm
+				+ FMath::Max<int64>(0, EastM - EastSoilFromM) * EastSoilExtraRisePerMille / 10);
 			S.Soil = EastM >= EastSoilFromM ? EastSoil : Soil;
 			S.SoilDepthDm = SoilDepthDm;
 			S.Use = ELandUse::Free;

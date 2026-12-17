@@ -97,7 +97,7 @@ struct FTenureRules
 	int32 RentPerMille = 83;             // champart : une gerbe sur douze revient au seigneur
 	int32 BadYearFromPerMille = 150;     // une annee est mauvaise quand gel, secheresse et grele prennent 15 % de la moisson
 	int32 BadYearLossPerMille = 300;     // ce qu'une mauvaise annee emporte
-	int32 FloodExposedDm = 20;           // une cellule a moins de 2 m au-dessus de la riviere est noyee par une crue ordinaire
+	int32 FloodExposedDm = 20;           // bilans seulement : la VRAIE exposition (moins de 2 m au-dessus de la riviere). Les foyers ont leur croyance
 	int32 PrudenceMaxPerMille = 2000;    // courage -100 : le risque compte triple (1 + 2) ; courage +100 : une seule fois
 	int32 WorkDayMeals = 15;             // une journee aux champs vaut ce qu'elle rapporte en moyenne
 	int32 AmortizeYears = 5;             // le travail d'une terre neuve se compte sur cinq ans
@@ -133,7 +133,9 @@ struct FSimWildPlot
 	int32       SinceDay = 0;            // abandonnee ce jour-la (jours depuis l'an 0)
 };
 
-// La derniere grande decision d'un foyer sur sa terre. Des CODES et des valeurs, pas du texte. ETAT sauvegarde, 48 octets.
+// La derniere grande decision d'un foyer sur sa terre. Des CODES et des valeurs, pas du texte. ETAT sauvegarde, 60 octets.
+// Own* : ce que valait sa propre terre A SES YEUX ce jour-la, et son cout le plus lourd. Un depart se lit : « sa terre ne valait
+// plus que 6000 repas, a cause du risque ». Sauvegardes a part (version 7 du monde).
 struct FSimLandChoice
 {
 	FLocationId  Home;
@@ -148,7 +150,13 @@ struct FSimLandChoice
 	ELandOutcome Outcome = ELandOutcome::None;
 	ELandOrigin  Origin = ELandOrigin::Own;
 	uint8        Options = 0;            // options regardees, la sienne comprise
+	int32        OwnValue = 0;           // sa propre terre, a ses yeux (0 : il n'en avait pas)
+	int32        OwnTermValue = 0;
+	ELandTerm    OwnTerm = ELandTerm::None;
 };
+
+/** Les champs de la version 7 (ce que valait sa terre a ses yeux), lus ou ecrits apres le reste. */
+VOXELAISIMULATIONMODULE_API void SerializeLandChoiceOwn(FArchive& Ar, FSimLandChoice& Choice);
 
 // Une terre regardee, notee. Transitoire : la fiche de debug et les tests la lisent.
 struct FLandOption

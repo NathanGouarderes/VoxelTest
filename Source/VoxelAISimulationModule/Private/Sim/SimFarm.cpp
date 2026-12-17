@@ -38,6 +38,9 @@ namespace
 		// Un choc : la sole vient de perdre plus que le seuil. Le foyer reconsiderera sa terre au prochain jour du village.
 		const int32 Shock = FarmOne - World.Tenure.ShockLossPerMille;
 		if (StandingBefore > Shock && FarmStanding(S) <= Shock) { P.Flags |= ParcelFlag::Shaken; }
+		// Gel, secheresse ou grele lui prennent une bonne part : une mauvaise annee de plus dans ses souvenirs. La crue est a part.
+		const int32 Bad = FarmOne - World.Tenure.BadYearFromPerMille;
+		if (Cause != ECropLoss::Flood && StandingBefore > Bad && FarmStanding(S) <= Bad) { BeliefBadYearSeen(World, P.Home); }
 		const int32 Uncut = World.Farm.Year[S.Stage].Step == EFarmStep::Harvest ? FarmOne - S.Done : FarmOne;   // ce qui est rentre est a l'abri
 		CurrentFarmYear(World).LostKg[(int32)Cause] += (Before - SoleYieldKg(World.Farm, P, SoleIndex)) * Uncut / FarmOne;
 	}
@@ -534,6 +537,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		S.Done = (uint16)(S.Done + Part);
 	}
 	Stats.HelpSessions += bOwner ? 0 : 1;
+	if (!bOwner && Step == EFarmStep::Harvest) { BeliefHelpAtHarvest(World, Record.Identity.Id, P.Home); }   // on parle en moissonnant
 	WearTools();
 	if (Step != EFarmStep::Thresh && S.Done >= FarmOne) { FarmFinishStage(World, P, Sole); }
 	return true;
@@ -615,6 +619,7 @@ void ApplyWeatherToCrops(FSimWorld& World, const FSimWeatherDay& Weather)
 					}
 				}
 				FarmAddLoss(World, P, s, S, ECropLoss::Flood, Wet * FarmOne / FMath::Max(1, Cells));
+				if (Wet > 0) { BeliefFloodSeen(World, P.Home, Weather.FloodDm); }   // il a vu l'eau dans son champ : sa croyance change, rien d'autre
 			}
 		}
 	}
@@ -629,6 +634,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	if (Date.DayOfYear == 0)
 	{
 		for (FSimParcel& P : World.Parcels) { P.LastHarvest = P.YearHarvest; P.YearHarvest = 0; }
+		BeliefNewYear(World);                                  // une annee de plus en memoire
 		RefreshWildPlots(World);                               // les vieilles friches deviennent des bois
 	}
 

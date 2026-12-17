@@ -91,7 +91,9 @@ namespace
 	};
 
 	// bAcceptField : la terre est deja un champ (la sienne, celle d'un foyer sans paysan). FallbackUse : l'usage suppose sans grille.
-	void TenureSurvey(const FSimWorld& World, const FIntPoint& Cell, const FIntPoint& Size, bool bAcceptField, ELandUse FallbackUse, FTenureSurvey& Out)
+	// FloodLineDm : la hauteur jusqu'ou celui qui regarde CROIT que l'eau monte. Il voit la hauteur des cellules, pas la crue.
+	void TenureSurvey(const FSimWorld& World, const FIntPoint& Cell, const FIntPoint& Size, bool bAcceptField, ELandUse FallbackUse,
+		int32 FloodLineDm, FTenureSurvey& Out)
 	{
 		Out = FTenureSurvey();
 		Out.Cells = Size.X * Size.Y;
@@ -117,7 +119,7 @@ namespace
 				Sum += CellFertilityPerMille(World, *C);
 				SumTerraced += CellFertilityPerMille(World, *C, T.TerraceSlopePerMille);
 				Slope += C->SlopePercent;
-				Exposed += C->AboveWaterDm != SimLand::WaterFar && C->AboveWaterDm < T.FloodExposedDm ? 1 : 0;
+				Exposed += C->AboveWaterDm != SimLand::WaterFar && C->AboveWaterDm < FloodLineDm ? 1 : 0;
 				Out.PrepMinutes += PrepMinutesForCell(T, (uint8)C->Use);
 				Out.ForestCells += C->Use == ELandUse::Forest ? 1 : 0;
 			}
@@ -137,32 +139,6 @@ namespace
 		Out.AltitudeM = Altitude(Cell.X + Size.X / 2, Cell.Y + Size.Y / 2);
 	}
 
-	// Ce que le village sait de ses annees : mauvaises recoltes et crues, depuis qu'il compte. Connaissance commune, exacte a cette phase.
-	struct FTenureKnowledge
-	{
-		int32 KnownYears = 0;
-		int32 BadYears = 0;
-		int32 FloodYears = 0;
-	};
-
-	FTenureKnowledge TenureKnowledge(const FSimWorld& World)
-	{
-		FTenureKnowledge K;
-		const int32 ThisYear = (int32)(World.Now / SimTime::Year);
-		for (const FSimFarmYear& Y : World.FarmYears)
-		{
-			const bool bDone = Y.Year < ThisYear;
-			// Une crue de cette annee compte deja : c'est elle qui fait repenser sa terre.
-			K.FloodYears += Y.LostKg[(int32)ECropLoss::Flood] > 0 ? 1 : 0;
-			if (!bDone) { continue; }
-			++K.KnownYears;
-			const int64 Weather = (int64)Y.LostKg[(int32)ECropLoss::Frost] + Y.LostKg[(int32)ECropLoss::Drought] + Y.LostKg[(int32)ECropLoss::Hail];
-			const int64 Possible = (int64)Y.HarvestKg + Weather + Y.LostKg[(int32)ECropLoss::Flood];
-			K.BadYears += Possible > 0 && Weather * TenureOne >= World.Tenure.BadYearFromPerMille * Possible ? 1 : 0;
-		}
-		return K;
-	}
-
 	// Ce que voit un foyer : sa maison, son caractere, ce qu'il perdrait a quitter sa terre.
 	struct FTenureContext
 	{
@@ -176,7 +152,10 @@ namespace
 		int32       ChangeMeals = 0;         // ce que coute de quitter sa terre
 		ECrop       WinterCrop = ECrop::Wheat;
 		ECrop       SpringCrop = ECrop::Oats;
-		FTenureKnowledge Knowledge;
+		FSimHouseBelief Belief;              // ce qu'il croit : erreur sur la qualite, risques, hauteur des crues
+		FIntPoint   Block = FIntPoint(1, 1);
+		int32       BadYearPerMille = 0;     // le risque d'une mauvaise annee, a ses yeux
+		int32       FloodYearPerMille = 0;   // et celui d'une crue, peur comprise
 	};
 
 	// Les blocs pris et les terres qu'on peut reprendre, vus une fois pour toute la decision.
@@ -234,12 +213,11 @@ namespace
 		}
 		const int64 Harvest = FMath::Max<int64>(0, Kg) * FMath::Max(1, World.Economy.PortionsPerKg);
 
-		// Risque : (1 + sinistres connus) / (5 + annees connues). Une mauvaise annee emporte une part de tout ; une crue, les cellules basses.
-		const FTenureKnowledge& K = Ctx.Knowledge;
-		const int64 Years = 5 + K.KnownYears;
+		// Risque, tel que le foyer le CROIT : (1 + sinistres vecus + racontes x poids) / (5 + annees connues). Une mauvaise annee
+		// emporte une part de tout ; une crue, les cellules qu'il croit basses.
 		const int64 Risk = FMath::Min<int64>(TenureOne,
-			(1 + K.BadYears) * TenureOne / Years * T.BadYearLossPerMille / TenureOne
-			+ (1 + K.FloodYears) * TenureOne / Years * O.ExposedPerMille / TenureOne);
+			(int64)Ctx.BadYearPerMille * T.BadYearLossPerMille / TenureOne
+			+ (int64)Ctx.FloodYearPerMille * O.ExposedPerMille / TenureOne);
 
 		// Trajet : aller et retour chaque jour de travail, pris sur la journee. Exprime en part de la recolte.
 		const int64 WalkMs = (int64)2 * O.DistanceM * 1000 * 1000 / FMath::Max(1, World.DailyLife.WalkSpeedMmPerSecond);
@@ -272,13 +250,16 @@ namespace
 	{
 		const FSimParcel& P = World.Parcels[ParcelIndex];
 		FTenureSurvey S;
-		TenureSurvey(World, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY), true, ELandUse::Field, S);
+		TenureSurvey(World, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY), true, ELandUse::Field, Ctx.Belief.FloodLineDm, S);
 		O = FLandOption();
 		O.Cell = FIntPoint(P.CellX, P.CellY);
 		O.Size = FIntPoint(P.SizeX, P.SizeY);
 		O.Origin = Origin;
 		O.ParcelIndex = ParcelIndex;
-		O.QualityPerMille = P.HasFlag(ParcelFlag::Terraces) ? S.QualityTerraced : S.Quality;   // des terrasses commencees seront finies
+		// Des terrasses commencees seront finies. Sa propre terre, il la connait un peu mieux chaque annee ; celle d'un autre, a l'oeil.
+		const int32 OwnYears = Origin == ELandOrigin::Own ? FMath::Max(1, (TenureToday(World) - P.HeldSinceDay) / SimCalendar::DaysPerYear) : 0;
+		O.QualityPerMille = BeliefQualityPerMille(World, Ctx.Belief, TenureBlockOfCell(O.Cell, Ctx.Block),
+			P.HasFlag(ParcelFlag::Terraces) ? S.QualityTerraced : S.Quality, OwnYears);
 		O.ExposedPerMille = S.Exposed;
 		O.PrepMinutes = FMath::Max(0, P.PrepMinutesLeft);
 		O.DistanceM = TenureDistanceM(Ctx, O.Cell, O.Size);
@@ -297,15 +278,16 @@ namespace
 			Fallback = Years >= T.FallowToForestYears ? ELandUse::Forest : ELandUse::Fallow;
 		}
 		FTenureSurvey S;
-		TenureSurvey(World, Cell, Size, false, Fallback, S);
+		TenureSurvey(World, Cell, Size, false, Fallback, Ctx.Belief.FloodLineDm, S);
 		if (!S.bAllowed) { return false; }
 		const bool bTerraces = S.SlopePercent >= T.TerraceFromSlopePercent;
 		O = FLandOption();
 		O.Cell = Cell;
 		O.Size = Size;
 		O.WildIndex = WildIndex;
-		O.QualityPerMille = bTerraces ? S.QualityTerraced : S.Quality;
-		if (O.QualityPerMille < World.LandRules.MinParcelPerMille) { return false; }   // ne vaut pas le labour
+		// Ce qu'il croit voir : la vraie terre n'entre que bruitee par ses prejuges et son manque d'experience.
+		O.QualityPerMille = BeliefQualityPerMille(World, Ctx.Belief, TenureBlockOfCell(Cell, Ctx.Block), bTerraces ? S.QualityTerraced : S.Quality, 0);
+		if (O.QualityPerMille < World.LandRules.MinParcelPerMille) { return false; }   // ne vaut pas le labour, a ses yeux
 		O.Origin = WildIndex != INDEX_NONE ? ELandOrigin::Fallow : (S.ForestCells * 2 > S.Cells ? ELandOrigin::Forest : Origin);
 		O.ExposedPerMille = S.Exposed;
 		O.PrepMinutes = S.PrepMinutes + (bTerraces ? (int32)((int64)T.TerraceMinutesPerHa * S.Cells * SimLand::CellAreaM2 / 10000) : 0);
@@ -377,6 +359,17 @@ namespace
 				Vacant += Added == ELandOrigin::Vacant ? 1 : 0;
 			}
 			if (Free >= T.NearestOptions && Wild >= T.WildOptions && Vacant >= WantVacant) { break; }
+		}
+
+		// 1b) Les champs de voisins qu'il a retenus (imitation) : la meme terre si elle se libere, ou un bloc a cote.
+		static const FIntPoint Around[5] = { FIntPoint(0, 0), FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1) };
+		for (int32 k = 0; k < 3 && Out.Num() < MaxOptions; ++k)
+		{
+			if (Ctx.Belief.KnownSeen[k] == 0) { continue; }
+			for (int32 a = 0; a < 5 && Out.Num() < MaxOptions; ++a)
+			{
+				TryBlock(FIntPoint(Ctx.Belief.KnownX[k] + Around[a].X, Ctx.Belief.KnownY[k] + Around[a].Y), true, true, true);
+			}
 		}
 
 		// 2) Quelques terres plus loin, au hasard : un flux par foyer et par jour. L'anneau est tire d'abord : les terres proches
@@ -453,12 +446,13 @@ namespace
 	}
 
 	// Ce qu'un foyer apporte a sa decision : caractere du chef, recolte sur pied, annees passees sur sa terre, faim.
-	void TenureMakeContext(const FSimWorld& World, const FTenureHome& H, const FTenureKnowledge& Knowledge, FTenureContext& Ctx)
+	void TenureMakeContext(const FSimWorld& World, const FTenureHome& H, FTenureContext& Ctx)
 	{
 		const FTenureRules& T = World.Tenure;
 		Ctx = FTenureContext();
 		Ctx.Home = H.Home;
-		Ctx.Knowledge = Knowledge;
+		Ctx.Belief = BeliefOf(World, H.Home);              // une copie : le tableau des croyances peut grandir pendant la decision
+		Ctx.Block = TenureBlockSize(World.LandRules);
 		Ctx.OwnParcel = H.Parcel;
 		Ctx.bLandless = H.Parcel == INDEX_NONE;
 		const FSimLocation* Home = FindLocation(World, H.Home);
@@ -467,6 +461,8 @@ namespace
 		const int32 Courage = Head ? Head->Identity.Personality[(int32)EPersonalityAxis::Courage] : 0;
 		const int32 Discipline = Head ? Head->Identity.Personality[(int32)EPersonalityAxis::Discipline] : 0;
 		Ctx.Prudence = (100 - Courage) * T.PrudenceMaxPerMille / 200;
+		Ctx.BadYearPerMille = BeliefBadYearPerMille(World, Ctx.Belief);
+		Ctx.FloodYearPerMille = BeliefFloodYearPerMille(World, Ctx.Belief, Courage);
 		Ctx.HabitPerMille = T.HabitPerMille + FMath::Max(0, Discipline) * T.HabitPerMille / 100;
 
 		// La faim pousse plus loin : un foyer qui se rationne cherche jusqu'a FamineSearchM.
@@ -652,7 +648,7 @@ namespace
 		InitParcelSoles(World, P, !bPresent);
 
 		FTenureSurvey S;
-		TenureSurvey(World, O.Cell, O.Size, true, ELandUse::Field, S);
+		TenureSurvey(World, O.Cell, O.Size, true, ELandUse::Field, 0, S);   // seulement l'altitude du milieu
 		const FIntPoint Center = P.CenterMeters();
 		const FIntVector Position(Center.X, Center.Y, S.AltitudeM);
 		if (P.Place.IsValid())
@@ -751,7 +747,6 @@ void ReconsiderLand(FSimWorld& World, ELandTrigger Trigger, int32 SeasonSlot)
 		// 2) Chacun regarde ses options, les note, et dresse la liste de ce qu'il reclamera.
 		FTenureMap Map;
 		TenureBuildMap(World, ParcelWorked, Map);
-		const FTenureKnowledge Knowledge = TenureKnowledge(World);
 		TArray<FTenureDecider> Deciders;
 		Deciders.SetNum(Asking.Num());
 		for (int32 d = 0; d < Asking.Num(); ++d)
@@ -759,7 +754,7 @@ void ReconsiderLand(FSimWorld& World, ELandTrigger Trigger, int32 SeasonSlot)
 			FTenureDecider& D = Deciders[d];
 			D.Slot = Asking[d];
 			FTenureContext Ctx;
-			TenureMakeContext(World, Homes[D.Slot], Knowledge, Ctx);
+			TenureMakeContext(World, Homes[D.Slot], Ctx);
 			TenureGatherOptions(World, Map, Ctx, D.Options);
 			D.bHasOwn = Ctx.OwnParcel != INDEX_NONE;
 			for (const FLandOption& O : D.Options) { if (O.Origin == ELandOrigin::Own) { D.OwnValue = O.Value; } }
@@ -860,6 +855,16 @@ void ReconsiderLand(FSimWorld& World, ELandTrigger Trigger, int32 SeasonSlot)
 					if (o != Chosen) { C.Second = D.Options[o].Cell; C.SecondValue = D.Options[o].Value; break; }   // triees : la premiere autre
 				}
 			}
+			// Sa propre terre, telle qu'il la voyait : c'est elle qu'il quitte, et la raison est la.
+			for (const FLandOption& O : D.Options)
+			{
+				if (O.Origin != ELandOrigin::Own) { continue; }
+				FSimLandChoice Own;
+				TenureHeaviest(O, Own);
+				C.OwnValue = O.Value;
+				C.OwnTerm = Own.Term[0];
+				C.OwnTermValue = Own.TermValue[0];
+			}
 			TenureRecordChoice(World, C);
 		}
 
@@ -902,7 +907,7 @@ void EvaluateLandOptions(const FSimWorld& World, FLocationId Home, TArray<FLandO
 	FTenureMap Map;
 	TenureBuildMap(World, ParcelWorked, Map);
 	FTenureContext Ctx;
-	TenureMakeContext(World, H, TenureKnowledge(World), Ctx);
+	TenureMakeContext(World, H, Ctx);
 	TenureGatherOptions(World, Map, Ctx, Out);
 }
 
@@ -1053,7 +1058,15 @@ FString FormatLandChoice(const FSimWorld& World, const FSimLandChoice& C)
 		Date.DayOfMonth, SimCalendar::MonthName(Date.Month), Date.Year,
 		LandTriggerName(C.Trigger),
 		(int32)C.Options, LandOutcomeName(C.Outcome), LandOriginName(C.Origin), C.Chosen.X, C.Chosen.Y, C.ChosenValue);
-	if (C.Options > 1) { Text += FString::Printf(TEXT(" ; seconde option (%d, %d) : %d"), C.Second.X, C.Second.Y, C.SecondValue); }
+	if (C.Options > 1)
+	{
+		Text += FString::Printf(TEXT(" ; seconde option (%d, %d) : %d%s"), C.Second.X, C.Second.Y, C.SecondValue,
+			C.SecondValue > C.ChosenValue ? TEXT(" (mieux, mais accordee a un autre)") : TEXT(""));
+	}
+	if (C.Outcome == ELandOutcome::Move && C.OwnTerm != ELandTerm::None)
+	{
+		Text += FString::Printf(TEXT(" ; sa terre ne valait plus que %d repas/an a ses yeux (surtout : %s %d)"), C.OwnValue, LandTermName(C.OwnTerm), C.OwnTermValue);
+	}
 	for (int32 t = 0; t < 2; ++t)
 	{
 		if (C.Term[t] != ELandTerm::None) { Text += FString::Printf(TEXT("%s%s %d"), t == 0 ? TEXT(" ; plus lourds : ") : TEXT(", "), LandTermName(C.Term[t]), C.TermValue[t]); }
@@ -1094,7 +1107,7 @@ FString DescribeLandChoices(const FSimWorld& World)
 		const int32 D = TenureDistanceM(Ctx, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY));
 		++Bands[D < 250 ? 0 : D < 500 ? 1 : D < 1000 ? 2 : D < 2000 ? 3 : 4];
 		FTenureSurvey S;
-		TenureSurvey(World, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY), true, ELandUse::Field, S);
+		TenureSurvey(World, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY), true, ELandUse::Field, World.Tenure.FloodExposedDm, S);   // la vraie exposition
 		const FNpcRecord* Head = World.FindNpc(H.Head);
 		const int32 g = Head && Head->Identity.Personality[(int32)EPersonalityAxis::Courage] >= 0 ? 0 : 1;
 		++Count[g];
@@ -1196,4 +1209,10 @@ FArchive& operator<<(FArchive& Ar, FSimLandChoice& C)
 	SimArchive::SerializeEnum(Ar, C.Origin);
 	Ar << C.Options;
 	return Ar;
+}
+
+void SerializeLandChoiceOwn(FArchive& Ar, FSimLandChoice& C)
+{
+	Ar << C.OwnValue << C.OwnTermValue;
+	SimArchive::SerializeEnum(Ar, C.OwnTerm);
 }

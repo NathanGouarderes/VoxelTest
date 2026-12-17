@@ -40,7 +40,11 @@ namespace
 		Config.DailyLife.bUseUtility = true;
 		Config.Land = Land;
 		if (bMild) { Config.Weather = MakeShared<FFarmTestMildWeather>(); }
-		if (FloodExposedDm >= 0) { Config.Tenure.FloodExposedDm = FloodExposedDm; }
+		if (FloodExposedDm >= 0)
+		{
+			Config.Belief.InitialFloodLineDm = FloodExposedDm;     // tous croient que l'eau monte jusque-la, ni plus ni moins
+			Config.Belief.InitialFloodSpreadPerMille = 0;
+		}
 		CreateSimWorld(World, P, FSimRules(), Households, Config);
 		EnableDailyLife(World);
 	}

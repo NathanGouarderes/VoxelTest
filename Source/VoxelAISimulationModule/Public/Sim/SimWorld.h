@@ -13,6 +13,7 @@
 #include "Sim/SimFarm.h"
 #include "Sim/SimEconomy.h"
 #include "Sim/SimTenure.h"
+#include "Sim/SimBelief.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -45,6 +46,7 @@ struct FSimWorldConfig
 	FFarmRules         Farm;
 	FEconomyRules      Economy;
 	FTenureRules       Tenure;
+	FBeliefRules       Belief;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -64,6 +66,7 @@ struct FSimWorld
 	FFarmRules           Farm;
 	FEconomyRules        Economy;
 	FTenureRules         Tenure;
+	FBeliefRules         Belief;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -95,6 +98,9 @@ struct FSimWorld
 	TArray<FSimFarmYear>         FarmYears;         // un bilan par annee vecue
 	TArray<FSimWildPlot>         WildPlots;         // champs abandonnes : friches, puis bois
 	TArray<FSimLandChoice>       LandChoices;       // la derniere decision de chaque foyer sur sa terre, triee par maison
+	TArray<FSimHouseBelief>      HouseBeliefs;      // ce que croit chaque foyer sur la terre, trie par maison
+	TArray<FNpcId>               TavernTalkers;     // les derniers clients de la taverne : on parle avec l'un d'eux
+	int32                        TavernNext = 0;    // la case du prochain client, quand la liste est pleine
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population

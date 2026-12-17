@@ -162,6 +162,7 @@ public:
 	int32     ForestFromEastM = MAX_int32;   // un bois couvre tout ce qui est a l'est de cette ligne
 	int32     EastSoilFromM = MAX_int32;     // a l'est de cette ligne, la terre est EastSoil
 	ELandSoil EastSoil = ELandSoil::Sand;
+	int32     EastSoilExtraRisePerMille = 0;   // un coteau : a l'est de EastSoilFromM, le terrain monte en plus de RiseEastPerMille
 	struct FUseRect { FIntRect Cells; ELandUse Use = ELandUse::Building; };   // [Min, Max[ en cellules
 	TArray<FUseRect> Uses;               // routes et batiments inventes, pour les tests
 

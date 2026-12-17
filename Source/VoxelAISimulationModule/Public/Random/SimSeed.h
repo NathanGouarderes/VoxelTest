@@ -52,6 +52,8 @@ enum class ESeedDomain : uint64
 	Calves = 13,             // naissances a l'etable, par foyer et par an
 	FarmStart = 14,          // betes de trait de depart, par foyer
 	LandChoice = 15,         // terres tirees au hasard parmi celles qu'un foyer connait, par foyer et par jour
+	Belief = 16,             // croyances de depart d'un foyer, et prejuges d'une lignee sur chaque terre
+	Rumor = 17,              // avec qui l'on parle a la taverne, ce que l'on retient d'un voisin
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 
