@@ -384,11 +384,13 @@ namespace
 
 		// Le seigneur veut ses tenures travaillees : tant qu'un champ sans paysan attend preneur a portee, il n'en concede pas de neuf
 		// a un foyer sans terre. Sans cette regle, chaque generation ouvrirait de nouveaux champs et la liste des lieux grossirait sans fin.
-		if (Vacant > 0 || Out.ContainsByPredicate([](const FLandOption& O) { return O.Origin == ELandOrigin::Vacant; }))
+		// Les options sont NOTEES D'ABORD : un champ sans paysan qui ne vaut rien (tout creuse, par exemple) ne doit pas fermer
+		// les terres neuves, sinon le foyer sans terre n'a plus aucune option acceptable et rien ne le debloque.
+		for (FLandOption& O : Out) { TenureScore(World, Ctx, O); }
+		if (Out.ContainsByPredicate([](const FLandOption& O) { return O.Origin == ELandOrigin::Vacant && O.Value > 0; }))
 		{
 			Out.RemoveAll([](const FLandOption& O) { return O.Origin != ELandOrigin::Vacant && O.Origin != ELandOrigin::Own; });
 		}
-		for (FLandOption& O : Out) { TenureScore(World, Ctx, O); }
 		// Meilleure d'abord. A egalite : la sienne, puis l'ordre des cellules. Jamais l'ordre d'une table.
 		Out.StableSort([](const FLandOption& A, const FLandOption& B)
 		{

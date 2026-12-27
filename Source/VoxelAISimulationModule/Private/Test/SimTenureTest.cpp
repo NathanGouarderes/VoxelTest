@@ -401,4 +401,73 @@ bool FSimTenureTerracesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---------------- Un champ sans paysan qui ne vaut rien ne ferme pas les terres neuves (correctif de la phase 7, 2.2) ----------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimTenureWorthlessVacantTest, "VoxelSim.Tenure.WorthlessVacant",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSimTenureWorthlessVacantTest::RunTest(const FString& Parameters)
+{
+	// Tout est bati. On ouvre deux blocs a l'est du village : deux foyers paysans y prennent une terre.
+	FSimUniformLand Source;
+	Source.Uses.Add({ FIntRect(-100000, -100000, 100000, 100000), ELandUse::Building });
+	FSimWorld World;
+	TenureTestMakeWorld(World, 5, 40, TenureTestMap(Source), FTenureRules(), true);
+	const FIntPoint Block(World.LandRules.ParcelCellsX, World.LandRules.ParcelCellsY);
+	const FIntPoint Center = SimLand::CellOfMeters(World.VillageCenterMeters.X, World.VillageCenterMeters.Y);
+	TArray<FIntPoint> Open;
+	for (int32 bx = SimLand::FloorDiv(Center.X, Block.X) + 4; Open.Num() < 3; ++bx)
+	{
+		const FIntPoint Origin(bx * Block.X, SimLand::FloorDiv(Center.Y, Block.Y) * Block.Y);
+		bool bEmpty = true;
+		for (const FSimLocation& L : World.Locations)
+		{
+			const FIntPoint C = SimLand::CellOfMeters(L.PositionMeters.X, L.PositionMeters.Y);
+			bEmpty &= !(C.X >= Origin.X && C.X < Origin.X + Block.X && C.Y >= Origin.Y && C.Y < Origin.Y + Block.Y);
+		}
+		if (bEmpty) { Open.Add(Origin); }
+	}
+	MarkLandCells(World, Open[0].X, Open[0].Y, Block.X, Block.Y, ELandUse::Free);
+	ReconsiderLand(World, ELandTrigger::Landless);
+	if (!TestEqual(TEXT("Une terre prise"), World.Parcels.Num(), 1)) { return false; }
+
+	// Son foyer change de metier : le champ n'a plus de paysan. Puis un trou l'emporte tout entier.
+	const FSimJobDef* Craft = World.Jobs.FindByPredicate([](const FSimJobDef& J) { return !J.bWorksLand && J.CatalogJobIndex.IsValid(); });
+	if (!TestNotNull(TEXT("Un metier d'atelier"), Craft)) { return false; }
+	const FLocationId VacantHome = World.Parcels[0].Home;
+	for (FNpcRecord& R : World.Population) { if (IsSimulatedNpc(R) && R.State.Home == VacantHome) { R.State.Job = Craft->Id; } }
+	const FSimParcel& P = World.Parcels[0];
+	const FInt64Vector Mid((int64)(P.CellX * 2 + P.SizeX) * SimLand::CellMeters * 50, (int64)(P.CellY * 2 + P.SizeY) * SimLand::CellMeters * 50, 0);
+	ApplyCrater(World, Mid, 300 * 100);
+	// Des cultures exigeantes : sans sol, rien ne pousse (sinon la part « sol pauvre » garde une recolte a un champ detruit).
+	for (FCropRule& C : World.Farm.Crops) { C.PoorSoilPerMille = 0; }
+
+	// Une terre neuve correcte, plus loin a l'est.
+	MarkLandCells(World, Open[2].X, Open[2].Y, Block.X, Block.Y, ELandUse::Free);
+
+	// Ce que voit un foyer sans terre : le champ vacant ne vaut rien a ses yeux.
+	const FSimJobDef* LandJob = World.Jobs.FindByPredicate([](const FSimJobDef& J) { return J.bWorksLand; });
+	FLocationId Landless;
+	for (const FNpcRecord& R : World.Population)
+	{
+		if (IsSimulatedNpc(R) && LandJob && R.State.Job == LandJob->Id && R.State.Home != VacantHome && !FindParcel(World, R.State.Home)) { Landless = R.State.Home; break; }
+	}
+	if (!TestTrue(TEXT("Un foyer paysan sans terre"), Landless.IsValid())) { return false; }
+	TArray<FLandOption> Options;
+	EvaluateLandOptions(World, Landless, Options);
+	const FLandOption* Vacant = Options.FindByPredicate([](const FLandOption& O) { return O.Origin == ELandOrigin::Vacant; });
+	for (const FLandOption& O : Options) { UE_LOG(LogTemp, Display, TEXT("WorthlessVacant : %s"), *FormatLandOption(O)); }
+	if (!TestNotNull(TEXT("Le champ vacant est vu"), Vacant)) { return false; }
+	TestTrue(TEXT("Le champ vacant ne vaut rien"), Vacant->Value <= 0);
+	TestTrue(TEXT("La terre neuve reste une option"), Options.ContainsByPredicate([](const FLandOption& O) { return O.Origin == ELandOrigin::Free && O.Value > 0; }));
+
+	// Les sans-terre y repensent : l'un d'eux prend la terre neuve.
+	ReconsiderLand(World, ELandTrigger::Landless);
+	const bool bTaken = World.Parcels.ContainsByPredicate([&](const FSimParcel& Q) { return Q.CellX == Open[2].X && Q.CellY == Open[2].Y; });
+	TestTrue(TEXT("Un foyer sans terre obtient la terre neuve"), bTaken);
+	FString Error;
+	TestTrue(TEXT("Parcelles valides"), ValidateParcels(World, Error) && ValidateTenure(World, Error));
+	if (!Error.IsEmpty()) { AddError(Error); }
+	return true;
+}
+
 #endif
