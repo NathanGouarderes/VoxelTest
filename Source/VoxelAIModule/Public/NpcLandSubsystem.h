@@ -47,6 +47,8 @@ public:
 	/** Execute Command tout de suite si le village est pret, sinon des qu'il le sera. */
 	void RunWhenReady(TFunction<void(UNpcLandSubsystem&)> Command);
 	FString DescribeVillage() const;
+	/** La simulation a change hors de son pas (une commande, une fuite) : la vue des champs sera relue a la prochaine frame. */
+	void NoteVillageChanged() { ++EventCount; }
 	/** Metres du monde sous le premier joueur. Faux sans joueur. */
 	bool GetPlayerMeters(FIntPoint& OutMeters) const;
 

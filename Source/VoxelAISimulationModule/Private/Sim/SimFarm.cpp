@@ -661,6 +661,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	const FFarmRules& Rules = World.Farm;
 	const FSimDate Date = SimCalendar::ToDate(World.Now);
 	CountMouths(World);
+	ExpirePausedWork(World);                                   // un travail laisse en plan trop longtemps est abandonne
 	if (Date.DayOfYear == 0)
 	{
 		for (FSimParcel& P : World.Parcels) { P.LastHarvest = P.YearHarvest; P.YearHarvest = 0; }

@@ -1,5 +1,6 @@
 #include "Sim/SimNpcSheet.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimMind.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimCalendar.h"
 
@@ -104,8 +105,8 @@ namespace
 		Text += TEXT("  Croyances du foyer : ") + FormatBelief(World, BeliefOf(World, R.State.Home)) + TEXT("\n");
 	}
 
-	// Les options pesees par l'utilite, en ce moment. Le tirage au sort est refait avec un flux A PART : il ne consomme
-	// aucun tirage de la simulation. Le journal des decisions est rendu tel qu'il etait.
+	// Les options pesees par l'utilite, en ce moment, avec les termes de chaque score (phase 6). Rien n'est tire au sort :
+	// la fleche montre la meilleure, celle qu'il prendrait s'il reconsiderait maintenant.
 	void SheetAppendOptions(FSimWorld& World, const FNpcRecord& R, FString& Text)
 	{
 		if (!World.DailyLife.bUseUtility)
@@ -114,16 +115,19 @@ namespace
 			Text += FString::Printf(TEXT("  S'il devait choisir maintenant (regle simple, sans score) : %s\n"), ActivityName(Choice.Type));
 			return;
 		}
-		const bool bRecorded = World.bRecordDecisions;
-		World.bRecordDecisions = true;
-		FSimRandom Rng(SimSeed::Combine(R.Identity.Seed, (uint64)World.Now));
-		ChooseActivityByUtility(World, R, Rng);
-		World.bRecordDecisions = bRecorded;
-		const FString Line = World.DecisionLog.Num() > 0 ? World.DecisionLog.Pop() : FString();
-		int32 Scores = INDEX_NONE;
-		Text += TEXT("  S'il devait choisir maintenant (score 0 = impossible, la fleche = son choix) :\n    ");
-		Text += Line.FindChar(TEXT(']'), Scores) ? Line.Mid(Scores + 2) : Line;
-		Text += TEXT("\n");
+		FActivityOptions Options;
+		ScoreActivityOptions(World, R, Options);
+		int32 Best = 0;
+		for (int32 i = 1; i < Options.Num(); ++i) { if (Options[i].Score > Options[Best].Score) { Best = i; } }
+		const int32 Current = FindCurrentOption(R, Options);
+		Text += FString::Printf(TEXT("  Options (score 0 = impossible ; poids 1000 = neutre ; la fleche = la meilleure ; il ne change que si elle bat %s de %d %%) :\n    "),
+			Current == INDEX_NONE ? TEXT("rien (son activite n'est plus une option)") : ActivityOptionName(Options[Current].Option), World.Mind.SwitchMargin / 10);
+		Text += FormatActivityOptions(Options, Best);
+		Text += TEXT("\n  Esprit : ") + FormatMind(World, R.Identity.Id) + TEXT("\n");
+		if (const FSimPausedWork* Paused = FindPausedWork(World, R.Identity.Id))
+		{
+			Text += FString::Printf(TEXT("  Travail laisse en plan : %s, encore %d minutes (depuis le jour %d)\n"), *Paused->Recipe.ToString(), Paused->MinutesLeft, Paused->Day);
+		}
 	}
 }
 

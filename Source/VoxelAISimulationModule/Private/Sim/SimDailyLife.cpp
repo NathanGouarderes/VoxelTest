@@ -1,6 +1,7 @@
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimUtility.h"
+#include "Sim/SimMind.h"
 #include "Sim/SimArchive.h"
 #include "Serialization/MemoryWriter.h"
 #include "Hash/CityHash.h"
@@ -30,6 +31,8 @@ namespace
 		case ENpcActivity::Eat:   return Rules.RatesEat;
 		case ENpcActivity::Relax: return Rules.RatesRelax;
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
+		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
+		case ENpcActivity::Flee:  return Rules.RatesWork;      // courir se mettre a l'abri
 		default:                  return Rules.RatesIdle;
 		}
 	}
@@ -88,7 +91,8 @@ namespace
 			const FSimRecipeDef& Recipe = W.Catalog->Recipe(Choice.Recipe);
 			A.Recipe = Recipe.Id;
 			A.RecipeIndex = Choice.Recipe;
-			if (FSimLocation* Loc = SimStock::Find(W, A.Location))
+			if (Choice.bResume) { RemovePausedWork(W, R.Identity.Id); }   // il reprend : les entrees sont deja prises
+			else if (FSimLocation* Loc = SimStock::Find(W, A.Location))
 			{
 				const bool bKitchen = Loc->Kind == ELocationKind::House;
 				const FHomeFood Food = bKitchen ? CountHomeFood(W, *Loc) : FHomeFood();
@@ -115,6 +119,7 @@ namespace
 		A.EndEventSeq = ScheduleEvent(W, A.End, ESimEventType::ActivityEnd, R.Identity.Id);
 		++W.DailyActions[(int32)A.Type];
 		DLLog(W, ESimLogKind::Start, R, 0);
+		NoteActivityStart(W, R.Identity.Id, A.Type);           // l'habitude de son heure (SimMind.h)
 	}
 }
 
@@ -413,6 +418,19 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		Detail = ExecuteErrand(World, A.Via, A.Location);      // grammes deplaces ; 0 = le marche n'a pas pu se faire
 		break;
 
+	case ENpcActivity::Visit:
+	{
+		// Une soiree chez les siens : le stress baisse, et le manque est comble pour un temps (le projet s'endort).
+		FNpcNeed& Stress = R->Needs[(int32)ENeed::Stress];
+		Stress.SetValue(Stress.ValueAt(World.Now) - World.Mind.VisitStressRelief, World.Now);
+		FSimMind& Mind = MindOf(World, Event.Primary);
+		Mind.LastVisitDay = (int32)(World.Now / SimTime::Day);
+		for (FSimProject& P : Mind.Projects) { if (P.Type == EProjectType::VisitFamily) { P = FSimProject(); } }
+		R = World.FindNpc(Event.Primary);                      // MindOf a pu agrandir un tableau : on ne garde rien
+		Detail = 1;
+		break;
+	}
+
 	case ENpcActivity::Sleep:
 		// Le corps tient des semaines a moitie nourri, pas des mois. Un reveil le ventre vide compte un jour, un bon en efface un.
 		if (World.Eco.IsReady() && World.Economy.HungerDeathDays > 0)
@@ -434,6 +452,9 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				return;                                        // plus rien a choisir
 			}
 		}
+		// Au reveil, il repense a ses projets : leur condition est relue, les plus forts deviennent actifs.
+		RefreshProjects(World, Event.Primary);
+		R = World.FindNpc(Event.Primary);
 		break;
 
 	default:
@@ -448,6 +469,56 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 
 	// Etapes 3 et 4 : choisir et demarrer la suite.
 	StartNextActivity(World, Event.Primary, Rng);
+}
+
+void BeginChosenActivity(FSimWorld& World, FNpcId Id, const FSimActivityChoice& Choice)
+{
+	FNpcRecord* R = World.FindNpc(Id);
+	if (!R || !IsSimulatedNpc(*R)) { return; }
+	DLBeginActivity(World, *R, Choice);
+}
+
+void InterruptActivity(FSimWorld& World, FNpcId Id)
+{
+	FNpcRecord* R = World.FindNpc(Id);
+	if (!R || !IsSimulatedNpc(*R) || R->State.Activity.Type == ENpcActivity::None) { return; }
+	const FNpcActivity A = R->State.Activity;                // copie : ApplyFarmWork peut agrandir des tableaux
+	const bool bArrived = World.Now >= A.Arrive;
+	if (A.Type == ENpcActivity::Work && A.RecipeIndex.IsValid() && World.Catalog.IsValid())
+	{
+		EFarmStep Step;
+		if (FindFarmStep(World, A.RecipeIndex, Step))
+		{
+			// Le champ : la part deja faite est comptee, comme une seance plus courte.
+			const int32 Done = bArrived ? (int32)((World.Now - A.Arrive) / DLMinute) : 0;
+			if (Done > 0) { ApplyFarmWork(World, *R, A.RecipeIndex, Done); }
+		}
+		else
+		{
+			// L'atelier ou la cuisine : les entrees sont prises, il reprendra plus tard la ou il en etait.
+			FSimPausedWork Paused;
+			Paused.Npc = Id;
+			Paused.Location = A.Location;
+			Paused.Recipe = A.Recipe;
+			Paused.MinutesLeft = FMath::Max(1, (int32)((A.End - FMath::Max(World.Now, A.Arrive)) / DLMinute));
+			Paused.Day = (int32)(World.Now / SimTime::Day);
+			AddPausedWork(World, Paused);
+		}
+	}
+	R = World.FindNpc(Id);
+	if (!R) { return; }
+	if (A.Type == ENpcActivity::Carry)
+	{
+		FSimLocation* Loc = SimStock::Find(World, A.Location);    // la course n'aura pas lieu : rien n'avait encore bouge
+		if (Loc && Loc->Errands > 0) { --Loc->Errands; }
+	}
+	if (DLOccupiesPlace(A.Type))
+	{
+		if (FSimLocation* Loc = SimStock::Find(World, A.Location)) { Loc->Occupants = FMath::Max(0, Loc->Occupants - 1); }
+	}
+	R->State.CurrentLocation = bArrived ? A.Location : A.From;   // en chemin : il fait demi-tour
+	DLLog(World, ESimLogKind::End, *R, 2);                      // 2 = interrompu
+	R->State.Activity = FNpcActivity();                          // EndEventSeq = 0 : son evenement de fin sera ignore
 }
 
 void LeaveDailyLife(FSimWorld& World, FNpcId Id)
@@ -891,6 +962,8 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Eat:   return TEXT("Manger");
 	case ENpcActivity::Relax: return TEXT("Detente");
 	case ENpcActivity::Carry: return TEXT("Porter");
+	case ENpcActivity::Visit: return TEXT("Visite");
+	case ENpcActivity::Flee:  return TEXT("Fuir");
 	default:                  return TEXT("?");
 	}
 }

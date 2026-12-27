@@ -28,6 +28,7 @@ namespace
 		SimWorldFarm = 5,                                     // + soles, eau du sol, bourses des lieux, bouches, bilans annuels
 		SimWorldTenure = 6,                                   // + tenure des parcelles, champart, friches, raisons des choix
 		SimWorldBelief = 7,                                   // + croyances des foyers sur la terre, clients de la taverne
+		SimWorldMind = 8,                                     // + habitudes et projets (esprits), travaux laisses en plan
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -376,6 +377,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Economy = Config.Economy;
 	World.Tenure = Config.Tenure;
 	World.Belief = Config.Belief;
+	World.Mind = Config.Mind;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -629,6 +631,18 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.HouseBeliefs.Empty();
 		World.TavernTalkers.Empty();
 		World.TavernNext = 0;
+	}
+
+	// --- Version 8 : habitudes et projets. Plus ancien : des esprits neufs, qui prendront leurs habitudes en quelques jours. ---
+	if (Version >= SimWorldMind)
+	{
+		Ar << World.Minds;
+		Ar << World.PausedWork;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Minds.Empty();
+		World.PausedWork.Empty();
 	}
 
 	if (Ar.IsLoading() && !Ar.IsError())

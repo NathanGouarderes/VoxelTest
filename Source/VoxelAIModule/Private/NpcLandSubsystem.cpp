@@ -422,6 +422,22 @@ void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 	{
 		UE_LOG(LogVoxelAI, Verbose, TEXT("VILLAGE SIMULE | trou de %d voxels : %d cellules de terre touchees"), Op.RadiusVoxels, Touched);
 	}
+	// Un trou qui se creuse d'un coup, c'est un fracas : ceux qui l'entendent et sont trop pres fuient (phase 6).
+	const AChunckManager* M = Manager.Get();
+	const int32 VoxCm = M ? FMath::Max(1, (int32)M->VoxelSize) : 10;
+	const FMindRules& Rules = Village->Mind;
+	const int32 RadiusCm = Op.RadiusVoxels * VoxCm;
+	if (Op.MaterialId == 0 && RadiusCm >= Rules.DangerMinRadiusCm)
+	{
+		const FIntPoint Center((int32)((int64)Op.CenterVoxel.X * VoxCm / 100), (int32)((int64)Op.CenterVoxel.Y * VoxCm / 100));
+		const int32 RadiusM = FMath::Max(1, RadiusCm / 100);
+		const int32 Fled = PerceiveDanger(*Village, Center, RadiusM, Rules.DangerHeardBaseMeters + Rules.DangerHeardPerMeter * RadiusM);
+		if (Fled > 0)
+		{
+			UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | trou de %d m en (%d m, %d m) : %d habitants fuient"), RadiusM, Center.X, Center.Y, Fled);
+			++EventCount;                                      // la vue des champs doit le savoir : des paysans ont quitte leur sole
+		}
+	}
 }
 
 // =====================================================================
@@ -530,6 +546,24 @@ namespace
 		});
 	}
 
+	// Faire peur au village sans rien detruire : pour verifier que chacun fuit, puis reprend son travail.
+	void NpcLandDangerCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			FIntPoint Meters;
+			int32 Radius = 10;
+			if (Args.Num() >= 2) { Meters = FIntPoint(FCString::Atoi(*Args[0]), FCString::Atoi(*Args[1])); Radius = Args.Num() >= 3 ? FCString::Atoi(*Args[2]) : Radius; }
+			else if (!Land.GetPlayerMeters(Meters)) { UE_LOG(LogVoxelAI, Display, TEXT("VoxelAI.Danger : pas de joueur, donne x et y en metres")); return; }
+			else if (Args.Num() == 1) { Radius = FCString::Atoi(*Args[0]); }
+			Radius = FMath::Max(1, Radius);
+			const int32 Fled = PerceiveDanger(Village, Meters, Radius, Village.Mind.DangerHeardBaseMeters + Village.Mind.DangerHeardPerMeter * Radius);
+			if (Fled > 0) { Land.NoteVillageChanged(); }       // les fuyards quittent les champs dessines
+			UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | danger de %d m en (%d m, %d m) : %d habitants fuient"), Radius, Meters.X, Meters.Y, Fled);
+		});
+	}
+
 	void NpcLandVillageCommand(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *Land.DescribeVillage()); });
@@ -544,6 +578,9 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs GNpcFieldsCommand(TEXT("VoxelAI.Fields"),
 		TEXT("Les parcelles du village simule, de la meilleure a la pire (serveur). Usage : VoxelAI.Fields [nombre]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandFieldsCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcDangerCommand(TEXT("VoxelAI.Danger"),
+		TEXT("Un danger dans le village simule, sans rien detruire : ceux qui l'entendent et sont pres fuient (serveur). Usage : VoxelAI.Danger [rayon_m] ou VoxelAI.Danger x y [rayon_m]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandDangerCommand));
 	FAutoConsoleCommandWithWorldAndArgs GNpcVillageCommand(TEXT("VoxelAI.Village"),
 		TEXT("Resume du village simule : habitants, terres, temps de calcul (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandVillageCommand));

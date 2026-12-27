@@ -1,5 +1,6 @@
 #include "Sim/SimUtility.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimMind.h"
 
 // =====================================================================
 //  Courbes et combinaison
@@ -39,13 +40,6 @@ int32 SimUtility::Combine(const int32* Considerations, int32 Count)
 // =====================================================================
 namespace
 {
-	struct FUtilityOption
-	{
-		FSimActivityChoice Choice;
-		int32 Score = 0;
-		const TCHAR* Label = TEXT("");
-	};
-
 	// Applique un poids (pour mille) puis borne a [0, 1000 * 2] : un poids peut faire depasser 1, c'est voulu.
 	int32 UtilWeighted(int32 Score, int32 Weight)
 	{
@@ -56,11 +50,28 @@ namespace
 	{
 		return SimUtility::One + (int32)R.State.Interests[(int32)Interest] * 300 / 255;   // passion : jusqu'a +30 %
 	}
+
+	// Poids d'un projet actif sur une option : 1000 + Boost x force. Negatif : il freine. 1000 si le projet dort.
+	int32 UtilProject(const FSimWorld& World, const FSimMind* Mind, EProjectType Type, int32 Sign)
+	{
+		const FSimProject* P = Mind ? FindProject(*Mind, Type) : nullptr;
+		if (!P) { return SimUtility::One; }
+		return SimUtility::One + Sign * World.Mind.ProjectBoost * (int32)P->Strength / 255;
+	}
+
+	// Ajoute un poids a l'option, et le note s'il change quelque chose.
+	void UtilApply(FActivityOption& O, EScoreTerm Term, int32 Weight)
+	{
+		if (Weight == SimUtility::One) { return; }
+		O.Score = UtilWeighted(O.Score, Weight);
+		O.AddTerm(Term, Weight);
+	}
 }
 
-FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R, FSimRandom& Rng)
+void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOptions& Options)
 {
 	using namespace SimUtility;
+	Options.Reset();
 	const FDailyLifeRules& Rules = World.DailyLife;
 	const FSimTime Now = World.Now;
 	const int32 Hunger  = R.Needs[(int32)ENeed::Hunger].ValueAt(Now);
@@ -72,8 +83,7 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 	// Le soir : de 17 h a 23 h ; un peu le reste du temps (on peut boire une biere a midi).
 	const int32 Evening = (MinuteOfDay >= 17 * 60 && MinuteOfDay < 23 * 60) ? One : 200;
 	const int8* P = R.Identity.Personality;
-
-	TArray<FUtilityOption, TInlineAllocator<10>> Options;
+	const FSimMind* Mind = FindMind(World, R.Identity.Id);
 
 	const FSimLocation* Home = FindLocation(World, R.State.Home);
 	const bool bEconomy = World.Eco.IsReady() && Home != nullptr;
@@ -85,21 +95,43 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 	// Personnalite : un travailleur discipline et ambitieux survalorise le travail.
 	const int32 Zeal = (PersonalityWeight(P[(int32)EPersonalityAxis::Discipline]) + PersonalityWeight(P[(int32)EPersonalityAxis::Ambition])) / 2;
 
-	// --- Son atelier : une recette faisable ET rentable, sinon l'action n'existe pas ---
+	// --- Son atelier : une recette faisable ET rentable, ou le travail laisse en plan. Sinon l'action n'existe pas ---
 	const FSimJobDef* Job = FindJob(World, R.State.Job);
 	if (Job && !Job->bWorksLand)
 	{
-		FLocationId Workplace;
-		const FRecipeIndex Recipe = FindRunnableRecipe(World, R, Workplace);
-		if (Recipe.IsValid())
+		FActivityOption O;
+		O.Option = EActivityOption::Craft;
+		const FSimPausedWork* Paused = FindPausedWork(World, R.Identity.Id);
+		const FRecipeIndex PausedRecipe = Paused && World.Catalog.IsValid() ? World.Catalog->FindRecipe(Paused->Recipe) : FRecipeIndex();
+		if (PausedRecipe.IsValid())
 		{
-			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			// Reprendre : les entrees sont deja prises, il ne reste que les minutes.
 			O.Choice.Type = ENpcActivity::Work;
-			O.Choice.Location = Workplace;
-			O.Choice.Recipe = Recipe;
-			O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
-			O.Score = UtilWeighted(UtilWeighted(AbleScore, Zeal), UtilInterest(R, EInterest::Craft));
-			O.Label = TEXT("Travailler");
+			O.Choice.Location = Paused->Location;
+			O.Choice.Recipe = PausedRecipe;
+			O.Choice.DurationMinutes = Paused->MinutesLeft;
+			O.Choice.bResume = true;
+		}
+		else
+		{
+			FLocationId Workplace;
+			const FRecipeIndex Recipe = FindRunnableRecipe(World, R, Workplace);
+			if (Recipe.IsValid())
+			{
+				O.Choice.Type = ENpcActivity::Work;
+				O.Choice.Location = Workplace;
+				O.Choice.Recipe = Recipe;
+				O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
+			}
+		}
+		if (O.Choice.Type == ENpcActivity::Work)
+		{
+			O.Score = AbleScore;
+			O.AddTerm(EScoreTerm::Able, AbleScore);
+			UtilApply(O, EScoreTerm::Zeal, Zeal);
+			UtilApply(O, EScoreTerm::Interest, UtilInterest(R, EInterest::Craft));
+			UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::SaveMoney, +1) * UtilProject(World, Mind, EProjectType::Rest, -1) / One);
+			Options.Add(O);
 		}
 	}
 
@@ -109,13 +141,18 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 		const FFarmTask Task = FindFarmTask(World, R);
 		if (Task.Place.IsValid())
 		{
-			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			FActivityOption& O = Options.AddDefaulted_GetRef();
+			O.Option = Task.bHelp ? EActivityOption::Help : EActivityOption::Field;
 			O.Choice.Type = ENpcActivity::Work;
 			O.Choice.Location = Task.Place;
 			O.Choice.Recipe = Task.Recipe;
 			O.Choice.DurationMinutes = Task.Minutes;
-			O.Score = UtilWeighted(UtilWeighted(UtilWeighted(AbleScore, Zeal), UtilInterest(R, EInterest::Nature)), 600 + Task.Urgency * 6 / 10);
-			O.Label = Task.bHelp ? TEXT("Aider") : TEXT("Champ");
+			O.Score = AbleScore;
+			O.AddTerm(EScoreTerm::Able, AbleScore);
+			UtilApply(O, EScoreTerm::Zeal, Zeal);
+			UtilApply(O, EScoreTerm::Interest, UtilInterest(R, EInterest::Nature));
+			UtilApply(O, EScoreTerm::Urgency, 600 + Task.Urgency * 6 / 10);
+			UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::ReserveGrain, +1) * UtilProject(World, Mind, EProjectType::Rest, -1) / One);
 		}
 	}
 
@@ -129,25 +166,32 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 				400 + 600 * Ramp(Food.Portions * 10 / Food.Mouths, World.Economy.CookBelowTenths, 0) / One,
 				InvQuadratic(Fatigue),
 			};
-			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			FActivityOption& O = Options.AddDefaulted_GetRef();
+			O.Option = EActivityOption::Cook;
 			O.Choice.Type = ENpcActivity::Work;
 			O.Choice.Location = R.State.Home;
 			O.Choice.Recipe = Recipe;
 			O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
-			O.Score = UtilWeighted(Combine(C, UE_ARRAY_COUNT(C)), One + Hunger / 2);   // le ventre vide, on s'y met plus vite
-			O.Label = TEXT("Cuisiner");
+			O.Score = Combine(C, UE_ARRAY_COUNT(C));
+			O.AddTerm(EScoreTerm::Food, C[0]);
+			O.AddTerm(EScoreTerm::Fatigue, C[1]);
+			UtilApply(O, EScoreTerm::Hunger, One + Hunger / 2);   // le ventre vide, on s'y met plus vite
 		}
 		const FSimErrand Errand = FindErrand(World, R, Food);
 		if (Errand.Via.IsValid())
 		{
 			const int32 C[] = { Errand.Urgency, AbleScore };
-			FUtilityOption& O = Options.AddDefaulted_GetRef();
+			FActivityOption& O = Options.AddDefaulted_GetRef();
+			O.Option = EActivityOption::Carry;
 			O.Choice.Type = ENpcActivity::Carry;
 			O.Choice.Via = Errand.Via;
 			O.Choice.Location = Errand.Destination;
 			O.Choice.DurationMinutes = Rules.MinActivityMinutes;
-			O.Score = UtilWeighted(Combine(C, UE_ARRAY_COUNT(C)), 1400);
-			O.Label = TEXT("Porter");
+			O.Score = Combine(C, UE_ARRAY_COUNT(C));
+			O.AddTerm(EScoreTerm::Urgency, C[0]);
+			O.AddTerm(EScoreTerm::Able, C[1]);
+			UtilApply(O, EScoreTerm::Zeal, 1400);
+			UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::ReserveGrain, +1));
 		}
 	}
 
@@ -157,12 +201,15 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 			SmoothStep(Fatigue),
 			FMath::Max(100, Night),                            // on peut dormir le jour, mais seulement si on tombe de fatigue
 		};
-		FUtilityOption& O = Options.AddDefaulted_GetRef();
+		FActivityOption& O = Options.AddDefaulted_GetRef();
+		O.Option = EActivityOption::Sleep;
 		O.Choice.Type = ENpcActivity::Sleep;
 		O.Choice.Location = R.State.Home;
 		O.Choice.DurationMinutes = Rules.SleepMinutes;
 		O.Score = Combine(C, UE_ARRAY_COUNT(C));
-		O.Label = TEXT("Dormir");
+		O.AddTerm(EScoreTerm::Fatigue, C[0]);
+		O.AddTerm(EScoreTerm::Night, C[1]);
+		UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::Rest, +1));
 	}
 
 	// --- Manger : faim, et y a-t-il quelque chose de pret a la maison ? ---
@@ -175,12 +222,14 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 			bFood && !bWait ? One : 0,                         // sans pain : veto. Sinon il "mange du vide" en boucle
 			                                                   // (3 000 repas vides par jour vus dans le banc d'essai)
 		};
-		FUtilityOption& O = Options.AddDefaulted_GetRef();
+		FActivityOption& O = Options.AddDefaulted_GetRef();
+		O.Option = EActivityOption::Eat;
 		O.Choice.Type = ENpcActivity::Eat;
 		O.Choice.Location = R.State.Home;
 		O.Choice.DurationMinutes = Rules.EatMinutes;
 		O.Score = Combine(C, UE_ARRAY_COUNT(C));
-		O.Label = TEXT("Manger");
+		O.AddTerm(EScoreTerm::Hunger, C[0]);
+		O.AddTerm(EScoreTerm::Food, C[1]);
 	}
 
 	// --- Se detendre a la taverne : stress, le soir, pas epuise, une place libre (veto sinon) ---
@@ -193,39 +242,83 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 			InvQuadratic(Fatigue),
 			Free > 0 ? One : 0,                                // la taverne est pleine : l'action disparait (QB.4)
 		};
-		int32 S = Combine(C, UE_ARRAY_COUNT(C));
-		S = UtilWeighted(S, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
-		S = UtilWeighted(S, UtilInterest(R, EInterest::Festivity));
-		FUtilityOption& O = Options.AddDefaulted_GetRef();
+		FActivityOption& O = Options.AddDefaulted_GetRef();
+		O.Option = EActivityOption::Relax;
 		O.Choice.Type = ENpcActivity::Relax;
 		O.Choice.Location = World.RelaxLocation;
 		O.Choice.DurationMinutes = Rules.RelaxMinutes;
-		O.Score = S;
-		O.Label = TEXT("Detente");
+		O.Score = Combine(C, UE_ARRAY_COUNT(C));
+		O.AddTerm(EScoreTerm::Stress, C[0]);
+		O.AddTerm(EScoreTerm::Evening, C[1]);
+		O.AddTerm(EScoreTerm::FreePlace, C[3]);
+		UtilApply(O, EScoreTerm::Sociability, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
+		UtilApply(O, EScoreTerm::Interest, UtilInterest(R, EInterest::Festivity));
+		UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::SaveMoney, -1));   // la biere coute
+	}
+
+	// --- Rendre visite a la famille : le temps libre d'un sociable. Seulement si le projet est actif ---
+	if (const FSimProject* Visit = Mind ? FindProject(*Mind, EProjectType::VisitFamily) : nullptr)
+	{
+		const int32 C[] = {
+			World.Mind.VisitBaseScore + (One - World.Mind.VisitBaseScore) * (int32)Visit->Strength / 255,
+			FMath::Max(300, Evening),                          // surtout le soir, possible le jour
+			InvQuadratic(Fatigue),
+			FMath::Max(100, Light),                            // on ne frappe pas chez les gens en pleine nuit
+		};
+		FActivityOption& O = Options.AddDefaulted_GetRef();
+		O.Option = EActivityOption::Visit;
+		O.Choice.Type = ENpcActivity::Visit;
+		O.Choice.Location = Visit->Target;
+		O.Choice.DurationMinutes = World.Mind.VisitMinutes;
+		O.Score = Combine(C, UE_ARRAY_COUNT(C));
+		O.AddTerm(EScoreTerm::Kin, C[0]);
+		O.AddTerm(EScoreTerm::Evening, C[1]);
+		O.AddTerm(EScoreTerm::Fatigue, C[2]);
+		UtilApply(O, EScoreTerm::Sociability, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
 	}
 
 	// --- Ne rien faire : le plancher ---
 	{
-		FUtilityOption& O = Options.AddDefaulted_GetRef();
+		FActivityOption& O = Options.AddDefaulted_GetRef();
+		O.Option = EActivityOption::Idle;
 		O.Choice.Type = ENpcActivity::Idle;
 		O.Choice.Location = R.State.CurrentLocation;
 		O.Choice.DurationMinutes = Rules.IdleMinutes;
 		O.Score = Rules.IdleScore;
-		O.Label = TEXT("Attendre");
 	}
 
-	// --- Inertie : bonus a l'activite qu'on vient de faire (QB.3) ---
-	for (FUtilityOption& O : Options)
+	// --- Inertie et habitude : refaire la meme chose, ou la faire a son heure, demande moins de raisons ---
+	for (FActivityOption& O : Options)
 	{
-		if (O.Choice.Type == R.State.Activity.Type)
-		{
-			O.Score = UtilWeighted(O.Score, One + Rules.InertiaBonus);
-		}
+		if (O.Choice.Type == R.State.Activity.Type) { UtilApply(O, EScoreTerm::Inertia, One + Rules.InertiaBonus); }
+		const int32 Habit = HabitBonus(World, Mind, O.Choice.Type, Now);
+		if (Habit > 0) { UtilApply(O, EScoreTerm::Habit, One + Habit); }
 	}
+}
+
+int32 FindCurrentOption(const FNpcRecord& R, const FActivityOptions& Options)
+{
+	const FNpcActivity& A = R.State.Activity;
+	for (int32 i = 0; i < Options.Num(); ++i)
+	{
+		const FSimActivityChoice& C = Options[i].Choice;
+		if (C.Type != A.Type) { continue; }
+		// Meme genre d'activite au meme endroit : c'est la poursuite de ce qu'il fait (la recette peut differer d'un sac).
+		if (C.Type == ENpcActivity::Idle || C.Location == A.Location) { return i; }
+	}
+	return INDEX_NONE;
+}
+
+FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R, FSimRandom& Rng)
+{
+	using namespace SimUtility;
+	const FDailyLifeRules& Rules = World.DailyLife;
+	FActivityOptions Options;
+	ScoreActivityOptions(World, R, Options);
 
 	// --- Hasard dirige : tirage pondere parmi les meilleures ---
 	// Tri STABLE par score decroissant : a egalite, l'ordre d'ecriture ci-dessus departage (deterministe).
-	TArray<int32, TInlineAllocator<10>> Order;
+	TArray<int32, TInlineAllocator<12>> Order;
 	for (int32 i = 0; i < Options.Num(); ++i) { Order.Add(i); }
 	Order.StableSort([&Options](int32 A, int32 B) { return Options[A].Score > Options[B].Score; });
 
@@ -252,14 +345,12 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 	// --- Journal des decisions : le tableau des scores, relisible (etape 7) ---
 	if (World.bRecordDecisions)
 	{
+		const FSimTime Now = World.Now;
 		const FSimTime T = TimeOfDay(Now);
 		FString Line = FString::Printf(TEXT("J%lld %02lld:%02lld %u [faim %d, fatigue %d, stress %d, lumiere %d] "),
-			Now / SimTime::Day, T / SimTime::Hour, (T % SimTime::Hour) / 60, R.Identity.Id.Value, Hunger, Fatigue, Stress, Light);
-		for (const int32 i : Order)
-		{
-			Line += FString::Printf(TEXT("%s=%d "), Options[i].Label, Options[i].Score);
-		}
-		Line += FString::Printf(TEXT("-> %s"), Options[Chosen].Label);
+			Now / SimTime::Day, T / SimTime::Hour, (T % SimTime::Hour) / 60, R.Identity.Id.Value,
+			R.Needs[(int32)ENeed::Hunger].ValueAt(Now), R.Needs[(int32)ENeed::Fatigue].ValueAt(Now), R.Needs[(int32)ENeed::Stress].ValueAt(Now), Daylight(Now));
+		Line += FormatActivityOptions(Options, Chosen);
 		World.DecisionLog.Add(MoveTemp(Line));
 	}
 	return Options[Chosen].Choice;

@@ -92,6 +92,7 @@ struct FSimActivityChoice
 	FRecipeIndex Recipe;                   // Work : quelle recette
 	int32        DurationMinutes = 60;     // sur place, trajet NON compris
 	FLocationId  Via;                      // Carry : ou l'on passe d'abord
+	bool         bResume = false;          // Work : reprise d'un travail laisse en plan, ses entrees sont deja prises
 };
 
 // ---------- Temps ----------
@@ -113,6 +114,11 @@ VOXELAISIMULATIONMODULE_API void EnableDailyLife(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void StartNextActivity(FSimWorld& World, FNpcId Id, FSimRandom& Rng);
 /** Executeur de l'evenement ActivityEnd (appele par AdvanceSimTo). Ignore un evenement perime. */
 VOXELAISIMULATIONMODULE_API void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rng);
+/** Phase 6 : demarre l'activite choisie par quelqu'un d'autre que la boucle (une interruption, une fuite). */
+VOXELAISIMULATIONMODULE_API void BeginChosenActivity(FSimWorld& World, FNpcId Id, const FSimActivityChoice& Choice);
+/** Phase 6 : arrete l'activite en cours sans attendre sa fin. Le travail fait est garde : la part faite d'un champ est
+ *  comptee, un travail d'atelier est mis en plan (SimMind.h). Son evenement de fin sera ignore. */
+VOXELAISIMULATIONMODULE_API void InterruptActivity(FSimWorld& World, FNpcId Id);
 /** Un PNJ quitte la vie quotidienne (mort) : libere sa place, efface son activite. */
 VOXELAISIMULATIONMODULE_API void LeaveDailyLife(FSimWorld& World, FNpcId Id);
 

@@ -102,7 +102,9 @@ enum class ENpcActivity : uint8
 	Eat = 4,                 // a la maison : consomme du pain s'il y en a
 	Relax = 5,               // a la taverne : consomme une biere s'il y en a
 	Carry = 6,               // une course : passe par Via (le champ, la halle), finit a Location (la maison, l'atelier)
-	Count                    // B3 ajoutera Drink, Visit, Watch...
+	Visit = 7,               // chez un parent ou un enfant d'une autre maison (phase 6 : temps libre)
+	Flee = 8,                // a l'abri d'un danger (phase 6 : interruption)
+	Count
 };
 
 // =====================================================================
