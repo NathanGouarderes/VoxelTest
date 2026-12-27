@@ -196,21 +196,22 @@ void RefreshProjects(FSimWorld& World, FNpcId Id)
 	if (Home && World.Eco.IsReady() && Age >= 12)
 	{
 		const FHomeFood Food = CountHomeFood(World, *Home);
-		if (Food.DaysLeft < Rules.ReserveGrainDays)
+		const int32 ReserveDays = ReserveGrainDaysFor(World, *R, Rules.ReserveGrainDays);   // la peur de la faim l'eveille plus tot (phase 7)
+		if (Food.DaysLeft < ReserveDays)
 		{
-			Wake.Add({ EProjectType::ReserveGrain, FMath::Max(32, 255 * (Rules.ReserveGrainDays - Food.DaysLeft) / FMath::Max(1, Rules.ReserveGrainDays)), FLocationId() });
+			Wake.Add({ EProjectType::ReserveGrain, FMath::Max(32, 255 * (ReserveDays - Food.DaysLeft) / FMath::Max(1, ReserveDays)), FLocationId() });
 		}
 		if (Job && !Job->bWorksLand && Home->Money < Rules.SaveMoneyBelowDeniers)
 		{
 			const int32 Lack = 255 * (int32)(Rules.SaveMoneyBelowDeniers - FMath::Max<int64>(0, Home->Money)) / FMath::Max(1, Rules.SaveMoneyBelowDeniers);
-			const int32 Ambition = SimUtility::PersonalityWeight(R->Identity.Personality[(int32)EPersonalityAxis::Ambition]);
+			const int32 Ambition = SimUtility::PersonalityWeight((int8)PersonalityAt(World, *R, EPersonalityAxis::Ambition));
 			Wake.Add({ EProjectType::SaveMoney, FMath::Clamp(Lack * Ambition / 1000, 16, 255), FLocationId() });
 		}
 	}
 	if (Age >= 14)
 	{
 		// Le sociable a besoin des siens plus souvent : de la moitie au double du delai.
-		const int32 Sociability = R->Identity.Personality[(int32)EPersonalityAxis::Sociability];
+		const int32 Sociability = PersonalityAt(World, *R, EPersonalityAxis::Sociability);
 		const int32 Every = FMath::Max(3, Rules.VisitEveryDays * (1000 - Sociability * 5) / 1000);
 		const int32 Overdue = Today - M.LastVisitDay - Every;
 		if (Overdue >= 0)
@@ -218,6 +219,9 @@ void RefreshProjects(FSimWorld& World, FNpcId Id)
 			const FLocationId Target = MindFindKinHome(World, *R);
 			if (Target.IsValid()) { Wake.Add({ EProjectType::VisitFamily, FMath::Clamp(128 + 128 * Overdue / Every, 128, 255), Target }); }
 		}
+		// Phase 7 : le chagrin d'un mort ramene sur sa tombe, un jour sur trois.
+		const int32 Grave = VisitGraveStrength(World, *R);
+		if (Grave > 0) { Wake.Add({ EProjectType::VisitGrave, Grave, World.Cemetery }); }
 	}
 	{
 		const int32 Fatigue = R->Needs[(int32)ENeed::Fatigue].ValueAt(World.Now);
@@ -327,6 +331,9 @@ int32 PerceiveDanger(FSimWorld& World, FIntPoint Center, int32 RadiusMeters, int
 		}
 		BeginChosenActivity(World, Id, Flee);
 	}
+	// Phase 7 : la rupture des fuyards s'arrete, ceux qui ont laisse un petit s'en veulent ; la peur vient une minute apres, par paquets.
+	EmotionAfterFlight(World, Fleeing, Center, (int32)Zone);
+	QueueDangerShock(World, Center, RadiusMeters, HeardMeters);
 	return Fleeing.Num();
 }
 
@@ -369,7 +376,8 @@ void ExpirePausedWork(FSimWorld& World)
 const TCHAR* ActivityOptionName(EActivityOption Option)
 {
 	static const TCHAR* Names[] = { TEXT("Atelier"), TEXT("Champ"), TEXT("Aider"), TEXT("Cuisiner"), TEXT("Porter"), TEXT("Dormir"),
-		TEXT("Manger"), TEXT("Taverne"), TEXT("Attendre"), TEXT("Visite"), TEXT("Fuir") };
+		TEXT("Manger"), TEXT("Taverne"), TEXT("Attendre"), TEXT("Visite"), TEXT("Fuir"), TEXT("Cimetiere"), TEXT("Boire"), TEXT("Dispute"),
+		TEXT("Fuguer"), TEXT("Effondre") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EActivityOption::Count, "un nom par option");
 	return (int32)Option < (int32)EActivityOption::Count ? Names[(int32)Option] : TEXT("?");
 }
@@ -378,21 +386,21 @@ const TCHAR* ScoreTermName(EScoreTerm Term)
 {
 	static const TCHAR* Names[] = { TEXT("-"), TEXT("capable"), TEXT("zele"), TEXT("gout"), TEXT("urgence"), TEXT("vivres"), TEXT("faim"),
 		TEXT("fatigue"), TEXT("nuit"), TEXT("stress"), TEXT("soir"), TEXT("place"), TEXT("elan"), TEXT("habitude"), TEXT("projet"),
-		TEXT("sociable"), TEXT("famille"), TEXT("danger") };
+		TEXT("sociable"), TEXT("famille"), TEXT("danger"), TEXT("emotion"), TEXT("phobie"), TEXT("rupture"), TEXT("chagrin") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EScoreTerm::Count, "un nom par terme");
 	return (int32)Term < (int32)EScoreTerm::Count ? Names[(int32)Term] : TEXT("?");
 }
 
 const TCHAR* ProjectName(EProjectType Type)
 {
-	static const TCHAR* Names[] = { TEXT("aucun"), TEXT("faire des reserves"), TEXT("epargner"), TEXT("voir la famille"), TEXT("se reposer") };
+	static const TCHAR* Names[] = { TEXT("aucun"), TEXT("faire des reserves"), TEXT("epargner"), TEXT("voir la famille"), TEXT("se reposer"), TEXT("aller sur la tombe") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EProjectType::Count, "un nom par projet");
 	return (int32)Type < (int32)EProjectType::Count ? Names[(int32)Type] : TEXT("?");
 }
 
 FString FormatActivityOptions(const FActivityOptions& Options, int32 Chosen)
 {
-	TArray<int32, TInlineAllocator<12>> Order;
+	TArray<int32, TInlineAllocator<16>> Order;
 	for (int32 i = 0; i < Options.Num(); ++i) { Order.Add(i); }
 	Order.StableSort([&Options](int32 A, int32 B) { return Options[A].Score > Options[B].Score; });
 	FString Text;

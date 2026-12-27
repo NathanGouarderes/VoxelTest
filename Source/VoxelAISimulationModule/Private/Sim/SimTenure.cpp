@@ -156,6 +156,9 @@ namespace
 		FIntPoint   Block = FIntPoint(1, 1);
 		int32       BadYearPerMille = 0;     // le risque d'une mauvaise annee, a ses yeux
 		int32       FloodYearPerMille = 0;   // et celui d'une crue, peur comprise
+		int32       FloodYearNoFear = 0;     // phase 7 : la meme crue sans la peur du caractere (pour ne pas compter la peur deux fois)
+		FNpcId      Head;                    // phase 7 : celui dont les emotions et les phobies jugent le risque
+		FEmotionRiskView EmoRisk;            // phase 7 : son humeur, lue une fois pour toutes les parcelles
 	};
 
 	// Les blocs pris et les terres qu'on peut reprendre, vus une fois pour toute la decision.
@@ -215,9 +218,12 @@ namespace
 
 		// Risque, tel que le foyer le CROIT : (1 + sinistres vecus + racontes x poids) / (5 + annees connues). Une mauvaise annee
 		// emporte une part de tout ; une crue, les cellules qu'il croit basses.
-		const int64 Risk = FMath::Min<int64>(TenureOne,
-			(int64)Ctx.BadYearPerMille * T.BadYearLossPerMille / TenureOne
-			+ (int64)Ctx.FloodYearPerMille * O.ExposedPerMille / TenureOne);
+		// Phase 7 : vu a travers ses emotions et ses phobies. Sans elles, exactement Min(1000, mauvaise annee + crue).
+		const FIntPoint OptionCenter((O.Cell.X * 2 + O.Size.X) * SimLand::CellMeters / 2, (O.Cell.Y * 2 + O.Size.Y) * SimLand::CellMeters / 2);
+		const int64 Risk = EmotionRiskPerMille(World, Ctx.EmoRisk,
+			(int32)((int64)Ctx.BadYearPerMille * T.BadYearLossPerMille / TenureOne),
+			(int32)((int64)Ctx.FloodYearPerMille * O.ExposedPerMille / TenureOne),
+			(int32)((int64)Ctx.FloodYearNoFear * O.ExposedPerMille / TenureOne), OptionCenter);
 
 		// Trajet : aller et retour chaque jour de travail, pris sur la journee. Exprime en part de la recolte.
 		const int64 WalkMs = (int64)2 * O.DistanceM * 1000 * 1000 / FMath::Max(1, World.DailyLife.WalkSpeedMmPerSecond);
@@ -460,11 +466,14 @@ namespace
 		const FSimLocation* Home = FindLocation(World, H.Home);
 		Ctx.HomeMeters = Home ? Home->PositionMeters : FIntVector::ZeroValue;
 		const FNpcRecord* Head = World.FindNpc(H.Head);
-		const int32 Courage = Head ? Head->Identity.Personality[(int32)EPersonalityAxis::Courage] : 0;
-		const int32 Discipline = Head ? Head->Identity.Personality[(int32)EPersonalityAxis::Discipline] : 0;
+		const int32 Courage = Head ? PersonalityAt(World, *Head, EPersonalityAxis::Courage) : 0;
+		const int32 Discipline = Head ? PersonalityAt(World, *Head, EPersonalityAxis::Discipline) : 0;
+		Ctx.Head = H.Head;
+		Ctx.EmoRisk = MakeEmotionRiskView(World, H.Head);
 		Ctx.Prudence = (100 - Courage) * T.PrudenceMaxPerMille / 200;
 		Ctx.BadYearPerMille = BeliefBadYearPerMille(World, Ctx.Belief);
 		Ctx.FloodYearPerMille = BeliefFloodYearPerMille(World, Ctx.Belief, Courage);
+		Ctx.FloodYearNoFear = World.Emotion.bEnabled ? BeliefFloodYearPerMille(World, Ctx.Belief, 100) : Ctx.FloodYearPerMille;
 		Ctx.HabitPerMille = T.HabitPerMille + FMath::Max(0, Discipline) * T.HabitPerMille / 100;
 
 		// La faim pousse plus loin : un foyer qui se rationne cherche jusqu'a FamineSearchM.
@@ -493,6 +502,7 @@ namespace
 		Entry.A = A;
 		Entry.B = B;
 		World.Chronicle.Add(Entry);
+		EmotionOnLandChronicle(World, Type, A, B);            // phase 7 : espoir, colere, fierte
 	}
 
 	// Un foyer en train de decider.
@@ -916,7 +926,7 @@ void EvaluateLandOptions(const FSimWorld& World, FLocationId Home, TArray<FLandO
 int32 HouseholdPrudence(const FSimWorld& World, FLocationId Home)
 {
 	const FNpcRecord* Head = World.FindNpc(HouseholdHead(World, Home));
-	const int32 Courage = Head ? Head->Identity.Personality[(int32)EPersonalityAxis::Courage] : 0;
+	const int32 Courage = Head ? PersonalityAt(World, *Head, EPersonalityAxis::Courage) : 0;
 	return (100 - Courage) * World.Tenure.PrudenceMaxPerMille / 200;
 }
 
@@ -1111,7 +1121,7 @@ FString DescribeLandChoices(const FSimWorld& World)
 		FTenureSurvey S;
 		TenureSurvey(World, FIntPoint(P.CellX, P.CellY), FIntPoint(P.SizeX, P.SizeY), true, ELandUse::Field, World.Tenure.FloodExposedDm, S);   // la vraie exposition
 		const FNpcRecord* Head = World.FindNpc(H.Head);
-		const int32 g = Head && Head->Identity.Personality[(int32)EPersonalityAxis::Courage] >= 0 ? 0 : 1;
+		const int32 g = Head && PersonalityAt(World, *Head, EPersonalityAxis::Courage) >= 0 ? 0 : 1;
 		++Count[g];
 		Distance[g] += D;
 		Quality[g] += P.QualityPerMille;

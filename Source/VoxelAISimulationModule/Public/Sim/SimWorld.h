@@ -15,6 +15,7 @@
 #include "Sim/SimTenure.h"
 #include "Sim/SimBelief.h"
 #include "Sim/SimMind.h"
+#include "Sim/SimEmotion.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -49,6 +50,7 @@ struct FSimWorldConfig
 	FTenureRules       Tenure;
 	FBeliefRules       Belief;
 	FMindRules         Mind;
+	FEmotionRules      Emotion;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -70,6 +72,7 @@ struct FSimWorld
 	FTenureRules         Tenure;
 	FBeliefRules         Belief;
 	FMindRules           Mind;
+	FEmotionRules        Emotion;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -106,6 +109,14 @@ struct FSimWorld
 	int32                        TavernNext = 0;    // la case du prochain client, quand la liste est pleine
 	TArray<FSimMind>             Minds;             // habitudes et projets, PARALLELE a Population (peut etre plus court : esprits neufs)
 	TArray<FSimPausedWork>       PausedWork;        // travaux d'atelier laisses en plan, tries par PNJ
+	TArray<FSimMoodRecord>       Moods;             // phase 7 : ceux qui ressentent quelque chose, dans l'ordre d'arrivee
+	TArray<FSimLifeMarks>        LifeMarks;         // phase 7 : caractere et valeurs qui ont bouge, ruptures ; tries par PNJ
+	TArray<FSimPhobia>           Phobias;           // phase 7 : tries par (PNJ, type)
+	TArray<FSimPendingShock>     PendingShocks;     // phase 7 : trous dont les emotions restent a distribuer
+	TArray<FSimBreakdownReason>  BreakdownLog;      // phase 7 : les ruptures et leurs raisons, dans l'ordre
+	TArray<FSimSeedGuilt>        SeedGuilt;         // phase 7 : foyers qui ont entame leurs semences cette saison, tries par maison
+	TArray<FLocationId>          HelpedToday;       // phase 7 : foyers deja reconnaissants aujourd'hui, tries
+	FLocationId                  Cemetery;          // phase 7 : le cimetiere (invalide si la phase est coupee)
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -120,6 +131,10 @@ struct FSimWorld
 	int32                        MouthsWithoutLand = 0;  // celles des foyers sans champ : ils vivent de la halle
 	FIntPoint                    VillageCenterMeters = FIntPoint::ZeroValue;   // milieu des maisons
 	FLocationId                  RelaxLocation;     // la taverne (premier lieu de type "Tavern")
+	TMap<uint32, int32>          MoodByNpc;         // phase 7 : Id -> position dans Moods (recherche seulement)
+	TArray<int32>                MoodOfIndex;       // phase 7 : derive, PARALLELE au debut de Population : position dans Moods, ou INDEX_NONE
+	TArray<int32>                MarksOfIndex;      // phase 7 : derive, idem pour LifeMarks (une decision les lit sans recherche)
+	TArray<uint32>               BirthValues;       // phase 7 : valeurs de naissance, 4 x 8 bits, PARALLELE a Population
 	TArray<int32>                ParcelByLocation;  // position d'un lieu (maison OU champ) -> position dans Parcels, INDEX_NONE sinon
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
@@ -129,6 +144,8 @@ struct FSimWorld
 	TArray<FSimActionLogEntry>   ActionLog;         // vide par le banc d'essai
 	bool                         bRecordDecisions = false;
 	TArray<FString>              DecisionLog;       // phase B : pourquoi tel choix (scores), pour le debug
+	FNpcId                       EmotionHoldNpc;    // phase 7 : celui dont on est en train de finir ou choisir l'activite (rupture differee)
+	int32                        LastErrandAlmsKg = 0;   // phase 7 : l'aumone recue par la derniere course (lue tout de suite apres)
 
 	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
 	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;

@@ -104,6 +104,11 @@ enum class ENpcActivity : uint8
 	Carry = 6,               // une course : passe par Via (le champ, la halle), finit a Location (la maison, l'atelier)
 	Visit = 7,               // chez un parent ou un enfant d'une autre maison (phase 6 : temps libre)
 	Flee = 8,                // a l'abri d'un danger (phase 6 : interruption)
+	Mourn = 9,               // au cimetiere (phase 7 : le chagrin)
+	Binge = 10,              // rupture : boire a la taverne (phase 7)
+	Quarrel = 11,            // rupture : une dispute, sans coups (phase 7)
+	RunAway = 12,            // rupture : partir quelques jours chez un parent, ou s'isoler au bord du village (phase 7)
+	Collapse = 13,           // rupture : effondre a la maison, il ne travaille plus (phase 7)
 	Count
 };
 

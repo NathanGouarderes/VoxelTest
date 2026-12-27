@@ -17,6 +17,7 @@ enum class ELocationKind : uint8
 {
 	House     = 0,                                  // maison d'un foyer
 	Workplace = 1,                                  // lieu de travail d'un metier
+	Cemetery  = 2,                                  // phase 7 : le cimetiere (lieu simule, sans decor pour l'instant)
 	Count
 };
 
@@ -85,6 +86,8 @@ struct FSimTownLayout
 	int32 WorkplaceRowOffsetMeters = -60;           // rangee des lieux de travail, devant les maisons
 	int32 WorkplaceSpacingMeters = 40;
 	TArray<FIntVector> HousePositionsMeters;        // vraies maisons du village, si le jeu les donne ; la grille sert pour les suivantes
+	bool       bHasCemetery = false;                // phase 7 : le plan a une eglise, le cimetiere est a cote
+	FIntVector CemeteryMeters = FIntVector::ZeroValue;
 };
 
 // ---------- Configuration ----------

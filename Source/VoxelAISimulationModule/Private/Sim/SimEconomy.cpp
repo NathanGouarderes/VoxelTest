@@ -419,6 +419,7 @@ namespace
 			const int32 Given = SimStock::Move(World, Hall, Home, World.Eco.Crop[c], FMath::Min(Kg, Room / 1000));
 			Kg -= Given;
 			Room -= Given * 1000;
+			World.LastErrandAlmsKg += Given;                    // phase 7 : le porteur le saura en rentrant (honte)
 		}
 		const int64 Credit = HomeCredit(World, Food.Mouths);
 		for (const FEcoWant& W : Wants)
@@ -716,7 +717,8 @@ FSimErrand FindErrand(const FSimWorld& World, const FNpcRecord& Record, const FH
 				if (Home->Money + (W.bCredit ? Credit : 0) < EcoSellPrice(World, HallPrice(World, Good))) { continue; }   // rien dans la bourse
 				EcoConsider(Best, Hall->Id, Home->Id, W.Urgency, W.Why);
 			}
-			if (AlmsKg(World, *Home, Food) > 0) { EcoConsider(Best, Hall->Id, Home->Id, 900, TEXT("demander l'aumone")); }
+			// L'honneur freine la demande (phase 7) : avec 100 d'honneur, il reste 70 % de l'attrait. Sans la phase 7 : 900.
+			if (AlmsKg(World, *Home, Food) > 0) { EcoConsider(Best, Hall->Id, Home->Id, AlmsUrgency(World, Record, 900), TEXT("demander l'aumone")); }
 			const int32 SurplusG = EcoHomeGrainSurplus(World, *Home, Food) * 1000;
 			if (SurplusG >= LoadG / 2 && Hall->Money > 0) { EcoConsider(Best, Hall->Id, Home->Id, Home->Money < 0 ? 600 : 350, TEXT("vendre du grain")); }
 			if (EcoTeams(World, *Home) > World.Farm.KeepAnimals && HallPrice(World, World.Eco.Team) > 0)

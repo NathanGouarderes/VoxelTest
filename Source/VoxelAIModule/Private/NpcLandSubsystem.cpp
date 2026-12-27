@@ -7,6 +7,7 @@
 #include "Structs/FTerrainGenerator.h"
 #include "Structs/FTreeScatter.h"
 #include "Sim/SimNpcSheet.h"
+#include "Sim/SimEmotion.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -272,10 +273,19 @@ bool UNpcLandSubsystem::TryStartBuild()
 	const FSettlementSite* Site = Plan->Sites.FindByPredicate([Wanted](const FSettlementSite& S)
 		{ return Wanted >= 0 ? S.Id == Wanted : S.Type == ESettlementType::Village; });
 	TArray<FIntVector> Houses;
+	FIntVector ChurchMeters = FIntVector::ZeroValue;
+	bool bChurch = false;
 	if (Site)
 	{
 		for (const FBuildingDesc& B : Plan->Buildings)
 		{
+			if (B.SettlementId == Site->Id && B.Type == EBuildingType::Church && !bChurch)
+			{
+				// Phase 7 : le cimetiere est a cote de l'eglise (la premiere du plan : meme ordre a chaque partie).
+				const FIntPoint C = BuildingCenterXY(B);
+				ChurchMeters = FIntVector(NpcLandToMeters(C.X, VoxCm), NpcLandToMeters(C.Y, VoxCm), NpcLandToMeters(B.BaseZ, VoxCm));
+				bChurch = true;
+			}
 			if (B.SettlementId != Site->Id || (B.Type != EBuildingType::House && B.Type != EBuildingType::Farm)) { continue; }
 			const FIntPoint C = BuildingCenterXY(B);
 			Houses.Emplace(NpcLandToMeters(C.X, VoxCm), NpcLandToMeters(C.Y, VoxCm), NpcLandToMeters(B.BaseZ, VoxCm));
@@ -299,6 +309,8 @@ bool UNpcLandSubsystem::TryStartBuild()
 	Config.DailyLife.bUseUtility = true;
 	Config.Town.OriginMeters = FIntVector(NpcLandToMeters(Site->CenterVox.X, VoxCm), NpcLandToMeters(Site->CenterVox.Y, VoxCm), NpcLandToMeters(Site->GroundZ, VoxCm));
 	Config.Town.HousePositionsMeters = Houses;
+	Config.Town.bHasCemetery = bChurch;
+	Config.Town.CemeteryMeters = ChurchMeters;
 
 	const FIntPoint CenterM(Config.Town.OriginMeters.X, Config.Town.OriginMeters.Y);
 	const int32 LandRadiusM = Config.LandRules.MaxParcelDistanceM + SimLand::TileMeters;   // un peu plus : le centre des maisons n'est pas celui du site
@@ -564,6 +576,45 @@ namespace
 		});
 	}
 
+	// Phase 7 : faire ressentir une emotion a la main. Usage : VoxelAI.Feel id emotion [force].
+	void NpcLandFeelCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() < 2) { UE_LOG(LogVoxelAI, Display, TEXT("Usage : VoxelAI.Feel id emotion [force 0..1000]. Emotions : Joy Pride Gratitude Affection Relief Hope Grief Fear Anger Shame Guilt Loneliness")); return; }
+			FNpcId Id;
+			Id.Value = (uint32)FCString::Strtoui64(*Args[0], nullptr, 10);
+			const EEmotion Emotion = ParseEmotion(Args[1]);
+			const int32 Force = Args.Num() >= 3 ? FCString::Atoi(*Args[2]) : 700;
+			if (!Village.FindNpc(Id) || Emotion == EEmotion::Count) { UE_LOG(LogVoxelAI, Display, TEXT("VoxelAI.Feel : habitant ou emotion inconnu")); return; }
+			AddFeeling(Village, Id, Emotion, Force, EFeelingCause::Command, 0);
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *FormatEmotionSheet(Village, Id));
+		});
+	}
+
+	// Phase 7 : forcer une rupture. Usage : VoxelAI.Breakdown id [Quarrel|Binge|RunAway|Collapse].
+	void NpcLandBreakdownCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() < 1) { UE_LOG(LogVoxelAI, Display, TEXT("Usage : VoxelAI.Breakdown id [Quarrel|Binge|RunAway|Collapse]")); return; }
+			FNpcId Id;
+			Id.Value = (uint32)FCString::Strtoui64(*Args[0], nullptr, 10);
+			const EBreakdownKind Kind = Args.Num() >= 2 ? ParseBreakdown(Args[1]) : EBreakdownKind::None;
+			const bool bStarted = StartBreakdown(Village, Id, Kind);
+			if (bStarted) { Land.NoteVillageChanged(); }
+			UE_LOG(LogVoxelAI, Display, TEXT("VoxelAI.Breakdown : %s\n%s"), bStarted ? TEXT("rupture commencee") : TEXT("impossible maintenant (forme impossible, ou habitant inconnu)"),
+				*FormatEmotionSheet(Village, Id));
+		});
+	}
+
+	void NpcLandMoodsCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeMoods(*Land.GetVillage())); });
+	}
+
 	void NpcLandVillageCommand(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *Land.DescribeVillage()); });
@@ -581,6 +632,15 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs GNpcDangerCommand(TEXT("VoxelAI.Danger"),
 		TEXT("Un danger dans le village simule, sans rien detruire : ceux qui l'entendent et sont pres fuient (serveur). Usage : VoxelAI.Danger [rayon_m] ou VoxelAI.Danger x y [rayon_m]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandDangerCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcFeelCommand(TEXT("VoxelAI.Feel"),
+		TEXT("Phase 7 : un habitant ressent une emotion (serveur). Usage : VoxelAI.Feel id emotion [force 0..1000]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandFeelCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcBreakdownCommand(TEXT("VoxelAI.Breakdown"),
+		TEXT("Phase 7 : force une rupture (serveur). Usage : VoxelAI.Breakdown id [Quarrel|Binge|RunAway|Collapse] ; sans forme : celle de son caractere."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandBreakdownCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcMoodsCommand(TEXT("VoxelAI.Moods"),
+		TEXT("Phase 7 : les humeurs du village simule, ruptures, phobies, memoire (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandMoodsCommand));
 	FAutoConsoleCommandWithWorldAndArgs GNpcVillageCommand(TEXT("VoxelAI.Village"),
 		TEXT("Resume du village simule : habitants, terres, temps de calcul (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandVillageCommand));

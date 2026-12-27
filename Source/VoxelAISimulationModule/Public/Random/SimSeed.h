@@ -54,6 +54,8 @@ enum class ESeedDomain : uint64
 	LandChoice = 15,         // terres tirees au hasard parmi celles qu'un foyer connait, par foyer et par jour
 	Belief = 16,             // croyances de depart d'un foyer, et prejuges d'une lignee sur chaque terre
 	Rumor = 17,              // avec qui l'on parle a la taverne, ce que l'on retient d'un voisin
+	Values = 18,             // phase 7 : valeurs de naissance (honneur, foi, famille, argent), par habitant
+	Emotion = 19,            // phase 7 : hasard des emotions (duree d'une fuite...), par personne et par date
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

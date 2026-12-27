@@ -1,4 +1,5 @@
 #include "Sim/SimDailyLife.h"
+#include "Sim/SimEmotion.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimMind.h"
@@ -33,6 +34,9 @@ namespace
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
 		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
 		case ENpcActivity::Flee:  return Rules.RatesWork;      // courir se mettre a l'abri
+		case ENpcActivity::Mourn: return Rules.RatesRelax;     // phase 7 : un moment au cimetiere
+		case ENpcActivity::Binge: return Rules.RatesRelax;     // boire jusqu'a ne plus savoir
+		case ENpcActivity::Quarrel: return Rules.RatesWork;    // une heure de cris use comme un travail
 		default:                  return Rules.RatesIdle;
 		}
 	}
@@ -73,14 +77,18 @@ namespace
 		A.From = R.State.CurrentLocation;
 		A.Location = Choice.Location.IsValid() ? Choice.Location : R.State.CurrentLocation;
 		A.Start = W.Now;
-		A.Arrive = W.Now + TravelTime(W, A.From, A.Location);
+		// Phase 7 : l'humeur fixe le pas au depart (le chagrin traine, la peur presse). 1000 = le pas de la phase 6, exactement.
+		const int32 Walk = MoodWalkPerMille(W, R);
+		auto Walked = [Walk](FSimTime T) { return Walk == 1000 ? T : T * 1000 / FMath::Max(1, Walk); };
+		A.Arrive = W.Now + Walked(TravelTime(W, A.From, A.Location));
 		if (A.Type == ENpcActivity::Carry)
 		{
 			// Une course a deux trajets : jusqu'a ce qu'on charge, puis jusqu'a la maison ou l'atelier.
 			A.Via = Choice.Via;
-			A.Arrive = W.Now + TravelTime(W, A.From, A.Via) + W.Economy.HandlingMinutes * DLMinute + TravelTime(W, A.Via, A.Location);
+			A.Arrive = W.Now + Walked(TravelTime(W, A.From, A.Via)) + W.Economy.HandlingMinutes * DLMinute + Walked(TravelTime(W, A.Via, A.Location));
 			if (FSimLocation* Loc = SimStock::Find(W, A.Location)) { ++Loc->Errands; }
 		}
+		bool bSeedsEaten = false;
 		const int32 Minutes = FMath::Max(Choice.DurationMinutes, W.DailyLife.MinActivityMinutes);
 		A.End = A.Arrive + Minutes * DLMinute;
 
@@ -100,7 +108,9 @@ namespace
 				{
 					const int32 Taken = SimStock::Consume(W, *Loc, In.Good, In.Quantity);
 					const ECrop Crop = bKitchen ? W.Eco.CropOf(In.Good) : ECrop::None;
-					if (Crop != ECrop::None) { CurrentFarmYear(W).SeedEatenKg += FMath::Max(0, Taken - Food.FreeKg[(int32)Crop]); }
+					const int32 Seeds = Crop != ECrop::None ? FMath::Max(0, Taken - Food.FreeKg[(int32)Crop]) : 0;
+					if (Crop != ECrop::None) { CurrentFarmYear(W).SeedEatenKg += Seeds; }
+					bSeedsEaten |= Seeds > 0;
 				}
 			}
 		}
@@ -120,6 +130,15 @@ namespace
 		++W.DailyActions[(int32)A.Type];
 		DLLog(W, ESimLogKind::Start, R, 0);
 		NoteActivityStart(W, R.Identity.Id, A.Type);           // l'habitude de son heure (SimMind.h)
+		if (bSeedsEaten)
+		{
+			// Le grain de l'an prochain vient d'aller au pot. Lui ne craquera qu'a la fin de ce qu'il commence.
+			const FNpcId Cook = R.Identity.Id;
+			const FNpcId PrevHold = W.EmotionHoldNpc;
+			W.EmotionHoldNpc = Cook;
+			EmotionSeedsEaten(W, Cook);
+			W.EmotionHoldNpc = PrevHold;
+		}
 	}
 }
 
@@ -346,8 +365,12 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		return;
 	}
 
-	// Etape 2 : appliquer les effets de l'activite terminee.
+	// Etape 2 : appliquer les effets de l'activite terminee. Ses emotions ne le font pas craquer au milieu (phase 7) : on verifie a la fin.
+	const FNpcId PrevHold = World.EmotionHoldNpc;
+	World.EmotionHoldNpc = Event.Primary;
 	FNpcActivity& A = R->State.Activity;
+	const ENpcActivity Finished = A.Type;
+	const FLocationId FinishedAt = A.Location;
 	R->State.CurrentLocation = A.Location;                     // il est arrive, et il y est encore
 	FSimLocation* Loc = SimStock::Find(World, A.Location);
 	int32 Detail = 0;
@@ -362,8 +385,14 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			if (FindFarmStep(World, A.RecipeIndex, Step))
 			{
 				// La terre : le resultat depend de la sole, des outils et de la date (SimFarm.h), pas du catalogue.
-				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, (int32)((A.End - A.Arrive) / DLMinute)) ? 1 : 0;
+				// Le lendemain d'une beuverie, les minutes comptent moitie (phase 7).
+				const int32 Minutes = EmotionWorkMinutes(World, *R, A.Start, (int32)((A.End - A.Arrive) / DLMinute));
+				const FSimParcel* Field = FindParcel(World, A.Location);
+				const FLocationId FieldHome = Field ? Field->Home : FLocationId();
+				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, Minutes) ? 1 : 0;
 				World.DailyRecipes += Detail;
+				if (Detail && FieldHome.IsValid() && FieldHome != R->State.Home) { EmotionHelped(World, FieldHome, Event.Primary); }   // il a aide un voisin
+				R = World.FindNpc(Event.Primary);
 				break;
 			}
 			const bool bShop = Loc->Kind == ELocationKind::Workplace && World.Eco.IsReady();
@@ -415,7 +444,10 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 
 	case ENpcActivity::Carry:
 		if (Loc) { Loc->Errands = Loc->Errands > 0 ? Loc->Errands - 1 : 0; }
+		World.LastErrandAlmsKg = 0;
 		Detail = ExecuteErrand(World, A.Via, A.Location);      // grammes deplaces ; 0 = le marche n'a pas pu se faire
+		if (World.LastErrandAlmsKg > 0) { EmotionAlms(World, Event.Primary); }   // il est revenu avec l'aumone
+		World.LastErrandAlmsKg = 0;
 		break;
 
 	case ENpcActivity::Visit:
@@ -448,11 +480,14 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 						Home->Id.Value, R->Identity.Id.Value, R->GetAgeYears(World.Now), World.Now / SimTime::Day, (int32)Home->Mouths, Food.Portions, Food.TotalFreeKg, Food.ReservedKg,
 						SimStock::Count(*Home, World.Eco.Wood), Home->Money, FindParcel(World, Home->Id) ? 1 : 0);
 				}
+				World.EmotionHoldNpc = PrevHold;
 				KillNpc(World, Event.Primary, EChronicleType::Famine);
 				return;                                        // plus rien a choisir
 			}
 		}
 		// Au reveil, il repense a ses projets : leur condition est relue, les plus forts deviennent actifs.
+		if (World.Eco.IsReady() && R->State.HungryDays > 0 && R->Needs[(int32)ENeed::Hunger].ValueAt(World.Now) >= 1000) { EmotionHungryWake(World, Event.Primary); }
+		EmotionOnWake(World, Event.Primary);                   // la famille manque-t-elle ?
 		RefreshProjects(World, Event.Primary);
 		R = World.FindNpc(Event.Primary);
 		break;
@@ -466,6 +501,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		Loc->Occupants = FMath::Max(0, Loc->Occupants - 1);   // la place se libere
 	}
 	DLLog(World, ESimLogKind::End, *R, Detail);
+
+	// Phase 7 : effets propres (tombe, beuverie, soulagement), fin de rupture, puis la rupture elle-meme. Si elle commence,
+	// elle a deja donne son activite : rien d'autre a choisir.
+	World.EmotionHoldNpc = PrevHold;
+	if (EmotionOnActivityEnd(World, Event.Primary, Finished, FinishedAt, R)) { return; }   // R : le tableau n'a pas bouge depuis le debut
 
 	// Etapes 3 et 4 : choisir et demarrer la suite.
 	StartNextActivity(World, Event.Primary, Rng);
@@ -964,6 +1004,11 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Carry: return TEXT("Porter");
 	case ENpcActivity::Visit: return TEXT("Visite");
 	case ENpcActivity::Flee:  return TEXT("Fuir");
+	case ENpcActivity::Mourn:    return TEXT("Cimetiere");
+	case ENpcActivity::Binge:    return TEXT("Boire");
+	case ENpcActivity::Quarrel:  return TEXT("Dispute");
+	case ENpcActivity::RunAway:  return TEXT("Fuguer");
+	case ENpcActivity::Collapse: return TEXT("Effondre");
 	default:                  return TEXT("?");
 	}
 }

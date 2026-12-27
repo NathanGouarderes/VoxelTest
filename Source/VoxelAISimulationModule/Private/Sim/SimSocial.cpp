@@ -67,6 +67,8 @@ namespace
 		case EOpinionReason::Compatibility: return TEXT("Compatibility");
 		case EOpinionReason::Married:       return TEXT("Married");
 		case EOpinionReason::LandDispute:   return TEXT("LandDispute");
+		case EOpinionReason::Quarrel:       return TEXT("Quarrel");
+		case EOpinionReason::Hosting:       return TEXT("Hosting");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");
@@ -124,6 +126,8 @@ namespace
 		}
 
 		// ---------- Compatibilite ----------
+		// Le caractere de NAISSANCE (phase 7, choix ecrit) : l'opinion est recalculee a la lecture, et un ecart de quelques points
+		// ne doit pas changer d'un coup ce que deux voisins pensent l'un de l'autre depuis vingt ans.
 		int32 WeightedSum = 0;
 		int32 WeightTotal = 0;
 		for (int32 Axis = 0; Axis < (int32)EPersonalityAxis::Count; ++Axis)

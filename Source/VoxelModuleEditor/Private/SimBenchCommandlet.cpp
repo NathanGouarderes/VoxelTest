@@ -4,6 +4,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimNpcSheet.h"
+#include "Sim/SimEmotion.h"
 #include "Sim/SimCalendar.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -96,6 +97,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	int32 Learn = 1;
 	FParse::Value(*Params, TEXT("learn="), Learn);                                   // 0 : personne n'apprend rien (mesurer ce que coute l'apprentissage)
 	Config.Belief.bLearn = Learn != 0;
+	Config.Emotion.bEnabled = !FParse::Param(*Params, TEXT("noemotion"));          // -noemotion : la phase 7 coupee (doit refaire la phase 6)
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -193,6 +195,15 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("Bilans :\n%s"), *DescribeFarmYears(World, 100));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLandChoices(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeBeliefs(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeMoods(World));
+		// Phase 7 : trois vies lues dans les donnees (la derniere rupture, la premiere phobie, un deuil en cours).
+		if (World.BreakdownLog.Num() > 0) { UE_LOG(LogSimBench, Display, TEXT("Une rupture :\n%s"), *FormatEmotionSheet(World, World.BreakdownLog.Last().Npc)); }
+		if (World.Phobias.Num() > 0) { UE_LOG(LogSimBench, Display, TEXT("Une phobie :\n%s"), *FormatEmotionSheet(World, World.Phobias[0].Npc)); }
+		for (const FSimMoodRecord& M : World.Moods)
+		{
+			const FNpcRecord* R = World.FindNpc(M.Npc);
+			if (R && EmotionLevel(World, *R, EEmotion::Grief) > 0) { UE_LOG(LogSimBench, Display, TEXT("Un deuil :\n%s"), *FormatEmotionSheet(World, M.Npc)); break; }
+		}
 		UE_LOG(LogSimBench, Display, TEXT("Fiche d'un PNJ :\n%s"), *BuildNpcSheet(World, FindSheetSubject(World)));
 	}
 

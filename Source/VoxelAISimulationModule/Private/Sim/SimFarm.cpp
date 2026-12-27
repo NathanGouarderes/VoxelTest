@@ -619,6 +619,7 @@ void ApplyWeatherToCrops(FSimWorld& World, const FSimWeatherDay& Weather)
 		const bool bHail = Weather.HailPerMille > 0 && DX * DX + DY * DY <= (int64)Weather.HailRadiusM * Weather.HailRadiusM;
 		const FSimLandCell* Middle = World.Land.IsValid() ? World.Land->Find(SimLand::CellOfMeters(Center.X, Center.Y)) : nullptr;
 		const bool bFresh = Middle && Middle->WaterTensM != SimLand::WaterFar && (int32)Middle->WaterTensM * 10 < World.LandRules.NearWaterM;
+		int32 FloodBeforeKg = 0, FloodAfterKg = 0;              // phase 7 : ce que la crue du jour a emporte au foyer
 		for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
 		{
 			FSimSole& S = P.Soles[s];
@@ -648,9 +649,17 @@ void ApplyWeatherToCrops(FSimWorld& World, const FSimWeatherDay& Weather)
 						Wet += C && C->AboveWaterDm != SimLand::WaterFar && C->AboveWaterDm < Weather.FloodDm ? 1 : 0;
 					}
 				}
+				const int32 BeforeKg = SoleYieldKg(Rules, P, s);
 				FarmAddLoss(World, P, s, S, ECropLoss::Flood, Wet * FarmOne / FMath::Max(1, Cells));
+				FloodBeforeKg += BeforeKg;
+				FloodAfterKg += SoleYieldKg(Rules, P, s);
 				if (Wet > 0) { BeliefFloodSeen(World, P.Home, Weather.FloodDm); }   // il a vu l'eau dans son champ : sa croyance change, rien d'autre
 			}
+		}
+		if (FloodBeforeKg > FloodAfterKg)
+		{
+			// Une crue qui emporte la moitie de la recolte sur pied laisse une peur de l'eau (phase 7).
+			EmotionFloodLoss(World, P.Home, Center, (int32)((int64)(FloodBeforeKg - FloodAfterKg) * FarmOne / FloodBeforeKg));
 		}
 	}
 }
@@ -662,8 +671,10 @@ void ExecuteVillageDay(FSimWorld& World)
 	const FSimDate Date = SimCalendar::ToDate(World.Now);
 	CountMouths(World);
 	ExpirePausedWork(World);                                   // un travail laisse en plan trop longtemps est abandonne
+	CompactMoods(World);                                       // phase 7 : les dossiers d'humeur vides s'en vont
 	if (Date.DayOfYear == 0)
 	{
+		EmotionHarvestYear(World);                             // phase 7 : bonne ou mauvaise annee, AVANT la remise a zero
 		for (FSimParcel& P : World.Parcels) { P.LastHarvest = P.YearHarvest; P.YearHarvest = 0; }
 		BeliefNewYear(World);                                  // une annee de plus en memoire
 		RefreshWildPlots(World);                               // les vieilles friches deviennent des bois

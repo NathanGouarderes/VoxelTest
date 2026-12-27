@@ -1,6 +1,7 @@
 #include "Sim/SimNpcSheet.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimMind.h"
+#include "Sim/SimEmotion.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimCalendar.h"
 
@@ -145,8 +146,8 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 		return Text + FString::Printf(TEXT("  Mort : %s\n"), *SimCalendar::FormatDate(R->State.DeathTime));
 	}
 
-	Text += TEXT("  Caractere (-100 a +100) :");
-	for (int32 a = 0; a < (int32)EPersonalityAxis::Count; ++a) { Text += FString::Printf(TEXT(" %s %+d"), SheetAxisNames[a], (int32)R->Identity.Personality[a]); }
+	Text += TEXT("  Caractere (-100 a +100, naissance + vie) :");
+	for (int32 a = 0; a < (int32)EPersonalityAxis::Count; ++a) { Text += FString::Printf(TEXT(" %s %+d"), SheetAxisNames[a], PersonalityAt(World, *R, (EPersonalityAxis)a)); }
 	Text += TEXT("\n  Besoins (0 = satisfait, 1000 = critique) :");
 	for (int32 n = 0; n < (int32)ENeed::Count; ++n)
 	{
@@ -160,6 +161,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	Text += FString::Printf(TEXT("  Metier : %s%s%s  |  argent %lld\n"), Job ? *Job->Name : TEXT("aucun"),
 		Job ? TEXT(", travaille a ") : TEXT(""), Job ? *SheetPlace(World, FindWorkplaceOf(World, *R)) : TEXT(""), R->State.Money);
 	Text += FString::Printf(TEXT("  En ce moment : %s%s\n"), *FormatActivity(World, Id), R->State.Activity.Arrive > Now ? TEXT(", en chemin") : TEXT(""));
+	Text += FormatEmotionSheet(World, Id);                     // phase 7 : emotions, valeurs, ecarts de caractere, phobies, ruptures
 	SheetAppendHousehold(World, *R, Text);
 	SheetAppendLand(World, *R, Text);
 	SheetAppendOptions(World, *R, Text);

@@ -1,6 +1,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimSocial.h"
 #include "Sim/SimPlaces.h"
+#include "Sim/SimEmotion.h"
 #include "Random/SimSeed.h"
 #include "Sim/SimArchive.h"
 #include "Serialization/CustomVersion.h"
@@ -29,6 +30,7 @@ namespace
 		SimWorldTenure = 6,                                   // + tenure des parcelles, champart, friches, raisons des choix
 		SimWorldBelief = 7,                                   // + croyances des foyers sur la terre, clients de la taverne
 		SimWorldMind = 8,                                     // + habitudes et projets (esprits), travaux laisses en plan
+		SimWorldEmotion = 9,                                  // + emotions, marques de vie, phobies, ruptures, cimetiere
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -155,6 +157,7 @@ namespace
 		R = nullptr;
 
 		const int32 DeathEntry = AddChronicle(W, Cause, DeadId);
+		EmotionOnDeath(W, DeadId, Cause == EChronicleType::Famine);   // le deuil : la seule porte des emotions de la mort
 		const FSocialRules& S = W.Social;
 
 		// Le conjoint ACTUEL (lien reciproque, vivant) se souvient de sa mort.
@@ -250,6 +253,7 @@ namespace
 		AddOpinion(W, PartnerId, SeekerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
 		AddMemory(W, SeekerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 		AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
+		EmotionOnMarriage(W, SeekerId, PartnerId);
 	}
 
 	void ExecuteBirth(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
@@ -300,6 +304,7 @@ namespace
 		const FSocialRules& S = W.Social;
 		AddMemory(W, MotherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
 		AddMemory(W, FatherId, BirthEntry, EMemoryRelation::Child, S.ChildBirthImportance, SimYears(S.ChildBirthFadeYears));
+		EmotionNoteNewborn(W, Id);                                 // ses valeurs de naissance (parents deja calcules)
 
 		// Vie quotidienne allumee : le nouveau-ne recoit sa premiere activite. Flux derive de SON Id :
 		// il ne consomme aucun tirage du flux Rng de l'evenement.
@@ -308,6 +313,7 @@ namespace
 			FSimRandom DailyRng(SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::DailyLifeStart), Id.Value));
 			StartNextActivity(W, Id, DailyRng);
 		}
+		EmotionOnBirth(W, Id);                                     // apres tout le reste : une rupture d'un parent ne touche plus Population
 	}
 
 	// Menage annuel : retire ce qui ne sert plus, met a jour les metiers, se reprogramme.
@@ -318,6 +324,7 @@ namespace
 		// Un nouveau paysan a besoin d'une terre. En vie quotidienne, il la cherche a son jour de la saison (ReconsiderLand) :
 		// tout le village le meme jour serait un a-coup.
 		if (!W.bDailyLifeEnabled) { AssignParcels(W); }
+		EmotionNewYear(W);                                         // les habitudes de l'annee deviennent caractere
 		ScheduleEvent(W, W.Now + SimTime::Year, ESimEventType::Housekeeping, FNpcId());
 	}
 }
@@ -378,6 +385,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Tenure = Config.Tenure;
 	World.Belief = Config.Belief;
 	World.Mind = Config.Mind;
+	World.Emotion = Config.Emotion;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -397,6 +405,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	}
 	RebuildLandDerived(World);
 	AssignParcels(World);                                          // apres les metiers : seuls les foyers de paysans ont un champ
+	EnsureCemetery(World);                                         // phase 7 : APRES les champs, sur une cellule libre ; les parcelles ne changent pas
 
 	// Economie (si un catalogue est fourni) : indices resolus, puis stocks de depart et compteurs.
 	RebuildDailyLifeDerived(World);
@@ -406,6 +415,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 		SeedInitialStocks(World);
 	}
 	World.InitialMoneyTotal = TotalMoney(World);                   // reference de l'invariant "argent constant", bourses comprises
+	RebuildEmotionDerived(World);                                  // valeurs de naissance de tout le village
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
 	// jamais a un parcours : son ordre n'influence donc aucune decision.
@@ -472,6 +482,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::Housekeeping:    ExecuteHousekeeping(World, Rng);           break;
 		case ESimEventType::ActivityEnd:     ExecuteActivityEnd(World, Event, Rng);     break;
 		case ESimEventType::VillageDay:      ExecuteVillageDay(World);                  break;
+		case ESimEventType::Shock:           ExecuteShock(World);                       break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -645,6 +656,30 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.PausedWork.Empty();
 	}
 
+	// --- Version 9 : emotions. Plus ancien : personne ne ressent rien, aucune vie n'a laisse de trace ; le cimetiere est cree. ---
+	if (Version >= SimWorldEmotion)
+	{
+		Ar << World.Moods;
+		Ar << World.LifeMarks;
+		Ar << World.Phobias;
+		Ar << World.PendingShocks;
+		Ar << World.BreakdownLog;
+		Ar << World.SeedGuilt;
+		Ar << World.HelpedToday;
+		Ar << World.Cemetery;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Moods.Empty();
+		World.LifeMarks.Empty();
+		World.Phobias.Empty();
+		World.PendingShocks.Empty();
+		World.BreakdownLog.Empty();
+		World.SeedGuilt.Empty();
+		World.HelpedToday.Empty();
+		World.Cemetery = FLocationId();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -669,6 +704,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		if (!World.Weather.IsValid()) { World.Weather = MakeShared<FSimSimpleWeather>(World.WorldSeed); }
 		RebuildLandDerived(World);
 		RebuildDailyLifeDerived(World);
+		if (World.Emotion.bEnabled && !World.Cemetery.IsValid()) { EnsureCemetery(World); }   // ancienne sauvegarde : le village se donne un cimetiere
 		if (Version < SimWorldFarm)
 		{
 			// Ancienne sauvegarde : la recolte etait quotidienne, personne n'a de reserve, d'argent ni de semences. Sans rien faire,
@@ -695,6 +731,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 				World.CatalogFingerprint, World.Catalog->Fingerprint);
 		}
 		RebuildSocialIndex(World);
+		RebuildEmotionDerived(World);                              // index des dossiers, valeurs de naissance, cellule du cimetiere
 		if (Version < SimWorldSocial)
 		{
 			// Une sauvegarde de version 0 n'a pas de menage dans sa file : on en programme un.

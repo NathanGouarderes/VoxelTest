@@ -1,6 +1,7 @@
 #include "Sim/SimUtility.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimMind.h"
+#include "Sim/SimEmotion.h"
 
 // =====================================================================
 //  Courbes et combinaison
@@ -82,7 +83,10 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	const int32 MinuteOfDay = (int32)(TimeOfDay(Now) / 60);
 	// Le soir : de 17 h a 23 h ; un peu le reste du temps (on peut boire une biere a midi).
 	const int32 Evening = (MinuteOfDay >= 17 * 60 && MinuteOfDay < 23 * 60) ? One : 200;
-	const int8* P = R.Identity.Personality;
+	// Le caractere de MAINTENANT : naissance + ce que la vie a change (phase 7). Sans marque de vie, exactement la naissance.
+	// Phase 7 : lu une fois pour toute la decision (caractere, rupture, maison effective, emotions).
+	const FEmotionView EmoView = MakeEmotionView(World, R);
+	const int8* P = EmoView.PNow;
 	const FSimMind* Mind = FindMind(World, R.Identity.Id);
 
 	const FSimLocation* Home = FindLocation(World, R.State.Home);
@@ -204,7 +208,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		FActivityOption& O = Options.AddDefaulted_GetRef();
 		O.Option = EActivityOption::Sleep;
 		O.Choice.Type = ENpcActivity::Sleep;
-		O.Choice.Location = R.State.Home;
+		O.Choice.Location = EmoView.Home;                    // chez son hote pendant une fuite courte
 		O.Choice.DurationMinutes = Rules.SleepMinutes;
 		O.Score = Combine(C, UE_ARRAY_COUNT(C));
 		O.AddTerm(EScoreTerm::Fatigue, C[0]);
@@ -214,9 +218,13 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 
 	// --- Manger : faim, et y a-t-il quelque chose de pret a la maison ? ---
 	{
-		const bool bFood = Food.Portions > 0;
+		// Pendant une fuite courte, il mange chez son hote : c'est la que l'on compte le pain.
+		const FLocationId EatHome = EmoView.Home;
+		const FSimLocation* EatAt = EatHome == R.State.Home ? nullptr : FindLocation(World, EatHome);
+		const FHomeFood EatFood = EatAt && bEconomy ? CountHomeFood(World, *EatAt) : Food;
+		const bool bFood = EatFood.Portions > 0;
 		// Disette : un seul repas, le soir. On tient un mois et demi de plus avec le meme sac.
-		const bool bWait = bEconomy && MinuteOfDay < 16 * 60 && IsRationing(World, Food);
+		const bool bWait = bEconomy && MinuteOfDay < 16 * 60 && IsRationing(World, EatFood);
 		const int32 C[] = {
 			Ramp(Hunger, World.DailyLife.HungerPerPortion - 80, 950),   // tant qu'une portion serait en partie gaspillee, on attend
 			bFood && !bWait ? One : 0,                         // sans pain : veto. Sinon il "mange du vide" en boucle
@@ -225,7 +233,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		FActivityOption& O = Options.AddDefaulted_GetRef();
 		O.Option = EActivityOption::Eat;
 		O.Choice.Type = ENpcActivity::Eat;
-		O.Choice.Location = R.State.Home;
+		O.Choice.Location = EatHome;
 		O.Choice.DurationMinutes = Rules.EatMinutes;
 		O.Score = Combine(C, UE_ARRAY_COUNT(C));
 		O.AddTerm(EScoreTerm::Hunger, C[0]);
@@ -277,6 +285,9 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		UtilApply(O, EScoreTerm::Sociability, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
 	}
 
+	// --- Phase 7 : aller sur la tombe, rester dans sa rupture ---
+	AddEmotionOptions(World, R, EmoView, Mind, Options);
+
 	// --- Ne rien faire : le plancher ---
 	{
 		FActivityOption& O = Options.AddDefaulted_GetRef();
@@ -287,9 +298,21 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		O.Score = Rules.IdleScore;
 	}
 
+	// --- Rupture : en fuite ou effondre, il ne travaille pas (ni atelier, ni champ, ni cuisine, ni course) ---
+	const EBreakdownKind Breakdown = EmoView.Breakdown;
+	if (Breakdown == EBreakdownKind::RunAway || Breakdown == EBreakdownKind::Collapse)
+	{
+		Options.RemoveAll([](const FActivityOption& O)
+		{
+			return O.Option == EActivityOption::Craft || O.Option == EActivityOption::Field || O.Option == EActivityOption::Help
+				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry;
+		});
+	}
+
 	// --- Inertie et habitude : refaire la meme chose, ou la faire a son heure, demande moins de raisons ---
 	for (FActivityOption& O : Options)
 	{
+		ApplyEmotionToOption(World, R, EmoView, O);          // emotions et phobies d'abord (sans elles : rien ne change)
 		if (O.Choice.Type == R.State.Activity.Type) { UtilApply(O, EScoreTerm::Inertia, One + Rules.InertiaBonus); }
 		const int32 Habit = HabitBonus(World, Mind, O.Choice.Type, Now);
 		if (Habit > 0) { UtilApply(O, EScoreTerm::Habit, One + Habit); }
@@ -318,7 +341,7 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 
 	// --- Hasard dirige : tirage pondere parmi les meilleures ---
 	// Tri STABLE par score decroissant : a egalite, l'ordre d'ecriture ci-dessus departage (deterministe).
-	TArray<int32, TInlineAllocator<12>> Order;
+	TArray<int32, TInlineAllocator<16>> Order;
 	for (int32 i = 0; i < Options.Num(); ++i) { Order.Add(i); }
 	Order.StableSort([&Options](int32 A, int32 B) { return Options[A].Score > Options[B].Score; });
 
@@ -352,6 +375,13 @@ FSimActivityChoice ChooseActivityByUtility(FSimWorld& World, const FNpcRecord& R
 			R.Needs[(int32)ENeed::Hunger].ValueAt(Now), R.Needs[(int32)ENeed::Fatigue].ValueAt(Now), R.Needs[(int32)ENeed::Stress].ValueAt(Now), Daylight(Now));
 		Line += FormatActivityOptions(Options, Chosen);
 		World.DecisionLog.Add(MoveTemp(Line));
+	}
+	{
+		// Il pouvait aider le voisin et ne l'a pas fait. S'il craque, ce sera a la fin de ce qu'il vient de choisir, pas au milieu du choix.
+		const FNpcId PrevHold = World.EmotionHoldNpc;
+		World.EmotionHoldNpc = R.Identity.Id;
+		EmotionAfterChoice(World, R, Options, Chosen);
+		World.EmotionHoldNpc = PrevHold;
 	}
 	return Options[Chosen].Choice;
 }

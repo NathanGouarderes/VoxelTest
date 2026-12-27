@@ -23,6 +23,8 @@ enum class EOpinionReason : uint8
 	// --- Stockees (ecrites par des evenements) ---
 	Married       = 6,   // "m'a epouse" : s'estompe avec les annees
 	LandDispute   = 7,   // "le village lui a donne la terre que je voulais" : rancune
+	Quarrel       = 8,   // phase 7 : "on s'est disputes"
+	Hosting       = 9,   // phase 7 : "il est reste chez moi et a mange mon pain"
 	Count
 };
 

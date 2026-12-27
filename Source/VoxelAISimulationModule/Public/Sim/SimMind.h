@@ -31,6 +31,7 @@ struct FSimWorld;
 enum class EActivityOption : uint8
 {
 	Craft, Field, Help, Cook, Carry, Sleep, Eat, Relax, Idle, Visit, Flee,
+	Mourn, Binge, Quarrel, RunAway, Collapse,   // phase 7
 	Count
 };
 
@@ -51,6 +52,10 @@ enum class EScoreTerm : uint8
 	Sociability, // il aime voir du monde
 	Kin,         // la famille qu'il n'a pas vue depuis longtemps
 	Danger,      // il fuit
+	Emotion,     // phase 7 : ses emotions du moment (SimEmotion.h)
+	Phobia,      // phase 7 : le lieu lui fait peur
+	Breakdown,   // phase 7 : en rupture, ou au lendemain d'une beuverie
+	Grief,       // phase 7 : le chagrin d'une mort (cimetiere)
 	Count
 };
 
@@ -62,6 +67,7 @@ enum class EProjectType : uint8
 	SaveMoney = 2,       // la bourse est vide : travailler davantage, boire moins
 	VisitFamily = 3,     // un parent ou un enfant d'une autre maison n'a pas ete vu depuis longtemps
 	Rest = 4,            // fatigue accumulee : dormir plus, travailler moins
+	VisitGrave = 5,      // phase 7 : un chagrin ne d'une mort, un jour sur trois : aller sur la tombe
 	Count
 };
 
@@ -144,15 +150,18 @@ struct FActivityOption
 	FSimActivityChoice Choice;
 	EActivityOption    Option = EActivityOption::Idle;
 	int32              Score = 0;
-	FActivityTermValue Terms[5];
+	static constexpr int32 MaxTerms = 10;      // phase 7 : 5 ne suffisaient plus (champ : 5 + emotion, phobie, inertie, habitude = 9) ; un terme perdu fausserait la fiche
+	FActivityTermValue Terms[MaxTerms];
 	int32              NumTerms = 0;
 
 	void AddTerm(EScoreTerm Term, int32 Value)
 	{
-		if (NumTerms < 5) { Terms[NumTerms].Term = Term; Terms[NumTerms].Value = (int16)FMath::Clamp(Value, -32000, 32000); ++NumTerms; }
+		if (!ensureMsgf(NumTerms < MaxTerms, TEXT("Option %d : plus de %d termes, le terme %d n'apparaitra pas dans la fiche"), (int32)Option, MaxTerms, (int32)Term)) { return; }
+		Terms[NumTerms].Term = Term; Terms[NumTerms].Value = (int16)FMath::Clamp(Value, -32000, 32000); ++NumTerms;
 	}
 };
-using FActivityOptions = TArray<FActivityOption, TInlineAllocator<12>>;
+// 16 sur la pile : l'enum compte 16 options, un choix ne fait aucune allocation.
+using FActivityOptions = TArray<FActivityOption, TInlineAllocator<16>>;
 
 // ---------- Les options (SimUtility.cpp) ----------
 /** Toutes les options d'activite de ce PNJ maintenant, avec leur score et leurs termes. Ne change rien au monde. */
