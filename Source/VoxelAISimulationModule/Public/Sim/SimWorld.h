@@ -16,6 +16,7 @@
 #include "Sim/SimBelief.h"
 #include "Sim/SimMind.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimBond.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -51,6 +52,7 @@ struct FSimWorldConfig
 	FBeliefRules       Belief;
 	FMindRules         Mind;
 	FEmotionRules      Emotion;
+	FBondRules         Bond;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -73,6 +75,7 @@ struct FSimWorld
 	FBeliefRules         Belief;
 	FMindRules           Mind;
 	FEmotionRules        Emotion;
+	FBondRules           Bond;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -117,6 +120,8 @@ struct FSimWorld
 	TArray<FSimSeedGuilt>        SeedGuilt;         // phase 7 : foyers qui ont entame leurs semences cette saison, tries par maison
 	TArray<FLocationId>          HelpedToday;       // phase 7 : foyers deja reconnaissants aujourd'hui, tries
 	FLocationId                  Cemetery;          // phase 7 : le cimetiere (invalide si la phase est coupee)
+	TArray<FSimEncounterCount>   EncountersToday;   // phase 8 : rencontres programmees aujourd'hui, triees par PNJ
+	TArray<uint64>               PairsMetToday;     // phase 8 : paires deja programmees aujourd'hui (cle du plus petit Id d'abord), triees
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -136,6 +141,13 @@ struct FSimWorld
 	TArray<int32>                MarksOfIndex;      // phase 7 : derive, idem pour LifeMarks (une decision les lit sans recherche)
 	TArray<uint32>               BirthValues;       // phase 7 : valeurs de naissance, 4 x 8 bits, PARALLELE a Population
 	TArray<int32>                ParcelByLocation;  // position d'un lieu (maison OU champ) -> position dans Parcels, INDEX_NONE sinon
+	TArray<TArray<FSimLinkRef>>  LinksOfIndex;      // phase 8 : PARALLELE a Population : ses liens (SharedTime) dans Opinions
+	TArray<FSimCloseLinks>       CloseOfIndex;      // phase 8 : PARALLELE a Population : ses 4 liens les plus forts
+	TArray<FSimTime>             RelaxUntil;        // phase 8 : PARALLELE a Population : fin de sa soiree a la taverne (verifiee a la lecture)
+	FSimTime                     RelaxMaxEnd = 0;   // phase 8 : la plus tardive de ces fins : avant, personne n'est a la taverne (filtre rapide)
+	TArray<TArray<FSimOccupant>> OccupantsOfLocation; // phase 8 : PARALLELE a Locations : qui y fait une activite partagee, trie par Id (nettoye a la lecture)
+	TArray<TArray<int32>>        NeighboursOfLocation; // phase 8 : PARALLELE a Locations : les 6 maisons les plus proches d'une maison
+	int32                        NeighboursBuiltFor = -1; // phase 8 : nombre de lieux quand les voisins ont ete calcules
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
@@ -146,6 +158,9 @@ struct FSimWorld
 	TArray<FString>              DecisionLog;       // phase B : pourquoi tel choix (scores), pour le debug
 	FNpcId                       EmotionHoldNpc;    // phase 7 : celui dont on est en train de finir ou choisir l'activite (rupture differee)
 	int32                        LastErrandAlmsKg = 0;   // phase 7 : l'aumone recue par la derniere course (lue tout de suite apres)
+	int64                        EncountersScheduled = 0;   // phase 8 : statistiques du banc
+	int64                        EncountersMet = 0;
+	int64                        NeighbourGreetings = 0;
 
 	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
 	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;

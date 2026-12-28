@@ -5,6 +5,7 @@
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimNpcSheet.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimBond.h"
 #include "Sim/SimCalendar.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -98,6 +99,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("learn="), Learn);                                   // 0 : personne n'apprend rien (mesurer ce que coute l'apprentissage)
 	Config.Belief.bLearn = Learn != 0;
 	Config.Emotion.bEnabled = !FParse::Param(*Params, TEXT("noemotion"));          // -noemotion : la phase 7 coupee (doit refaire la phase 6)
+	Config.Bond.bEnabled = !FParse::Param(*Params, TEXT("nobond"));                // -nobond : la phase 8A coupee (doit refaire la phase 7)
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -203,6 +205,15 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		{
 			const FNpcRecord* R = World.FindNpc(M.Npc);
 			if (R && EmotionLevel(World, *R, EEmotion::Grief) > 0) { UE_LOG(LogSimBench, Display, TEXT("Un deuil :\n%s"), *FormatEmotionSheet(World, M.Npc)); break; }
+		}
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeBonds(World));
+		// Phase 8 : un adulte qui a des amis, et ses liens.
+		for (const FNpcRecord& R : World.Population)
+		{
+			TArray<FNpcId> Friends;
+			if (!IsSimulatedNpc(R)) { continue; }
+			FriendsOf(World, R.Identity.Id, Friends);
+			if (Friends.Num() >= 2) { UE_LOG(LogSimBench, Display, TEXT("Un ami de %d personnes (%u) :\n%s"), Friends.Num(), R.Identity.Id.Value, *FormatBondSheet(World, R.Identity.Id)); break; }
 		}
 		UE_LOG(LogSimBench, Display, TEXT("Fiche d'un PNJ :\n%s"), *BuildNpcSheet(World, FindSheetSubject(World)));
 	}

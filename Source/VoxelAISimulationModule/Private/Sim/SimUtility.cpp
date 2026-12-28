@@ -2,6 +2,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimMind.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimBond.h"
 
 // =====================================================================
 //  Courbes et combinaison
@@ -157,6 +158,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 			UtilApply(O, EScoreTerm::Interest, UtilInterest(R, EInterest::Nature));
 			UtilApply(O, EScoreTerm::Urgency, 600 + Task.Urgency * 6 / 10);
 			UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::ReserveGrain, +1) * UtilProject(World, Mind, EProjectType::Rest, -1) / One);
+			if (Task.bHelp) { UtilApply(O, EScoreTerm::Bond, BondHelpPerMille(World, R, Task.Owner)); }   // phase 8 : on aide plus volontiers un proche
 		}
 	}
 
@@ -262,6 +264,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		UtilApply(O, EScoreTerm::Sociability, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
 		UtilApply(O, EScoreTerm::Interest, UtilInterest(R, EInterest::Festivity));
 		UtilApply(O, EScoreTerm::Project, UtilProject(World, Mind, EProjectType::SaveMoney, -1));   // la biere coute
+		UtilApply(O, EScoreTerm::Bond, BondRelaxPerMille(World, R));   // phase 8 : des proches y sont deja
 	}
 
 	// --- Rendre visite a la famille : le temps libre d'un sociable. Seulement si le projet est actif ---

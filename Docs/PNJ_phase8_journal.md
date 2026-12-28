@@ -1,0 +1,144 @@
+# Phase 8 — journal (partie 8A, noyau seulement)
+
+Session autonome de nuit (28/12). Personne ne pouvait répondre aux questions : chaque choix est écrit ici, et tout ce qui
+n'a pas été fait est listé en bas. **Seule une partie de 8A est faite : les rencontres, le temps partagé et l'amitié.**
+Le couple (section 6), les services (5.4), les demandes d'aide, les croisements en chemin (4.3), les repas en famille,
+et toutes les parties 8B, 8C et 8D restent à faire.
+
+## Où
+
+- Code compilé dans la copie isolée `C:\Users\natha\ClaudeBuild\wt` (l'ancienne, dans `AppData\Local\Temp`, a été vidée
+  par Windows pendant la phase 7). Copié dans le projet au moment du commit.
+- Nouveaux fichiers : `Public/Sim/SimBond.h`, `Private/Sim/SimBond.cpp`, `Private/Test/SimBondTest.cpp`.
+
+## Valeurs des enums avant la phase 8 (section 2, point 3)
+
+| Enum | Dernière valeur avant | Ajout de la phase 8A |
+|---|---|---|
+| `ENpcActivity` | `Collapse = 13` | aucun |
+| `ESimEventType` | `Shock = 6` | `Encounter = 7` (comme le document) |
+| `EChronicleType` | `LandCleared = 7` | aucun |
+| `EOpinionReason` | `Hosting = 9` (la phase 7 a pris 8 et 9) | `SharedTime = 10` (le document disait 8 : pris le suivant libre) |
+| `EMemoryRelation` | `Child = 3` | aucun |
+| `EActivityOption` | `Collapse` (sans numéro écrit) | aucun |
+| `EScoreTerm` | `Grief` | `Bond` |
+| `EFeelingCause` | `Contagion = 25`, `Command = 26` | aucun |
+| `ESeedDomain` | `Emotion = 19` | `Bond = 20` |
+| Version de sauvegarde | `SimWorldEmotion = 9` | `SimWorldBond = 10` |
+
+Aucune raison d'opinion calculée n'est ajoutée (`Helped` et `Reputation` n'existent pas encore) : le piège
+« `IsComputedReason` » n'a pas lieu d'être. Vérifié : aucune comparaison numérique sur `EOpinionReason` dans le code.
+
+`MaxTerms` d'une option valait déjà 10 depuis la phase 7 (le document parlait de 7 à porter à 8). L'option « aider au
+champ » a au plus 10 termes avec `Bond` : l'`ensure` tient.
+
+## Ce qui est fait
+
+1. **`Encounter`** : un seul évènement de rencontre, programmé au départ d'une activité partagée (taverne, visite,
+   travail à l'atelier ou au champ). Il lit les occupants du lieu (`OccupantsOfLocation`, dérivé, trié par Id), au plus 8
+   à partir d'une position tirée à clé, en tire au plus 2 (poids `1000 + 10 x lien`), et programme la rencontre à
+   `max(arrivées) + 10 min` si les deux restent encore 10 minutes. À l'arrivée de l'évènement, tout est revérifié.
+2. **Plafonds** : 3 rencontres programmées par personne et par jour, une par paire et par jour. Ces compteurs sont
+   **sauvegardés** (version 10) : sans eux, un chargement en milieu de journée changerait la suite.
+3. **Voisins** : `NeighboursOfLocation`, les 6 maisons les plus proches, calculées par une grille de 64 m. Chaque nuit,
+   chaque foyer salue un voisin (`(Jour + IdMaison) % 6`), un adulte de chaque côté, tiré à clé.
+4. **`MergeOpinion`** : une ligne par paire et par raison, valeur arrondie au plus proche (`(Base x Reste + Durée/2) / Durée`),
+   bornée à ±30, repart de maintenant, s'efface en 2 ans. `ValueAt` n'est pas modifiée. Gains : visite +3, taverne +2,
+   champ +2, atelier +1, voisin salué +1 ; divisés par deux si l'opinion mutuelle hors temps partagé est négative.
+5. **16 liens au plus** par personne ; le plus faible sort, à égalité le plus grand Id. La ligne sortie est marquée
+   (valeur 0, expirée) et le ménage annuel l'enlève : aucune position d'opinion ne bouge entre deux ménages.
+6. **Amitié déduite** : `FriendCandidates`, `AreFriends`, `FriendsOf`, `MaxFriendsFor` (la formule du document, testée sur
+   toute la table). Les candidats sont lus dans ses liens de fréquentation (voir les choix).
+7. **Amorçage** au passage histoire → présent : chaque adulte reçoit 2 ou 3 liens (+10 dans les deux sens) parmi les
+   adultes de ses 6 maisons voisines et ses collègues d'atelier, par tirage à clé. En régime histoire, rien ne change.
+8. **`EScoreTerm::Bond`** : taverne `+100 ‰` par proche déjà là (au plus `+300 ‰`) ; aider au champ d'un foyer
+   `x (1000 + 8 x lien)`, borné à 300…1800 ‰.
+9. **Interrupteur** `FBondRules::bEnabled` (banc : `-nobond`).
+10. **Banc** : résumé des liens (adultes liés, amitiés, répartition du nombre maximal d'amis et des amis réels, rencontres,
+    octets), et la fiche des liens d'un adulte qui a au moins deux amis.
+
+## Choix faits sans pouvoir demander
+
+- **Les occupants d'un lieu sont nettoyés à la lecture**, pas à chaque fin d'activité : on n'inscrit qu'au départ, et
+  avant de lire on retire ceux qui n'y sont plus. Le résultat est exactement l'ensemble de ceux qui y sont, que le monde
+  ait été chargé entre-temps ou non (testé : même empreinte deux mois après un chargement en pleine soirée).
+- **Le poids d'un occupant et le terme `Bond` lisent le temps partagé, pas l'opinion entière.** `GetOpinion` recalcule
+  toutes les raisons (famille, caractères) : l'appeler pour chaque occupant et chaque décision coûtait trop cher
+  (75 millions de décisions en 20 ans). Un « proche » à la taverne = un lien d'au moins 15. Pour l'aide au champ, c'est le
+  plus fort lien avec quelqu'un du foyer aidé (la famille a déjà ses propres raisons d'aider, phase 6).
+- **À la taverne, seuls ses 4 liens les plus forts comptent** (`CloseOfIndex`, tableau contigu parallèle à la population,
+  classé par la valeur stockée à la dernière rencontre puis par Id : identique après un chargement). Le bonus étant borné
+  à +300 ‰ (trois proches), lire les 16 liens à chaque décision coûtait 3 % de temps pour presque rien.
+- **Cuisiner chez soi n'inscrit personne comme occupant** : on n'y croise que les siens, exclus des rencontres.
+- **`GetOpinion` ne fait plus d'allocation** (`GetOpinionExcept`, mêmes lignes, même somme, même borne). Elle était
+  appelée des millions de fois (phases 6 et 7 comprises). Résultat inchangé : vérifié par les bancs `-nobond`, identiques
+  ligne à ligne à la phase 7.
+- **Les amis sont cherchés parmi ses liens de fréquentation.** Sans temps partagé, l'opinion d'un non-parent reste sous
+  40 (compatibilité ±20, plus les rares raisons stockées) : rien n'est perdu, et l'on évite de comparer tout le village.
+- **Les champs ne comptent pas comme collègues pour l'amorçage** (on y travaille en famille) ; les voisins suffisent.
+- **Une ancienne sauvegarde (version 9) ne reçoit pas de liens de départ** : l'amorçage n'a lieu qu'au passage
+  histoire → présent. Les rencontres commencent simplement à partir du chargement.
+- **Les tests de la phase 7 tournent sans la phase 8** (`Config.Bond.bEnabled = false` dans leur monde) : ils mesurent
+  des choix précis (le mari qui travaille, le deuil) que les rencontres déplaceraient. Le test de lecture d'une sauvegarde
+  de version 8 retire maintenant 40 octets (32 de la phase 7, 8 de la phase 8).
+
+## Mesures
+
+**OffIsPhase7** : 9 bancs de 20 ans avec `-nobond` : tableau annuel identique ligne à ligne à `r7` sur les 9
+(vérifié deux fois, avant et après la réécriture de `GetOpinion`).
+
+**Tests** : `VoxelSim` 85 sur 85 (80 d'avant + 5 nouveaux `VoxelSim.Bond.*`).
+
+**Bancs `r8b` (8A active)** :
+
+| Banc | Population finale (r7 → r8) | Morts de faim (r7 → r8) |
+|---|---|---|
+| none1 | 598 → 563 | 108 → 143 |
+| none2 | 697 → 697 | 0 → 0 |
+| none3 | 683 → 684 | 1 → 0 |
+| none4 | 662 → 662 | 0 → 0 |
+| none5 | 684 → 684 | 0 → 0 |
+| plain1 | 411 → 427 | 293 → 276 |
+| plain2 | 606 → 591 | 91 → 105 |
+| plain3 | 684 → 683 | 0 → 1 |
+| slope1 | 707 → 707 | 0 → 0 |
+| **Total** | 5 732 → 5 698 (−0,6 %, limite ±20 %) | **493 → 525 (+6,5 %, limite +10 %)** |
+
+Les famines (none1, plain1, plain2) sont chaotiques : une première version du code (sans les 4 proches ni l'exclusion de la
+cuisine) donnait 358 morts au total. Le nombre change d'une version à l'autre sans tendance nette.
+
+**Liens et amitiés après 20 ans** (none1 / plain1 / none2) :
+- tous les adultes ont 16 liens (le plafond est atteint en moins de deux ans) ;
+- amitiés : 46 / 46 / 71 paires ; adultes avec au moins un ami : 76 sur 414, 64 sur 315, 99 sur 530 (environ 18 %) ;
+- nombre maximal d'amis selon la sociabilité (none2) : 3 → 3 personnes, 4 → 16, 5 → 434, 6 → 55, 7 → 18, 8 → 1, 9 → 3,
+  10 → 0. Le carré rend bien 9 et 10 rares ;
+- amis réels (none2) : 0 → 431, 1 → 71, 2 → 19, 3 → 4, 4 → 4, 5 → 1.
+- **Les amitiés sont plus rares que le « 5 d'habitude » du document** : il manque la troisième source d'opinion, les
+  services rendus (5.4), pas encore écrits. Avec temps partagé (≤ 30) et caractère (≤ 20), il faut deux caractères très
+  proches et une fréquentation constante pour atteindre 40 des deux côtés.
+
+**Rencontres** : environ 2 millions en 20 ans par village (≈ 280 par jour pour 550 à 700 habitants), et 100 voisins salués
+par jour ; presque toutes les rencontres programmées ont lieu (2 seulement annulées sur 2,2 millions dans none2).
+
+**Mémoire (village none1, fin)** : 6 624 liens de 32 octets = 212 Ko (512 octets par adulte, comme prévu par le tableau
+de la section 3). Index dérivés (liens, occupants, voisins, fins de soirée) : 160 Ko, soit 385 octets par adulte ; avec les 4 proches
+(32 octets par habitant, morts compris), environ 425 octets par adulte. Ce sont des tableaux reconstruits au chargement,
+pas sauvegardés ; leur plus gros poste est la capacité des petits tableaux de liens (16 + 8 x 16 octets par adulte). Sauvegardé en plus : les compteurs du jour (quelques Ko).
+
+**Temps de calcul** (20 ans, graine 1, en série, même binaire avec et sans `-nobond`) : sans 92,6 / 87,6 / 86,5 s ;
+avec 94,9 / 95,3 / 94,6 s. Médianes 87,6 → 94,9 s : **+8,3 %** par rapport au même binaire sans la 8A. Par rapport au
+binaire de la phase 7 (`r7`, médiane 92,1 s mesurée plus tôt dans la nuit, avec l'ancien `GetOpinion`), l'écart est
+d'environ +3 % : le gain de `GetOpinionExcept` paie une partie du coût. Le document proposait 4 % pour la 8A, dans un
+total de +15 % pour 8A, 8B et 8C. Le reste du coût : la mise à jour des occupants à chaque départ d'activité, le terme de
+la taverne à chaque décision (75 millions en 20 ans), les 2 millions d'évènements de rencontre.
+
+## Pas fait (à reprendre)
+
+- 4.3 croisements en chemin (`TripsByCell`) ; 4.4 repas en famille.
+- 5.4 services (`FSimService`, `Helped`), `MemoryCapacity` 30 ; 5.5 demandes d'aide communes, `RefusedHelp`.
+- Section 6 entière : attirance, fréquentation, accord des familles, dot, dispute, séparation, remariage.
+- Raisons d'opinion 11 à 15 du document (`RefusedHelp`, `Defiance`, `Inheritance`, `Separation`, `FamilyAlliance`).
+- `TrimFactsForDistance` (8C) ; parties 8B, 8C, 8D. **Aucun modèle de langage n'a été téléchargé** (8D exige l'accord
+  de l'utilisateur).
+- Mesure de `sizeof(FMemoryEntry)` et proposition d'une version compacte (section 3) : non faite.
+- Aucun essai en jeu (PIE) ni en réseau.

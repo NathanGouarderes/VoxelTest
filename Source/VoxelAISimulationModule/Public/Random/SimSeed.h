@@ -56,6 +56,7 @@ enum class ESeedDomain : uint64
 	Rumor = 17,              // avec qui l'on parle a la taverne, ce que l'on retient d'un voisin
 	Values = 18,             // phase 7 : valeurs de naissance (honneur, foi, famille, argent), par habitant
 	Emotion = 19,            // phase 7 : hasard des emotions (duree d'une fuite...), par personne et par date
+	Bond = 20,               // phase 8 : rencontres, voisins salues, liens de depart
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

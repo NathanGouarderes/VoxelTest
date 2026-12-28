@@ -25,6 +25,7 @@ enum class EOpinionReason : uint8
 	LandDispute   = 7,   // "le village lui a donne la terre que je voulais" : rancune
 	Quarrel       = 8,   // phase 7 : "on s'est disputes"
 	Hosting       = 9,   // phase 7 : "il est reste chez moi et a mange mon pain"
+	SharedTime    = 10,  // phase 8 : le temps passe ensemble, FUSIONNE en une ligne par paire (MergeOpinion, SimBond.h)
 	Count
 };
 
@@ -118,6 +119,8 @@ inline uint64 MakeOpinionPairKey(FNpcId Holder, FNpcId Target)
 // ---------- Opinions ----------
 VOXELAISIMULATIONMODULE_API void  AddOpinion(FSimWorld& World, FNpcId Holder, FNpcId Target,
 	EOpinionReason Reason, int32 BaseValue, FSimTime Duration);
+// L'opinion sans une raison (Count : toutes, comme GetOpinion), bornee a +-100. Sans allocation.
+VOXELAISIMULATIONMODULE_API int32 GetOpinionExcept(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now, EOpinionReason Skip);
 VOXELAISIMULATIONMODULE_API int32 GetOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now);
 VOXELAISIMULATIONMODULE_API TArray<FOpinionLine> ExplainOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now);
 VOXELAISIMULATIONMODULE_API FString FormatOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now);

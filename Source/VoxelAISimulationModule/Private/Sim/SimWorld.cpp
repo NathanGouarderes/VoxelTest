@@ -2,6 +2,7 @@
 #include "Sim/SimSocial.h"
 #include "Sim/SimPlaces.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimBond.h"
 #include "Random/SimSeed.h"
 #include "Sim/SimArchive.h"
 #include "Serialization/CustomVersion.h"
@@ -31,6 +32,7 @@ namespace
 		SimWorldBelief = 7,                                   // + croyances des foyers sur la terre, clients de la taverne
 		SimWorldMind = 8,                                     // + habitudes et projets (esprits), travaux laisses en plan
 		SimWorldEmotion = 9,                                  // + emotions, marques de vie, phobies, ruptures, cimetiere
+		SimWorldBond = 10,                                    // + rencontres du jour (plafond par personne, paires deja vues)
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -386,6 +388,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Belief = Config.Belief;
 	World.Mind = Config.Mind;
 	World.Emotion = Config.Emotion;
+	World.Bond = Config.Bond;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -416,6 +419,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	}
 	World.InitialMoneyTotal = TotalMoney(World);                   // reference de l'invariant "argent constant", bourses comprises
 	RebuildEmotionDerived(World);                                  // valeurs de naissance de tout le village
+	RebuildBondDerived(World);                                     // phase 8 : voisins (aucun lien encore : l'histoire n'en cree pas)
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
 	// jamais a un parcours : son ordre n'influence donc aucune decision.
@@ -483,6 +487,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::ActivityEnd:     ExecuteActivityEnd(World, Event, Rng);     break;
 		case ESimEventType::VillageDay:      ExecuteVillageDay(World);                  break;
 		case ESimEventType::Shock:           ExecuteShock(World);                       break;
+		case ESimEventType::Encounter:       ExecuteEncounter(World, Event);            break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -680,6 +685,18 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Cemetery = FLocationId();
 	}
 
+	// --- Version 10 : rencontres du jour. Plus ancien : personne n'a encore rencontre personne aujourd'hui. ---
+	if (Version >= SimWorldBond)
+	{
+		Ar << World.EncountersToday;
+		Ar << World.PairsMetToday;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.EncountersToday.Empty();
+		World.PairsMetToday.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -732,6 +749,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		}
 		RebuildSocialIndex(World);
 		RebuildEmotionDerived(World);                              // index des dossiers, valeurs de naissance, cellule du cimetiere
+		RebuildBondDerived(World);                                 // phase 8 : liens, occupants des lieux, voisins
 		if (Version < SimWorldSocial)
 		{
 			// Une sauvegarde de version 0 n'a pas de menage dans sa file : on en programme un.

@@ -230,6 +230,7 @@ struct FFarmTask
 	int32        Minutes = 0;
 	int32        Urgency = 0;            // 0 a 1000 : part du temps restant que ce travail va manger
 	bool         bHelp = false;          // chez un autre foyer
+	FLocationId  Owner;                  // phase 8 : la maison du foyer a qui est le champ
 };
 
 // ---------- Les champs ----------

@@ -2,6 +2,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimArchive.h"
 #include "Npc/NpcRecord.h"
+#include "Sim/SimBond.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimSocial, Log, All);
 
@@ -69,12 +70,14 @@ namespace
 		case EOpinionReason::LandDispute:   return TEXT("LandDispute");
 		case EOpinionReason::Quarrel:       return TEXT("Quarrel");
 		case EOpinionReason::Hosting:       return TEXT("Hosting");
+		case EOpinionReason::SharedTime:    return TEXT("SharedTime");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");
 	}
 
-	void AddComputedLine(TArray<FOpinionLine>& Out, EOpinionReason Reason, int32 Value)
+	template <typename TAlloc>
+	void AddComputedLine(TArray<FOpinionLine, TAlloc>& Out, EOpinionReason Reason, int32 Value)
 	{
 		FOpinionLine Line;
 		Line.Reason = Reason;
@@ -83,7 +86,8 @@ namespace
 	}
 
 	// Les raisons CALCULEES de l'opinion de A sur B, dans un ordre FIXE.
-	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, TArray<FOpinionLine>& Out)
+	template <typename TAlloc>
+	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, TArray<FOpinionLine, TAlloc>& Out)
 	{
 		const FNpcRecord* RecordA = World.FindNpc(A);
 		const FNpcRecord* RecordB = World.FindNpc(B);
@@ -234,14 +238,29 @@ TArray<FOpinionLine> ExplainOpinion(const FSimWorld& World, FNpcId Holder, FNpcI
 	return Lines;
 }
 
-int32 GetOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now)
+int32 GetOpinionExcept(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now, EOpinionReason Skip)
 {
+	// Les memes lignes qu'ExplainOpinion, sans allocation (appele des millions de fois) ; Skip = Count : toutes.
+	TArray<FOpinionLine, TInlineAllocator<16>> Lines;
+	ComputeOpinionLines(World, Holder, Target, Lines);
 	int32 Total = 0;
-	for (const FOpinionLine& Line : ExplainOpinion(World, Holder, Target, Now))   // UNE seule source de verite
+	for (const FOpinionLine& Line : Lines) { Total += Line.Reason != Skip ? Line.Value : 0; }
+	if (const TArray<int32>* Positions = World.OpinionsByPair.Find(MakeOpinionPairKey(Holder, Target)))
 	{
-		Total += Line.Value;
+		for (const int32 Position : *Positions)
+		{
+			if (!World.Opinions.IsValidIndex(Position)) { continue; }
+			const FOpinionModifier& Modifier = World.Opinions[Position];
+			if (Modifier.Reason == Skip || Modifier.IsExpired(Now)) { continue; }
+			Total += Modifier.ValueAt(Now);
+		}
 	}
 	return FMath::Clamp(Total, -100, 100);
+}
+
+int32 GetOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now)
+{
+	return GetOpinionExcept(World, Holder, Target, Now, EOpinionReason::Count);   // meme somme qu'ExplainOpinion, bornee
 }
 
 FString FormatOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now)
@@ -448,6 +467,7 @@ void CompactSocial(FSimWorld& World)
 		});
 
 	RebuildSocialIndex(World);                                  // les positions ont change : index a refaire
+	RebuildBondLinks(World);                                    // phase 8 : les liens pointent aussi dans Opinions
 }
 
 // =====================================================================

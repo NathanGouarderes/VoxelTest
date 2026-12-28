@@ -1,5 +1,6 @@
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimBond.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimMind.h"
@@ -127,6 +128,7 @@ namespace
 		}
 
 		A.EndEventSeq = ScheduleEvent(W, A.End, ESimEventType::ActivityEnd, R.Identity.Id);
+		BondOnActivityStart(W, R);                             // phase 8 : qui est deja la (rencontres)
 		++W.DailyActions[(int32)A.Type];
 		DLLog(W, ESimLogKind::Start, R, 0);
 		NoteActivityStart(W, R.Identity.Id, A.Type);           // l'habitude de son heure (SimMind.h)
@@ -602,6 +604,7 @@ void EnableDailyLife(FSimWorld& World)
 		ScheduleEvent(World, NextTimeOfDay(World.Now, 3 * SimTime::Hour), ESimEventType::VillageDay, FNpcId());
 	}
 	World.bDailyLifeEnabled = true;
+	BondOnDailyLifeEnabled(World);                             // phase 8 : liens de depart, AVANT les premieres activites
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
 	for (int32 i = 0; i < World.Population.Num(); ++i)
 	{

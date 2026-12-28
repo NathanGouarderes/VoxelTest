@@ -1,6 +1,7 @@
 #include "Sim/SimFarm.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimTenure.h"
+#include "Sim/SimBond.h"
 #include "Sim/SimArchive.h"
 #include "Sim/SimCalendar.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -244,6 +245,7 @@ namespace
 			Best.Minutes = FMath::Clamp(Left, 60, Session);
 			Best.Urgency = Urgency;
 			Best.bHelp = !bOwner;
+			Best.Owner = P.Home;
 		};
 
 		if (P.PrepMinutesLeft > 0)
@@ -669,6 +671,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_VillageDay);
 	const FFarmRules& Rules = World.Farm;
 	const FSimDate Date = SimCalendar::ToDate(World.Now);
+	BondVillageDay(World);                                     // phase 8 : compteurs de rencontres du jour, voisins salues
 	CountMouths(World);
 	ExpirePausedWork(World);                                   // un travail laisse en plan trop longtemps est abandonne
 	CompactMoods(World);                                       // phase 7 : les dossiers d'humeur vides s'en vont

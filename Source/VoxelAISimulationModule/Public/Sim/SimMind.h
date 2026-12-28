@@ -56,6 +56,7 @@ enum class EScoreTerm : uint8
 	Phobia,      // phase 7 : le lieu lui fait peur
 	Breakdown,   // phase 7 : en rupture, ou au lendemain d'une beuverie
 	Grief,       // phase 7 : le chagrin d'une mort (cimetiere)
+	Bond,        // phase 8 : des proches a la taverne, un ami dont on aide le champ
 	Count
 };
 
