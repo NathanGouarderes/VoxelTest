@@ -701,7 +701,9 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 		// En chemin tous les deux : encore pres l'un de l'autre ? (une interruption a pu les envoyer ailleurs)
 		const FIntPoint D = NpcPositionMeters(World, *A, World.Now) - NpcPositionMeters(World, *B, World.Now);
 		if (FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)) > 2 * World.Bond.TripCellMeters) { return; }
+		if (HealthAvoids(World, Event.Primary, Event.Secondary)) { return; }
 		BondMeet(World, Event.Primary, Event.Secondary, World.Bond.GainCrossing);
+		HealthOnEncounter(World, Event.Primary, Event.Secondary);
 		++World.EncountersMet;
 		++World.CrossingsMet;
 		return;
@@ -710,7 +712,9 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 	if (!BondIsThere(*A, Where, World.Now) || !BondIsThere(*B, Where, World.Now)) { return; }
 	if (A->State.Activity.Arrive > World.Now || B->State.Activity.Arrive > World.Now) { return; }
 	const int32 Gain = BondGain(World, A->State.Activity.Type, B->State.Activity.Type, Where);
+	if (HealthAvoids(World, Event.Primary, Event.Secondary)) { return; }   // phase 8 : on evite celui que l'on voit malade
 	BondMeet(World, Event.Primary, Event.Secondary, Gain);
+	HealthOnEncounter(World, Event.Primary, Event.Secondary);
 	++World.EncountersMet;
 }
 

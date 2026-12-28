@@ -31,6 +31,7 @@ enum class EOpinionReason : uint8
 	Defiance      = 13,  // phase 8 : "il s'est marie contre mon avis"
 	Separation    = 14,  // phase 8 : "il a quitte la maison"
 	FamilyAlliance = 15, // phase 8 : nos familles sont liees par un mariage
+	Inheritance   = 16,  // phase 8 : "il a eu ma part"
 	Count
 };
 

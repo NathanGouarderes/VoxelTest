@@ -14,6 +14,7 @@ enum class ESimEventType : uint8
 	VillageDay  = 5,       // chaque nuit a 3 h : meteo, champs, greniers, gages. Aucun personnage.
 	Shock       = 6,       // phase 7 : emotions d'un trou de joueur, distribuees par paquets (World.PendingShocks). Aucun personnage.
 	Encounter   = 7,       // phase 8 : Primary et Secondary se rencontrent pendant leur activite (SimBond.h)
+	IllnessEnd  = 8,       // phase 8 : la maladie de Primary finit (guerison ou mort). Relit l'etat : perime si elle a change.
 	Count
 };
 
@@ -47,6 +48,8 @@ enum class EChronicleType : uint8
 	LandArbitration = 6,   // A = celui a qui le village la donne, B = le deboute
 	LandCleared     = 7,   // A = chef du foyer qui a fini de defricher ou de batir ses terrasses
 	Annulment       = 8,   // phase 8 : A = celui qui etait parti, B = celui qui restait ; leur mariage n'existe plus
+	Illness         = 9,   // phase 8 : A = mort de maladie
+	Childbirth      = 10,  // phase 8 : A = morte en couches, ou nouveau-ne mort dans ses 28 premiers jours
 	Count
 };
 

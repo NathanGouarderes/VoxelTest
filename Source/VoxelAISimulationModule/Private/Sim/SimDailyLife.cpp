@@ -36,6 +36,8 @@ namespace
 		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
 		case ENpcActivity::Flee:  return Rules.RatesWork;      // courir se mettre a l'abri
 		case ENpcActivity::Mourn: return Rules.RatesRelax;     // phase 7 : un moment au cimetiere
+		case ENpcActivity::Play:  return Rules.RatesRelax;     // phase 8
+		case ENpcActivity::Care:  return Rules.RatesWork;      // veiller fatigue
 		case ENpcActivity::Binge: return Rules.RatesRelax;     // boire jusqu'a ne plus savoir
 		case ENpcActivity::Quarrel: return Rules.RatesWork;    // une heure de cris use comme un travail
 		default:                  return Rules.RatesIdle;
@@ -129,6 +131,7 @@ namespace
 
 		A.EndEventSeq = ScheduleEvent(W, A.End, ESimEventType::ActivityEnd, R.Identity.Id);
 		BondOnActivityStart(W, R);                             // phase 8 : qui est deja la (rencontres)
+		if (A.Type == ENpcActivity::Care) { HealthCareStart(W, R.Identity.Id, A.Location); }
 		++W.DailyActions[(int32)A.Type];
 		DLLog(W, ESimLogKind::Start, R, 0);
 		NoteActivityStart(W, R.Identity.Id, A.Type);           // l'habitude de son heure (SimMind.h)
@@ -388,7 +391,8 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			{
 				// La terre : le resultat depend de la sole, des outils et de la date (SimFarm.h), pas du catalogue.
 				// Le lendemain d'une beuverie, les minutes comptent moitie (phase 7).
-				const int32 Minutes = EmotionWorkMinutes(World, *R, A.Start, (int32)((A.End - A.Arrive) / DLMinute));
+				int32 Minutes = EmotionWorkMinutes(World, *R, A.Start, (int32)((A.End - A.Arrive) / DLMinute));
+				Minutes = (int32)((int64)Minutes * FamilyWorkPerMille(World, *R) / 1000);   // phase 8 : age, garde des petits, maladie
 				const FSimParcel* Field = FindParcel(World, A.Location);
 				const FLocationId FieldHome = Field ? Field->Home : FLocationId();
 				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, Minutes) ? 1 : 0;
@@ -454,6 +458,16 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		Detail = ExecuteErrand(World, A.Via, A.Location);      // grammes deplaces ; 0 = le marche n'a pas pu se faire
 		if (World.LastErrandAlmsKg > 0) { EmotionAlms(World, Event.Primary); }   // il est revenu avec l'aumone
 		World.LastErrandAlmsKg = 0;
+		break;
+
+	case ENpcActivity::Care:
+		Detail = HealthCareEnd(World, Event.Primary, FinishedAt) ? 1 : 0;
+		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::Play:
+		FamilyPlayEnd(World, Event.Primary, FinishedAt);
+		R = World.FindNpc(Event.Primary);
 		break;
 
 	case ENpcActivity::Visit:
@@ -546,7 +560,7 @@ void InterruptActivity(FSimWorld& World, FNpcId Id)
 		{
 			// Le champ : la part deja faite est comptee, comme une seance plus courte.
 			const int32 Done = bArrived ? (int32)((World.Now - A.Arrive) / DLMinute) : 0;
-			if (Done > 0) { ApplyFarmWork(World, *R, A.RecipeIndex, Done); }
+			if (Done > 0) { ApplyFarmWork(World, *R, A.RecipeIndex, (int32)((int64)Done * FamilyWorkPerMille(World, *R) / 1000)); }   // le meme rendement qu'une seance finie
 		}
 		else
 		{
@@ -619,6 +633,7 @@ void EnableDailyLife(FSimWorld& World)
 	World.bDailyLifeEnabled = true;
 	BondOnDailyLifeEnabled(World);                             // phase 8 : liens de depart, AVANT les premieres activites
 	CoupleOnDailyLifeEnabled(World);                           // phase 8 : les recherches de conjoint avancent
+	HealthOnDailyLifeEnabled(World);                           // phase 8 : la variole a deja circule
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
 	for (int32 i = 0; i < World.Population.Num(); ++i)
 	{
@@ -859,6 +874,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
@@ -1028,6 +1044,8 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Quarrel:  return TEXT("Dispute");
 	case ENpcActivity::RunAway:  return TEXT("Fuguer");
 	case ENpcActivity::Collapse: return TEXT("Effondre");
+	case ENpcActivity::Play:     return TEXT("Jouer");
+	case ENpcActivity::Care:     return TEXT("Soigner");
 	default:                  return TEXT("?");
 	}
 }

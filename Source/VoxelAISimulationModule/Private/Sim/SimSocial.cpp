@@ -75,6 +75,7 @@ namespace
 		case EOpinionReason::Helped:        return TEXT("Helped");
 		case EOpinionReason::RefusedHelp:   return TEXT("RefusedHelp");
 		case EOpinionReason::Defiance:      return TEXT("Defiance");
+		case EOpinionReason::Inheritance:   return TEXT("Inheritance");
 		case EOpinionReason::Separation:    return TEXT("Separation");
 		case EOpinionReason::FamilyAlliance: return TEXT("FamilyAlliance");
 		case EOpinionReason::Count:         break;

@@ -1228,3 +1228,42 @@ void SerializeLandChoiceOwn(FArchive& Ar, FSimLandChoice& C)
 	Ar << C.OwnValue << C.OwnTermValue;
 	SimArchive::SerializeEnum(Ar, C.OwnTerm);
 }
+
+// =====================================================================
+//  Phase 8 : heriter d'un champ
+// =====================================================================
+void TransferParcel(FSimWorld& World, int32 ParcelIndex, FLocationId NewHome, FNpcId Head)
+{
+	if (!World.Parcels.IsValidIndex(ParcelIndex) || !FindLocation(World, NewHome) || FindParcel(World, NewHome)) { return; }
+	FSimParcel& P = World.Parcels[ParcelIndex];
+	World.ParcelByLocation[(int32)P.Home.Value - 1] = INDEX_NONE;
+	P.Home = NewHome;
+	P.HeldSinceDay = TenureToday(World);
+	LinkParcel(World, ParcelIndex);
+	TenureChronicle(World, EChronicleType::LandTaken, Head);
+}
+
+bool ArbitrateHeirs(FSimWorld& World, int32 ParcelIndex, FLocationId HomeA, FNpcId A, FLocationId HomeB, FNpcId B)
+{
+	if (!World.Parcels.IsValidIndex(ParcelIndex)) { return false; }
+	const int64 Harvest = (int64)World.Parcels[ParcelIndex].LastHarvest * FMath::Max(1, World.Economy.PortionsPerKg);
+	TArray<FTenureHome> Homes;
+	TArray<FTenureDecider> Deciders;
+	const FLocationId Where[2] = { HomeA, HomeB };
+	const FNpcId Heads[2] = { A, B };
+	for (int32 k = 0; k < 2; ++k)
+	{
+		const FSimLocation* L = FindLocation(World, Where[k]);
+		FTenureHome& H = Homes.AddDefaulted_GetRef();
+		H.Home = Where[k];
+		H.Head = Heads[k];
+		FTenureDecider& D = Deciders.AddDefaulted_GetRef();
+		D.Slot = k;
+		// L'enjeu : ce que sa maison mangerait vraiment de cette recolte, deux repas par bouche et par jour.
+		FLandOption& O = D.Options.AddDefaulted_GetRef();
+		O.ParcelIndex = ParcelIndex;
+		O.Value = (int32)FMath::Min<int64>(Harvest, (int64)(L ? L->Mouths : 1) * 2 * SimCalendar::DaysPerYear);
+		D.Claims.Add(0);
+	}
+	return TenureDuel(World, Homes, Deciders, 0, 1) == 1;
+}

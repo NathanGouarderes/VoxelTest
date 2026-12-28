@@ -59,6 +59,8 @@ enum class EFeelingCause : uint8
 	Command = 26,        // VoxelAI.Feel : pour essayer a la main
 	LoveLost = 27,       // phase 8 : une frequentation finie
 	Separated = 28,      // phase 8 : son conjoint a quitte la maison
+	Play = 29,           // phase 8 : une heure de jeu
+	DreamRefused = 30,   // phase 8 : aucun maitre pour le metier de sa passion
 	Count
 };
 

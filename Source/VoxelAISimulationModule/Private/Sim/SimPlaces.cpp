@@ -400,6 +400,16 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	//    qui ont une place ET qui acceptent son age. Un flux par PERSONNE, derive de son Id :
 	//    un habitant de plus ne change pas les tirages des autres.
 	const uint64 HiringSeed = Rng.Next64();
+	// Phase 8 : celui qui a appris ce metier passe avant les autres. Personne n'est en apprentissage si la phase est coupee.
+	for (const FSimApprentice& A : World.Apprentices)
+	{
+		FNpcRecord* R = World.FindNpc(A.Npc);
+		const int32 JobIndex = (int32)A.Job - 1;
+		if (!R || !R->State.bAlive || R->State.Job.IsValid() || !Workers.IsValidIndex(JobIndex)) { continue; }
+		if (Workers[JobIndex] >= Capacity[JobIndex] || !PlacesIsEligible(World.Jobs[JobIndex], R->GetAgeYears(Now))) { continue; }
+		R->State.Job = World.Jobs[JobIndex].Id;
+		++Workers[JobIndex];
+	}
 	TArray<int32> Open;
 	Open.Reserve(NumJobs);
 	for (FNpcRecord& Record : World.Population)

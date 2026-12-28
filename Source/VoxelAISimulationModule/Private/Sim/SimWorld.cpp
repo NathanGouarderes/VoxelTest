@@ -35,6 +35,7 @@ namespace
 		SimWorldEmotion = 9,                                  // + emotions, marques de vie, phobies, ruptures, cimetiere
 		SimWorldBond = 10,                                    // + rencontres du jour (plafond par personne, paires deja vues)
 		SimWorldCouple = 11,                                  // + services, frequentations, dots, couples en difficulte, choix
+		SimWorldFamily = 12,                                  // + maladies, immunites, naissances repoussees, filiations, gardiens, apprentis, heritages
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -201,6 +202,8 @@ namespace
 			}
 		}
 		CoupleOnDeath(W, DeadId, SpouseId);                       // phase 8 : fin d'une frequentation, veuvage
+		HealthOnDeath(W, DeadId);
+		FamilyOnDeath(W, DeadId, (uint8)Cause);                   // phase 8 : l'heritage, avant que la maison vide aille a la halle
 	}
 
 	void ExecuteMarriageAttempt(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
@@ -252,6 +255,7 @@ namespace
 			return;                                                // un parent est mort : la naissance n'a pas lieu
 		}
 		if (!CoupleMayHaveChild(W, *Mother, *Father)) { return; }  // phase 8 : ils vivent separes, ou leur mariage est annule
+		if (!FamilyBirthNow(W, E.Primary, E.Secondary)) { return; }   // phase 8 : repoussee (dispute, faim, maladie)
 
 		// Allocation de l'Id : foyers "virtuels" au-dela des foyers generes, 32 membres chacun.
 		if (W.NextBirthMember >= NpcIdLayout::MaxMembers)
@@ -303,12 +307,14 @@ namespace
 			StartNextActivity(W, Id, DailyRng);
 		}
 		EmotionOnBirth(W, Id);                                     // apres tout le reste : une rupture d'un parent ne touche plus Population
+		FamilyAfterBirth(W, Id);                                   // phase 8 : filiation, risque de la mere
 	}
 
 	// Menage annuel : retire ce qui ne sert plus, met a jour les metiers, se reprogramme.
 	void ExecuteHousekeeping(FSimWorld& W, FSimRandom& Rng)
 	{
 		CompactSocial(W);
+		FamilyNewYear(W);                                          // phase 8 : apprentis et valeurs, AVANT les embauches
 		AssignJobs(W, Rng);
 		// Un nouveau paysan a besoin d'une terre. En vie quotidienne, il la cherche a son jour de la saison (ReconsiderLand) :
 		// tout le village le meme jour serait un a-coup.
@@ -378,6 +384,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Bond = Config.Bond;
 	World.Service = Config.Service;
 	World.Couple = Config.Couple;
+	World.Health = Config.Health;
+	World.Family = Config.Family;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -497,7 +505,12 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		FSimRandom Rng = EventStream(World, Event);
 		switch (Event.Type)
 		{
-		case ESimEventType::Death:           KillNpc(World, Event.Primary);             break;   // deja mort : sans effet
+		case ESimEventType::Death:                                                                // deja mort : sans effet
+		{
+			uint8 Cause = 0;                                   // phase 8 : certaines morts naturelles sont repoussees, pour ne pas compter les morts deux fois
+			if (!FamilySpare(World, Event.Primary, Cause)) { KillNpc(World, Event.Primary, (EChronicleType)Cause); }
+			break;
+		}
 		case ESimEventType::MarriageAttempt: ExecuteMarriageAttempt(World, Event, Rng); break;
 		case ESimEventType::Birth:           ExecuteBirth(World, Event, Rng);           break;
 		case ESimEventType::Housekeeping:    ExecuteHousekeeping(World, Rng);           break;
@@ -505,6 +518,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::VillageDay:      ExecuteVillageDay(World);                  break;
 		case ESimEventType::Shock:           ExecuteShock(World);                       break;
 		case ESimEventType::Encounter:       ExecuteEncounter(World, Event);            break;
+		case ESimEventType::IllnessEnd:      ExecuteIllnessEnd(World, Event.Primary);   break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -732,6 +746,30 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.CoupleChoices.Empty();
 	}
 
+	// --- Version 12 : famille et maladies. Plus ancien : tout le monde est en bonne sante, personne n'apprend encore de metier. ---
+	if (Version >= SimWorldFamily)
+	{
+		Ar << World.Illnesses;
+		Ar << World.Immunities;
+		Ar << World.BirthDelays;
+		Ar << World.Filiations;
+		Ar << World.Carers;
+		Ar << World.Apprentices;
+		Ar << World.OrphansAlone;
+		Ar << World.Inheritances;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Illnesses.Empty();
+		World.Immunities.Empty();
+		World.BirthDelays.Empty();
+		World.Filiations.Empty();
+		World.Carers.Empty();
+		World.Apprentices.Empty();
+		World.OrphansAlone.Empty();
+		World.Inheritances.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -817,6 +855,12 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de %u, %d ans\n"), Year, Day, E.A.Value, Age);
 			break;
 		}
+		case EChronicleType::Illness:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de maladie de %u\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Childbirth:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : mort en couches ou a la naissance de %u\n"), Year, Day, E.A.Value);
+			break;
 		case EChronicleType::Famine:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de faim de %u\n"), Year, Day, E.A.Value);
 			break;

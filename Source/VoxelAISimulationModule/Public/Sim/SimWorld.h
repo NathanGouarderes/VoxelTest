@@ -18,6 +18,8 @@
 #include "Sim/SimEmotion.h"
 #include "Sim/SimBond.h"
 #include "Sim/SimCouple.h"
+#include "Sim/SimHealth.h"
+#include "Sim/SimFamily.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -56,6 +58,8 @@ struct FSimWorldConfig
 	FBondRules         Bond;
 	FServiceRules      Service;
 	FCoupleRules       Couple;
+	FHealthRules       Health;
+	FFamilyRules       Family;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -81,6 +85,8 @@ struct FSimWorld
 	FBondRules           Bond;
 	FServiceRules        Service;
 	FCoupleRules         Couple;
+	FHealthRules         Health;
+	FFamilyRules         Family;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -133,6 +139,14 @@ struct FSimWorld
 	TArray<FSimAdvance>          Advances;          // phase 8 : dots deja recues (avance sur l'heritage), triees par PNJ
 	TArray<FSimCoupleStrain>     Strains;           // phase 8 : couples qui vont mal ou vivent separes, tries par PNJ
 	TArray<FSimCoupleChoice>     CoupleChoices;     // phase 8 : pourquoi, apres un refus des familles (dix ans)
+	TArray<FSimIllness>          Illnesses;         // phase 8B : les malades, tries par PNJ
+	TArray<FSimImmunity>         Immunities;        // phase 8B : triees par (PNJ, maladie)
+	TArray<FSimBirthDelay>       BirthDelays;       // phase 8B : naissances repoussees
+	TArray<FSimFiliation>        Filiations;        // phase 8B : enfants hors mariage
+	TArray<FSimCarer>            Carers;            // phase 8B : qui garde les petits aujourd'hui, tries par PNJ
+	TArray<FSimApprentice>       Apprentices;       // phase 8B : tries par PNJ
+	TArray<FNpcId>               OrphansAlone;      // phase 8B : enfants sans aucun grand chez eux
+	TArray<FSimInheritance>      Inheritances;      // phase 8B : les heritages et leurs raisons (vingt ans)
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
@@ -181,6 +195,8 @@ struct FSimWorld
 	int64                        FamilyMeals = 0;
 	int32                        TripsLastNight = 0;        // trajets encore inscrits apres le nettoyage de la nuit
 	FCoupleStats                 CoupleStats;
+	FHealthStats                 HealthStats;
+	FFamilyStats                 FamilyStats;
 
 	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
 	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;

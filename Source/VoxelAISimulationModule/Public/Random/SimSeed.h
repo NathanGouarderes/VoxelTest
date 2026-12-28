@@ -58,6 +58,8 @@ enum class ESeedDomain : uint64
 	Emotion = 19,            // phase 7 : hasard des emotions (duree d'une fuite...), par personne et par date
 	Bond = 20,               // phase 8 : rencontres, voisins salues, liens de depart
 	Couple = 21,             // phase 8 : attirance, recherche, frequentation
+	Health = 22,             // phase 8 : maladies, contagion, soins
+	Family = 23,             // phase 8 : naissances, metiers, heritage
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

@@ -32,6 +32,7 @@ enum class EActivityOption : uint8
 {
 	Craft, Field, Help, Cook, Carry, Sleep, Eat, Relax, Idle, Visit, Flee,
 	Mourn, Binge, Quarrel, RunAway, Collapse,   // phase 7
+	Play, Care,                                 // phase 8
 	Count
 };
 

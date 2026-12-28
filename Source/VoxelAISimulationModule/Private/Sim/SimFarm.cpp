@@ -219,11 +219,12 @@ namespace
 		if (!Place || !Owner || !Mine || FreePlaces(World, P.Place) <= 0) { return; }
 		const int32 Day = FarmDayOfYear(World.Now);
 		const FSimLocation* const Where[3] = { Place, Owner, bOwner ? nullptr : Mine };
+		const bool bLight = R.GetAgeYears(World.Now) < Rules.MinWorkAge;   // phase 8 : de 7 a 11 ans, glaner seulement
 
 		auto Consider = [&](int32 Sole, EFarmStep Step, int32 DaysLeft, int32 Fixed)
 		{
 			const FRecipeIndex Recipe = World.Eco.FarmRecipe[(int32)Step];
-			if (!Recipe.IsValid()) { return; }
+			if (!Recipe.IsValid() || (bLight && Step != EFarmStep::Glean)) { return; }
 			const int32 Left = FarmMinutesLeft(Rules, P, Sole, Step, FarmSpeed(World, Recipe, Where));
 			const int32 Session = World.Catalog->Recipe(Recipe).DurationMinutes;
 			if (Left <= Place->Occupants * Session) { return; }    // ceux qui y sont deja suffiront
@@ -420,7 +421,7 @@ int32 FarmWorkRatePerMinute(const FSimWorld& World, const FNpcRecord& Record, FR
 		bOwner ? nullptr : FindLocation(World, Record.State.Home) };
 	const int64 Full = FMath::Max<int64>(1, (int64)SoleAreaM2(Parcel, Sole) * World.Farm.Steps[(int32)Step].MinutesPerHectare / 10000);
 	// ApplyFarmWork : Part (pour mille) = Minutes x Vitesse / Full. Ici en millioniemes : mille fois plus fin.
-	return (int32)FMath::Min<int64>((int64)FarmSpeed(World, Recipe, Look) * 1000 / Full, MAX_int32);
+	return (int32)FMath::Min<int64>((int64)FarmSpeed(World, Recipe, Look) * FamilyWorkPerMille(World, Record) / Full, MAX_int32);   // phase 8 : age, garde, maladie
 }
 
 int64 FarmSowableMillionths(const FSimWorld& World, const FSimParcel& Parcel, int32 Sole)
@@ -448,7 +449,8 @@ FFarmTask FindFarmTask(const FSimWorld& World, const FNpcRecord& Record)
 {
 	FFarmPick Best;
 	const FSimLocation* Home = FindLocation(World, Record.State.Home);
-	if (!World.Eco.IsReady() || !Home || World.Parcels.Num() == 0 || !FarmCanWork(World, Record, World.Farm.MinWorkAge)) { return Best; }
+	if (!World.Eco.IsReady() || !Home || World.Parcels.Num() == 0
+		|| (!FarmCanWork(World, Record, World.Farm.MinWorkAge) && !IsLightWorker(World, Record))) { return Best; }
 
 	// Chez soi : tout le foyer, quel que soit son metier.
 	if (const FSimParcel* Own = FindParcel(World, Record.State.Home)) { FarmBestOnParcel(World, *Own, Record, 0, Best); }
@@ -711,6 +713,8 @@ void ExecuteVillageDay(FSimWorld& World)
 	if (Date.DayOfMonth == 1) { JoinKin(World); }
 	ServicesVillageDay(World);                                 // phase 8 : demandes d'aide, dons de nourriture
 	CoupleVillageDay(World);                                   // phase 8 : disputes ; le premier du mois, demandes et noces
+	FamilyVillageDay(World);                                   // phase 8 : orphelins, gardiens du jour
+	HealthVillageDay(World);                                   // phase 8 : contagion a la maison, voyageurs malades
 	EmptyDeadHomes(World);
 
 	// La terre : chaque foyer y repense au debut de chaque saison (a son jour, dans les premieres semaines), et apres un choc.

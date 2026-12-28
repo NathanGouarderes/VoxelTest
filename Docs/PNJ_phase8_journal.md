@@ -1,6 +1,6 @@
 # Phase 8 — journal
 
-État : **8A terminée**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
+État : **8A et 8B terminées**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
 Le début de ce journal décrit le noyau de la 8A (commit `c4c3d39`) ; la suite vient dessous, partie par partie.
 
 ## Où
@@ -152,7 +152,24 @@ d'opinion commencent à 10 et non 8, car la phase 7 avait pris 8 et 9.
 **Limite connue** : dans les bancs, aucun couple ne se dispute assez pour se séparer. Le départ et l'annulation ne sont prouvés que par
 leurs tests.
 
+## 8B : maladies, soins, famille, héritage
+
+**Fait** : quatre maladies en données, contagion, soins, accouchement, garde, jeu, apprentissage, orphelins, héritage selon trois
+coutumes, disputes. Sauvegarde version 12. Coupures : `-nohealth -noplague -nofamily -nocare -noinherit`.
+
+**Mesures**
+- 103 tests sur 103 ; `-nobond` identique à la phase 7 sur neuf villages.
+- Sans peste, neuf villages de 20 ans : 5 498 habitants (phase 7 : 5 732), 163 morts de faim (493).
+- Peste, 100 arrivées : 41 graves ; médiane 7,5 % de morts (limite 15), neuf cas sur dix sous 19,3 % (limite 25), pire cas 23,8 %.
+- 18 à 32 % des jeunes changent de métier selon le village.
+
+**Simplifications** : une parcelle ne se coupe pas entre héritiers. La survie dix ans après la peste n'est simulée que pour les six
+villages les plus touchés, pas pour les cent.
+
+**Bugs trouvés par les mesures** : le soignant en visite était exposé comme s'il vivait dans la maison (la peste tuait un quart du
+village) ; la vue du champ ignorait le rendement réduit d'un enfant ou d'un malade.
+
 ## À faire
 
-- 8B, 8C, 8D.
+- 8C, 8D.
 - Essai en réseau, à plusieurs joueurs.

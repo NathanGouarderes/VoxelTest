@@ -109,6 +109,8 @@ enum class ENpcActivity : uint8
 	Quarrel = 11,            // rupture : une dispute, sans coups (phase 7)
 	RunAway = 12,            // rupture : partir quelques jours chez un parent, ou s'isoler au bord du village (phase 7)
 	Collapse = 13,           // rupture : effondre a la maison, il ne travaille plus (phase 7)
+	Play = 14,               // un enfant joue chez un camarade (phase 8)
+	Care = 15,               // au chevet d'un malade (phase 8)
 	Count
 };
 

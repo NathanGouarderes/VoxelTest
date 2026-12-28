@@ -254,6 +254,8 @@ namespace
 		case EFeelingCause::Quarrel:          return E.QuarrelAngerDays;
 		case EFeelingCause::LoveLost:         return World.Couple.LoveLostDays;
 		case EFeelingCause::Separated:        return World.Couple.SeparationGriefDays;
+		case EFeelingCause::Play:             return 1;
+		case EFeelingCause::DreamRefused:     return World.Family.PassionGriefDays;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -1833,7 +1835,7 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("mort d'un proche de la maison"), TEXT("mort de faim sous son toit"), TEXT("danger"), TEXT("danger passe"), TEXT("naissance"), TEXT("mariage"),
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
-		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation") };
+		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

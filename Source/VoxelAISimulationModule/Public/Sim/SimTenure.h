@@ -188,6 +188,10 @@ VOXELAISIMULATIONMODULE_API int32 HouseholdPrudence(const FSimWorld& World, FLoc
 /** Le chef de foyer : le plus age des paysans vivants de la maison, sinon le plus age des vivants. */
 VOXELAISIMULATIONMODULE_API FNpcId HouseholdHead(const FSimWorld& World, FLocationId Home);
 VOXELAISIMULATIONMODULE_API const FSimLandChoice* FindLandChoice(const FSimWorld& World, FLocationId Home);
+/** Phase 8 : ce champ change de maison, avec ses outils, son grain et ses cultures (heritage). La nouvelle maison ne doit pas en avoir. */
+VOXELAISIMULATIONMODULE_API void TransferParcel(FSimWorld& World, int32 ParcelIndex, FLocationId NewHome, FNpcId Head);
+/** Phase 8 : deux heritiers veulent le meme champ. La negociation et l'arbitrage du village, sans rien de nouveau. Vrai : B l'emporte. */
+VOXELAISIMULATIONMODULE_API bool ArbitrateHeirs(FSimWorld& World, int32 ParcelIndex, FLocationId HomeA, FNpcId A, FLocationId HomeB, FNpcId B);
 
 // ---------- La terre qui change ----------
 /** Le travail d'une terre neuve est fini : les terrasses comptent, le defrichement est inscrit. */

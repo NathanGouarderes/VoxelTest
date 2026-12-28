@@ -104,6 +104,17 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Bond.bMeals = !FParse::Param(*Params, TEXT("nomeal"));
 	Config.Bond.bServices = !FParse::Param(*Params, TEXT("noservice"));
 	Config.Couple.bEnabled = !FParse::Param(*Params, TEXT("nocouple"));
+	Config.Health.bEnabled = !FParse::Param(*Params, TEXT("nohealth"));
+	Config.Health.bPlagueArrives = !FParse::Param(*Params, TEXT("noplague"));       // -noplague : les bancs de comparaison
+	Config.Family.bEnabled = !FParse::Param(*Params, TEXT("nofamily"));
+	Config.Family.bCare = !FParse::Param(*Params, TEXT("nocare"));                  // la garde des petits, seule
+	Config.Family.bInheritance = !FParse::Param(*Params, TEXT("noinherit"));
+	if (!Config.Bond.bEnabled) { Config.Health.bEnabled = Config.Family.bEnabled = false; }   // -nobond : toute la phase 8 coupee
+	int32 Without = INDEX_NONE;                                                    // -without=2 : la variole n'arrive pas
+	if (FParse::Value(*Params, TEXT("without="), Without) && Config.Health.Diseases.IsValidIndex(Without)) { Config.Health.Diseases[Without].ArrivalEveryDays = 0; }
+	FParse::Value(*Params, TEXT("custom="), Config.Family.Custom);
+	FParse::Value(*Params, TEXT("taste="), Config.Family.TasteThreshold);
+	FParse::Value(*Params, TEXT("plaguemeet="), Config.Health.Diseases.Last().MeetPerMille);
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -213,9 +224,12 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		}
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeBonds(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeCouples(World));
-		int32 Counts[4] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
-		for (const FChronicleEntry& E : World.Chronicle) { if (E.Time > PresentStart && (int32)E.Type < 4) { ++Counts[(int32)E.Type]; } }
-		UE_LOG(LogSimBench, Display, TEXT("Etat civil : %d naissances, %d morts, %d mariages, %d morts de faim"), Counts[0], Counts[1], Counts[2], Counts[3]);
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHealth(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFamily(World));
+		int32 Counts[(int32)EChronicleType::Count] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
+		for (const FChronicleEntry& E : World.Chronicle) { if (E.Time > PresentStart && (int32)E.Type < (int32)EChronicleType::Count) { ++Counts[(int32)E.Type]; } }
+		UE_LOG(LogSimBench, Display, TEXT("Etat civil : %d naissances, %d morts, %d mariages, %d morts de faim, %d de maladie, %d en couches"), Counts[0], Counts[1], Counts[2], Counts[3],
+			Counts[(int32)EChronicleType::Illness], Counts[(int32)EChronicleType::Childbirth]);
 		if (World.CoupleChoices.Num() > 0) { UE_LOG(LogSimBench, Display, TEXT("Un refus de famille (%u) :\n%s"), World.CoupleChoices.Last().Npc.Value, *FormatCoupleSheet(World, World.CoupleChoices.Last().Npc)); }
 		// Phase 8 : un adulte qui a des amis, et ses liens.
 		for (const FNpcRecord& R : World.Population)
