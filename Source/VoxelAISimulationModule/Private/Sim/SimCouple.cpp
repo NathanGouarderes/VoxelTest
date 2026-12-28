@@ -197,6 +197,8 @@ namespace
 			if (Deciders[i].IsValid())
 			{
 				MergeOpinion(World, Deciders[i], Pair[i], EOpinionReason::Defiance, Rules.DefianceValue, FMath::Abs(Rules.DefianceValue), (FSimTime)Rules.DefianceYears * SimTime::Year);
+				const FLocationId Homes[2] = { Old[i], World.FindNpc(Pair[i])->State.Home };
+				for (const FLocationId& H : Homes) { WitnessHome(World, H, EFactType::DefiedFamily, Pair[i], Deciders[i].Value); }
 			}
 		}
 		if (!bRefused[0] && !bRefused[1] && Heads[0].IsValid() && Heads[1].IsValid() && Heads[0] != Heads[1])
@@ -204,6 +206,8 @@ namespace
 			const FSimTime Long = (FSimTime)Rules.AllianceYears * SimTime::Year;
 			MergeOpinion(World, Heads[0], Heads[1], EOpinionReason::FamilyAlliance, Rules.AllianceValue, Rules.AllianceValue, Long);
 			MergeOpinion(World, Heads[1], Heads[0], EOpinionReason::FamilyAlliance, Rules.AllianceValue, Rules.AllianceValue, Long);
+			Forgive(World, Heads[0], Heads[1], World.Talk.ForgiveAlliance);   // phase 8C : les noces effacent une part des vieilles rancunes
+			Forgive(World, Heads[1], Heads[0], World.Talk.ForgiveAlliance);
 		}
 		++World.CoupleStats.Married;
 		World.CoupleStats.Defied += bRefused[0] || bRefused[1] ? 1 : 0;
@@ -279,8 +283,93 @@ namespace
 		}
 	}
 
+	// ---------- Liaisons (phase 8C) : rares, par choix, et secretes ----------
+	void CplReviewAffair(FSimWorld& World, int32 Index)
+	{
+		const FSimCourtship C = World.Courtships[Index];
+		const FNpcRecord* A = World.FindNpc(C.A);
+		const FNpcRecord* B = World.FindNpc(C.B);
+		const bool bGone = !A || !B || !IsSimulatedNpc(*A) || !IsSimulatedNpc(*B);
+		if (!bGone && !CplHasLivingSpouse(World, *A) && !CplHasLivingSpouse(World, *B))
+		{
+			World.Courtships[Index].Kind = (uint8)ECourtshipKind::Courting;   // libres tous les deux : ils se frequentent au grand jour
+			World.Courtships[Index].StartDay = CplToday(World);
+			return;
+		}
+		const int32 End = World.Talk.AffairEndOpinion;
+		if (bGone || GetOpinion(World, C.A, C.B, World.Now) < End || GetOpinion(World, C.B, C.A, World.Now) < End)
+		{
+			++World.TalkStats.AffairsEnded;
+			CplEnd(World, Index, bGone ? 0 : World.Couple.LoveLostGrief, bGone ? 0 : World.Couple.LoveLostGrief);
+		}
+	}
+
+	// Ce qu'il pense de son conjoint SANS la ligne « c'est mon conjoint » : le lien du mariage n'est pas de l'affection.
+	// Avec cette ligne, l'opinion la plus basse entre epoux est de 25 en vingt ans : le seuil de 10 n'arriverait jamais.
+	int32 CplAffection(const FSimWorld& World, const FNpcRecord& R)
+	{
+		return GetOpinionExcept(World, R.Identity.Id, R.State.Spouse, World.Now, EOpinionReason::Spouse);
+	}
+
+	// Ce qui retient : loyaute, honneur, famille, foi, affection pour le conjoint, risque d'etre vu.
+	int32 CplAffairScore(const FSimWorld& World, const FNpcRecord& R, FNpcId Lover)
+	{
+		const int32 Spouse = R.State.Spouse.IsValid() && CplHasLivingSpouse(World, R) ? CplAffection(World, R) : 0;
+		const FSimLocation* Home = FindLocation(World, R.State.Home);
+		return 10 * (GetOpinion(World, R.Identity.Id, Lover, World.Now) - Spouse) - 3 * PersonalityAt(World, R, EPersonalityAxis::Loyalty)
+			- 3 * (ValueAt(World, R, ESimValue::Honour) - 50) - 3 * (ValueAt(World, R, ESimValue::Family) - 50) - 3 * (ValueAt(World, R, ESimValue::Faith) - 50)
+			- 20 * (Home ? Home->Mouths : 0);
+	}
+
+	void CplSeekAffairs(FSimWorld& World)
+	{
+		const FTalkRules& T = World.Talk;
+		if (!TalkOn(World) || !T.bAffairs) { return; }
+		for (int32 i = 0; i < World.Population.Num(); ++i)
+		{
+			const FNpcRecord& R = World.Population[i];
+			if (!IsSimulatedNpc(R) || !CplHasLivingSpouse(World, R)) { continue; }
+			World.TalkStats.CoupleMonths += R.Identity.Id.Value < R.State.Spouse.Value ? 1 : 0;
+			const FNpcId Me = R.Identity.Id;
+			if (R.GetAgeYears(World.Now) < 18 || !World.LinksOfIndex.IsValidIndex(i) || CplAffection(World, R) >= T.AffairSpouseOpinion || FindCourtship(World, Me)) { continue; }
+			++World.TalkStats.Temptation[0];
+			bool bDrawn = false, bEsteem = false;
+			FNpcId Best;
+			int32 BestScore = T.AffairScore - 1;
+			for (const FSimLinkRef& L : World.LinksOfIndex[i])       // seulement ceux qu'il frequente
+			{
+				if (!World.Population.IsValidIndex(L.Target)) { continue; }
+				const FNpcRecord& O = World.Population[L.Target];
+				const FNpcId Id = O.Identity.Id;
+				if (!IsSimulatedNpc(O) || Id == R.State.Spouse || O.GetAgeYears(World.Now) < 18 || O.State.Home == R.State.Home || !AreAttracted(World, R, O) || AreNearKin(World, R, O) || FindCourtship(World, Id)) { continue; }
+				bDrawn = true;
+				const int32 Mutual = FMath::Min(GetOpinion(World, Me, Id, World.Now), GetOpinion(World, Id, Me, World.Now));
+				World.TalkStats.TemptationBest = FMath::Max(World.TalkStats.TemptationBest, Mutual);
+				if (Mutual < T.AffairOpinion) { continue; }
+				bEsteem = true;
+				const int32 Mine = CplAffairScore(World, R, Id), Theirs = CplAffairScore(World, O, Me);
+				if (Theirs >= T.AffairScore && (Mine > BestScore || (Mine == BestScore && Best.IsValid() && Id.Value < Best.Value))) { Best = Id; BestScore = Mine; }
+			}
+			World.TalkStats.Temptation[1] += bDrawn ? 1 : 0;
+			World.TalkStats.Temptation[2] += bEsteem ? 1 : 0;
+			World.TalkStats.Temptation[3] += Best.IsValid() ? 1 : 0;
+			if (!Best.IsValid()) { continue; }
+			check(World.FindNpc(Best)->GetAgeYears(World.Now) >= 18);   // regle absolue
+			FSimCourtship C;
+			C.A = Me;
+			C.B = Best;
+			C.StartDay = CplToday(World);
+			C.Kind = (uint8)ECourtshipKind::Affair;
+			World.Courtships.Insert(C, Algo::LowerBoundBy(World.Courtships, Me.Value, [](const FSimCourtship& X) { return X.A.Value; }));
+			++World.TalkStats.Affairs;
+			WitnessFact(World, Me, EFactType::Affair, Me, Best.Value);   // eux deux le savent, et personne d'autre
+			WitnessFact(World, Best, EFactType::Affair, Me, Best.Value);
+		}
+	}
+
 	void CplReviewCourtship(FSimWorld& World, int32 Index, int64 Median)
 	{
+		if (World.Courtships[Index].Kind == (uint8)ECourtshipKind::Affair) { CplReviewAffair(World, Index); return; }
 		const FCoupleRules& Rules = World.Couple;
 		const FSimCourtship C = World.Courtships[Index];
 		const FNpcRecord* A = World.FindNpc(C.A);
@@ -310,6 +399,8 @@ namespace
 		{
 			World.Courtships[Index].Kind = (uint8)ECourtshipKind::Unrecognised;   // un couple, sans mariage
 			++World.CoupleStats.Unrecognised;
+			WitnessFact(World, C.A, EFactType::UnrecognisedCouple, C.A, C.B.Value);
+			WitnessFact(World, C.B, EFactType::UnrecognisedCouple, C.A, C.B.Value);
 			return;
 		}
 		++World.CoupleStats.Asked;
@@ -453,6 +544,8 @@ bool AreAttracted(const FSimWorld& World, const FNpcRecord& A, const FNpcRecord&
 	return IsDrawnToSameSex(World.Couple, World.WorldSeed, A) == bSame && IsDrawnToSameSex(World.Couple, World.WorldSeed, B) == bSame;
 }
 
+void NearAncestors(const FSimWorld& World, const FNpcRecord& R, TArray<FNpcId, TInlineAllocator<7>>& Out) { CplAncestors(World, R, Out); }
+
 bool AreNearKin(const FSimWorld& World, const FNpcRecord& A, const FNpcRecord& B)
 {
 	// Un ancetre commun jusqu'aux grands-parents (soi compris) : freres, oncles et nieces, cousins germains.
@@ -563,7 +656,7 @@ FLocationId CourtshipVisitTarget(const FSimWorld& World, const FNpcRecord& R)
 {
 	if (!CoupleOn(World) || World.Courtships.Num() == 0) { return FLocationId(); }
 	const FSimCourtship* C = FindCourtship(World, R.Identity.Id);
-	if (!C) { return FLocationId(); }
+	if (!C || C->Kind == (uint8)ECourtshipKind::Affair) { return FLocationId(); }   // une liaison ne se montre pas a la porte
 	const bool bFirst = C->A == R.Identity.Id;
 	const int32 Every = FMath::Max(2, World.Couple.VisitEveryDays);
 	if ((CplToday(World) + (int32)(C->A.Value % 97)) % Every != (bFirst ? 0 : 1)) { return FLocationId(); }   // chacun son jour
@@ -629,8 +722,8 @@ void CoupleVillageDay(FSimWorld& World)
 		if (!B.IsValid() || B.Value < A.Value || (Today + (int32)(A.Value % 7)) % 7 != 0 || !IsSimulatedNpc(R)) { continue; }
 		const FNpcRecord* S = World.FindNpc(B);
 		if (!S || !IsSimulatedNpc(*S) || S->State.Home != R.State.Home) { continue; }
-		const bool bA = EmotionLevel(World, R, EEmotion::Anger) > Rules.QuarrelAnger && GetOpinion(World, A, B, World.Now) < 0;
-		const bool bB = EmotionLevel(World, *S, EEmotion::Anger) > Rules.QuarrelAnger && GetOpinion(World, B, A, World.Now) < 0;
+		const bool bA = (EmotionLevel(World, R, EEmotion::Anger) > Rules.QuarrelAnger && GetOpinion(World, A, B, World.Now) < 0) || EmotionLevel(World, R, EEmotion::Jealousy) > Rules.QuarrelAnger;
+		const bool bB = (EmotionLevel(World, *S, EEmotion::Anger) > Rules.QuarrelAnger && GetOpinion(World, B, A, World.Now) < 0) || EmotionLevel(World, *S, EEmotion::Jealousy) > Rules.QuarrelAnger;
 		if (!bA && !bB) { continue; }
 		const FSimTime Long = (FSimTime)World.Emotion.QuarrelOpinionDays * SimTime::Day;
 		AddOpinion(World, A, B, EOpinionReason::Quarrel, Rules.QuarrelOpinion, Long);
@@ -650,6 +743,7 @@ void CoupleMonthly(FSimWorld& World)
 		const int32 At = CplCourtshipIndex(World, A);            // un mariage ou une fin a pu changer la liste
 		if (At != INDEX_NONE) { CplReviewCourtship(World, At, Median); }
 	}
+	CplSeekAffairs(World);
 	CplReviewStrains(World);
 	const int32 Oldest = CplToday(World) - 10 * SimCalendar::DaysPerYear;
 	World.CoupleChoices.RemoveAll([Oldest](const FSimCoupleChoice& C) { return C.Day < Oldest; });
@@ -775,17 +869,21 @@ FString DescribeCouples(const FSimWorld& World)
 		(CplHasLivingSpouse(World, R) ? Married : Free) += 1;
 	}
 	// Comment les epoux s'entendent : sans cela, on ne sait pas si l'absence de separations est normale.
-	TArray<int32> Between;
+	TArray<int32> Between, Affection;
 	int32 Below = 0, Angry = 0;
 	for (const FNpcRecord& R : World.Population)
 	{
 		if (!IsSimulatedNpc(R) || !CplHasLivingSpouse(World, R)) { continue; }
 		Between.Add(GetOpinion(World, R.Identity.Id, R.State.Spouse, World.Now));
+		Affection.Add(CplAffection(World, R));
 		Below += Between.Last() < 0 ? 1 : 0;
 		Angry += EmotionLevel(World, R, EEmotion::Anger) > World.Couple.QuarrelAnger ? 1 : 0;
 	}
 	Between.Sort();
-	FString Text = FString::Printf(TEXT("Entre epoux : opinion la plus basse %d, mediane %d, %d sous 0 ; %d en colere\n"),
+	Affection.Sort();
+	const auto Rank = [&Affection](int32 PerMille) { return Affection.Num() ? Affection[(int64)(Affection.Num() - 1) * PerMille / 1000] : 0; };
+	FString Text = FString::Printf(TEXT("Affection entre epoux, sans le lien du mariage : plus basse %d, un sur cent %d, un sur dix %d, mediane %d\n"), Rank(0), Rank(10), Rank(100), Rank(500));
+	Text += FString::Printf(TEXT("Entre epoux : opinion la plus basse %d, mediane %d, %d sous 0 ; %d en colere\n"),
 		Between.Num() > 0 ? Between[0] : 0, Between.Num() > 0 ? Between[Between.Num() / 2] : 0, Below, Angry);
 	Text += FString::Printf(TEXT("Couples : %d maries et %d libres (18-50 ans) ; %d frequentations en cours, dont %d couples non reconnus ; %d couples vont mal ou vivent separes\n"),
 		Married, Free, World.Courtships.Num(), Unrecognised, World.Strains.Num());

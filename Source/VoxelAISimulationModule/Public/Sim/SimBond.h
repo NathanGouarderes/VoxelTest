@@ -139,6 +139,8 @@ VOXELAISIMULATIONMODULE_API bool  AreFriends(const FSimWorld& World, FNpcId A, F
 VOXELAISIMULATIONMODULE_API void  FriendsOf(const FSimWorld& World, FNpcId Id, TArray<FNpcId>& Out);
 
 // --- Branchements dans la simulation ---
+/** Il fait a ce lieu une activite ou l'on se rencontre. OccupantsOfLocation peut contenir des gens partis : filtrer avec ceci, jamais a la main. */
+VOXELAISIMULATIONMODULE_API bool IsSharingPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now);
 VOXELAISIMULATIONMODULE_API void  RebuildBondDerived(FSimWorld& World);            // chargement, creation, apres le menage des opinions
 VOXELAISIMULATIONMODULE_API void  RebuildBondLinks(FSimWorld& World);              // seulement les liens (apres CompactSocial)
 VOXELAISIMULATIONMODULE_API void  BondOnDailyLifeEnabled(FSimWorld& World);        // amorcage des liens, une seule fois

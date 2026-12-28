@@ -20,6 +20,7 @@ struct FVoxelBrushOp;
  *   VoxelAI.Land [x y]        la terre sous le joueur, ou en (x, y) metres
  *   VoxelAI.Fields [n]        les parcelles, de la meilleure a la pire
  *   VoxelAI.Village           resume et temps de calcul
+ *   VoxelAI.Rumour, .Tell, .Infect, .Bonds, .Family   phase 8 : rumeurs, conversations, maladies, liens, couples
  *
  * Deroulement : le plan des villes et l'horloge sont prets -> un thread calcule la grille de terres et cree la population
  * -> le thread principal recoit le tout, puis avance la simulation par petites tranches bornees en temps.
@@ -100,4 +101,8 @@ private:
 	void AdvanceVillage();
 	void HandleBrushOp(const FVoxelBrushOp& Op);
 	int32 ApplyOp(const FVoxelBrushOp& Op);
+	// Phase 8C : qui a creuse ce trou ? Les habitants accusent le joueur qu'ils voient.
+	void AccuseDigger(FIntPoint HoleMeters);
+	int64 LastHoleMinute = -1;
+	FIntPoint LastHoleMeters = FIntPoint::ZeroValue;
 };

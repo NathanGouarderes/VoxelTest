@@ -715,6 +715,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	CoupleVillageDay(World);                                   // phase 8 : disputes ; le premier du mois, demandes et noces
 	FamilyVillageDay(World);                                   // phase 8 : orphelins, gardiens du jour
 	HealthVillageDay(World);                                   // phase 8 : contagion a la maison, voyageurs malades
+	TalkVillageDay(World);                                     // phase 8 : malades vus a la maison ; le premier du mois, oubli
 	EmptyDeadHomes(World);
 
 	// La terre : chaque foyer y repense au debut de chaque saison (a son jour, dans les premieres semaines), et apres un choc.

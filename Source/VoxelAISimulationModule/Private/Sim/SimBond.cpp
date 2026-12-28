@@ -255,6 +255,7 @@ namespace
 	{
 		const FBondRules& R = World.Bond;
 		const FNpcActivity& A = Me.State.Activity;
+		if (A.Arrive <= A.Start || A.From == A.Location) { return; }   // il reste sur place : le cas de loin le plus courant
 		TArray<FBondStep, TInlineAllocator<8>> Steps;
 		BondTripSteps(World, A, Steps);
 		if (Steps.Num() == 0 || MyIndex == INDEX_NONE) { return; }
@@ -401,7 +402,7 @@ void MergeOpinion(FSimWorld& World, FNpcId Holder, FNpcId Target, EOpinionReason
 	if (Existing != INDEX_NONE)
 	{
 		FOpinionModifier& M = World.Opinions[Existing];
-		const int32 New = FMath::Clamp(RoundedOpinionValue(M, Now) + Delta, -Cap, Cap);
+		const int32 New = FMath::Clamp(RoundedOpinionValue(M, Now) + Delta, -Cap, Cap), Old = M.BaseValue;
 		M.BaseValue = (int16)New;
 		M.Start = Now;
 		M.Duration = FMath::Max<FSimTime>(0, Duration);
@@ -409,7 +410,7 @@ void MergeOpinion(FSimWorld& World, FNpcId Holder, FNpcId Target, EOpinionReason
 		{
 			World.LinksOfIndex[HolderIndex].RemoveAll([Existing](const FSimLinkRef& L) { return L.Opinion == Existing; });   // stable
 		}
-		if (bLink) { BondRefreshClose(World, HolderIndex); }
+		if (bLink && (New != Old || New == 0)) { BondRefreshClose(World, HolderIndex); }   // le classement ne lit que BaseValue
 		return;
 	}
 	const int32 Value = FMath::Clamp(Delta, -Cap, Cap);
@@ -510,6 +511,8 @@ void FriendsOf(const FSimWorld& World, FNpcId Id, TArray<FNpcId>& Out)
 // =====================================================================
 //  Branchements
 // =====================================================================
+bool IsSharingPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now) { return BondIsThere(R, Location, Now); }
+
 void RebuildBondLinks(FSimWorld& World)
 {
 	World.LinksOfIndex.Reset();
@@ -637,7 +640,7 @@ void BondOnActivityStart(FSimWorld& World, FNpcRecord& Me)
 	{
 		// Seulement une indication : la lecture verifie l'activite (une interruption ne passe pas par ici).
 		const bool bRelax = A.Type == ENpcActivity::Relax && A.Location == World.RelaxLocation;
-		World.RelaxUntil[MyIndex] = bRelax ? A.End : 0;
+		if (bRelax || World.RelaxUntil[MyIndex] != 0) { World.RelaxUntil[MyIndex] = bRelax ? A.End : 0; }
 		if (bRelax) { World.RelaxMaxEnd = FMath::Max(World.RelaxMaxEnd, A.End); }
 	}
 	if (World.Bond.bCrossings) { BondCrossings(World, Me, MyIndex); }
@@ -704,6 +707,7 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 		if (HealthAvoids(World, Event.Primary, Event.Secondary)) { return; }
 		BondMeet(World, Event.Primary, Event.Secondary, World.Bond.GainCrossing);
 		HealthOnEncounter(World, Event.Primary, Event.Secondary);
+		TalkOnEncounter(World, Event.Primary, Event.Secondary, FLocationId());   // en chemin : une nouvelle au plus
 		++World.EncountersMet;
 		++World.CrossingsMet;
 		return;
@@ -715,6 +719,7 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 	if (HealthAvoids(World, Event.Primary, Event.Secondary)) { return; }   // phase 8 : on evite celui que l'on voit malade
 	BondMeet(World, Event.Primary, Event.Secondary, Gain);
 	HealthOnEncounter(World, Event.Primary, Event.Secondary);
+	TalkOnEncounter(World, Event.Primary, Event.Secondary, Where);
 	++World.EncountersMet;
 }
 
@@ -748,6 +753,7 @@ void BondVillageDay(FSimWorld& World)
 		const FNpcId Mine = Adults[h][(int32)Rng.RangeInt(0, Adults[h].Num() - 1)];
 		const FNpcId Theirs = Adults[N][(int32)Rng.RangeInt(0, Adults[N].Num() - 1)];
 		BondMeet(World, Mine, Theirs, World.Bond.GainNeighbour);
+		Converse(World, Mine, Theirs, World.Talk.MaxItems);
 		++World.NeighbourGreetings;
 	}
 	if (!World.Bond.bMeals) { return; }
@@ -760,6 +766,7 @@ void BondVillageDay(FSimWorld& World)
 		int32 First = 0;
 		while (Pair >= N - 1 - First) { Pair -= N - 1 - First; ++First; }
 		BondMeet(World, Adults[h][First], Adults[h][First + 1 + Pair], World.Bond.GainMeal);
+		Converse(World, Adults[h][First], Adults[h][First + 1 + Pair], World.Talk.MaxItems, Adults[h]);   // toute la table entend
 		++World.FamilyMeals;
 	}
 }
@@ -816,7 +823,7 @@ int32 BondHelpPerMille(const FSimWorld& World, const FNpcRecord& Me, FLocationId
 		}
 	}
 	const FBondRules& R = World.Bond;
-	return FMath::Clamp(1000 + R.HelpPerOpinion * Best, R.HelpMin, R.HelpMax);
+	return FMath::Clamp((1000 + R.HelpPerOpinion * Best) * ContemptPerMille(World, Me, OwnerHome) / 1000, R.HelpMin, R.HelpMax);
 }
 
 // =====================================================================

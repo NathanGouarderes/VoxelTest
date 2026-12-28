@@ -32,13 +32,14 @@ enum class EOpinionReason : uint8
 	Separation    = 14,  // phase 8 : "il a quitte la maison"
 	FamilyAlliance = 15, // phase 8 : nos familles sont liees par un mariage
 	Inheritance   = 16,  // phase 8 : "il a eu ma part"
+	Reputation    = 17,  // phase 8 : CALCULEE sur le carnet de celui qui juge (ReputationValue, SimTalk.h) ; jamais stockee
 	Count
 };
 
 // Calculee a la lecture, donc jamais stockee. A utiliser au lieu de comparer les numeros : Helped est apres des raisons stockees.
 inline bool IsComputedReason(EOpinionReason Reason)
 {
-	return Reason <= EOpinionReason::Compatibility || Reason == EOpinionReason::Helped;
+	return Reason <= EOpinionReason::Compatibility || Reason == EOpinionReason::Helped || Reason == EOpinionReason::Reputation;
 }
 
 // Lien du proprietaire d'un souvenir avec le sujet de l'evenement.

@@ -115,6 +115,8 @@ namespace
 			{
 				++World.CoupleStats.FoodRefused;
 				MergeOpinion(World, Request.Asker, G.Head, EOpinionReason::RefusedHelp, S.RefusedValue, S.RefusedCap, (FSimTime)S.RefusedYears * SimTime::Year);
+				const FLocationId Homes2[2] = { Request.Place, G.Home };
+				for (const FLocationId& H : Homes2) { WitnessHome(World, H, EFactType::RefusedHelp, G.Head, Request.Asker.Value); }
 				return;                                           // une demande par foyer et par nuit
 			}
 			int32 Given = 0;
@@ -137,9 +139,20 @@ bool ServicesOn(const FSimWorld& World) { return World.Bond.bEnabled && World.Bo
 
 int32 ServiceImportance(const FSimService& S, FSimTime Now) { return (int32)S.Weight * 4 * ServLeftPerMille(S, Now) / 1000; }
 
+static uint64 ServBit(FNpcId Id) { return 1ull << ((Id.Value * 0x9E3779B1u) >> 26); }
+static void ServMark(FSimWorld& World, const FSimService& S)
+{
+	const int32* At = World.IndexById.Find(S.Owner.Value);
+	if (!At) { return; }
+	if (World.ServiceMask.Num() < World.Population.Num()) { World.ServiceMask.SetNumZeroed(World.Population.Num()); }
+	World.ServiceMask[*At] |= ServBit(S.Helper);
+}
+
 int32 HelpedValue(const FSimWorld& World, FNpcId Owner, FNpcId Helper, FSimTime Now)
 {
 	if (World.Services.Num() == 0) { return 0; }
+	const int32* At = World.IndexById.Find(Owner.Value);
+	if (!At || !World.ServiceMask.IsValidIndex(*At) || !(World.ServiceMask[*At] & ServBit(Helper))) { return 0; }   // presque toujours
 	const TArray<int32>* Mine = World.ServicesByOwner.Find(Owner.Value);
 	if (!Mine) { return 0; }
 	int32 Sum = 0;                                             // en milliemes de point
@@ -225,15 +238,18 @@ void AddService(FSimWorld& World, FNpcId Owner, FNpcId Helper, EServiceKind Kind
 	}
 	const int32 Position = World.Services.Add(New);
 	World.ServicesByOwner.FindOrAdd(Owner.Value).Add(Position);
+	ServMark(World, New);
 	++World.CoupleStats.Services;
+	TalkOnService(World, Owner, Helper, Weight);                 // phase 8C : on pardonne un peu, et un grand service fait parler
 }
 
 void RebuildServiceIndex(FSimWorld& World)
 {
 	World.ServicesByOwner.Reset();
+	World.ServiceMask.Reset();
 	for (int32 P = 0; P < World.Services.Num(); ++P)
 	{
-		if (World.Services[P].Weight > 0) { World.ServicesByOwner.FindOrAdd(World.Services[P].Owner.Value).Add(P); }
+		if (World.Services[P].Weight > 0) { World.ServicesByOwner.FindOrAdd(World.Services[P].Owner.Value).Add(P); ServMark(World, World.Services[P]); }
 	}
 }
 

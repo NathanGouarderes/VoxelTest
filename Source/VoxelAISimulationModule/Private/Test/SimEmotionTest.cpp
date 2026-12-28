@@ -684,7 +684,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 
 	// Une sauvegarde de version 8 (phase 6). L'archive impose la derniere version a l'ecriture : on la fabrique a la main.
 	// Un monde sans phase 7 ecrit, a la fin, sept tableaux vides et un cimetiere invalide (32 octets nuls), puis les
-	// quinze tableaux vides de la phase 8 (60 octets) : on retire les 92 et on ecrit 8 a la place du numero de version (apres le nombre magique).
+	// dix-huit tableaux vides de la phase 8 (72 octets) : on retire les 104 et on ecrit 8 a la place du numero de version (apres le nombre magique).
 	FSimWorld P6;
 	EmoTestMakeWorld(P6, 82, 20, false);
 	AdvanceSimTo(P6, P6.Now + 5 * SimTime::Day);
@@ -693,10 +693,10 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		FMemoryWriter Writer(Bytes, true);
 		TestTrue(TEXT("sauvegarde phase 6"), SerializeSimWorld(Writer, P6));
 	}
-	bool bZeros = Bytes.Num() > 92;
-	for (int32 i = Bytes.Num() - 92; i < Bytes.Num() && bZeros; ++i) { bZeros &= Bytes[i] == 0; }
+	bool bZeros = Bytes.Num() > 104;
+	for (int32 i = Bytes.Num() - 104; i < Bytes.Num() && bZeros; ++i) { bZeros &= Bytes[i] == 0; }
 	if (!TestTrue(TEXT("les blocs des phases 7 et 8 sont vides et a la fin"), bZeros)) { return false; }
-	Bytes.SetNum(Bytes.Num() - 92);
+	Bytes.SetNum(Bytes.Num() - 104);
 	const int32 V8 = 8;
 	FMemory::Memcpy(Bytes.GetData() + 4, &V8, sizeof(int32));
 	FSimWorld Old;

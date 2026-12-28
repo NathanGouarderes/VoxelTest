@@ -36,6 +36,7 @@ namespace
 		SimWorldBond = 10,                                    // + rencontres du jour (plafond par personne, paires deja vues)
 		SimWorldCouple = 11,                                  // + services, frequentations, dots, couples en difficulte, choix
 		SimWorldFamily = 12,                                  // + maladies, immunites, naissances repoussees, filiations, gardiens, apprentis, heritages
+		SimWorldTalk = 13,                                    // + carnets de faits, pardons, ce qui a ete dit
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -201,6 +202,7 @@ namespace
 					S.DeathOfChildImportance, SimYears(S.DeathOfChildFadeYears));
 			}
 		}
+		TalkOnDeath(W, DeadId);                                   // phase 8 : la maison et la famille le savent ; il emporte ses secrets
 		CoupleOnDeath(W, DeadId, SpouseId);                       // phase 8 : fin d'une frequentation, veuvage
 		HealthOnDeath(W, DeadId);
 		FamilyOnDeath(W, DeadId, (uint8)Cause);                   // phase 8 : l'heritage, avant que la maison vide aille a la halle
@@ -307,6 +309,7 @@ namespace
 			StartNextActivity(W, Id, DailyRng);
 		}
 		EmotionOnBirth(W, Id);                                     // apres tout le reste : une rupture d'un parent ne touche plus Population
+		TalkOnBirth(W, Id, MotherId, FatherId);                    // phase 8 : la nouvelle
 		FamilyAfterBirth(W, Id);                                   // phase 8 : filiation, risque de la mere
 	}
 
@@ -327,18 +330,6 @@ namespace
 // =====================================================================
 //  API
 // =====================================================================
-FNpcRecord* FSimWorld::FindNpc(FNpcId Id)
-{
-	const int32* Index = IndexById.Find(Id.Value);
-	return Index ? &Population[*Index] : nullptr;                  // pointeur DANS le tableau : invalide apres un Add
-}
-
-const FNpcRecord* FSimWorld::FindNpc(FNpcId Id) const
-{
-	const int32* Index = IndexById.Find(Id.Value);
-	return Index ? &Population[*Index] : nullptr;
-}
-
 void RebuildIndex(FSimWorld& World)
 {
 	World.IndexById.Reset();
@@ -386,6 +377,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Couple = Config.Couple;
 	World.Health = Config.Health;
 	World.Family = Config.Family;
+	World.Talk = Config.Talk;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -481,6 +473,7 @@ void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rn
 	AddMemory(W, SeekerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 	AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 	EmotionOnMarriage(W, SeekerId, PartnerId);
+	TalkOnMarriage(W, SeekerId, PartnerId);
 }
 
 bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause)
@@ -770,6 +763,20 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Inheritances.Empty();
 	}
 
+	// --- Version 13 : ce que l'on sait. Plus ancien : des carnets vides, qui se rempliront. ---
+	if (Version >= SimWorldTalk)
+	{
+		Ar << World.Facts;
+		Ar << World.Pardons;
+		Ar << World.Told;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Facts.Empty();
+		World.Pardons.Empty();
+		World.Told.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -824,6 +831,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		RebuildEmotionDerived(World);                              // index des dossiers, valeurs de naissance, cellule du cimetiere
 		RebuildBondDerived(World);                                 // phase 8 : liens, occupants des lieux, voisins, trajets
 		RebuildCoupleDerived(World);                               // phase 8 : services par proprietaire, index des ages
+		RebuildTalkDerived(World);                                 // phase 8 : ce qui a deja ete dit
 		if (Version < SimWorldSocial)
 		{
 			// Une sauvegarde de version 0 n'a pas de menage dans sa file : on en programme un.

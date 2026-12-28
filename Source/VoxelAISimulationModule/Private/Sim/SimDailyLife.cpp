@@ -177,11 +177,6 @@ bool IsInDailyWindow(FSimTime TimeOfDaySeconds, FSimTime WindowStart, FSimTime W
 // =====================================================================
 //  Qui est concerne
 // =====================================================================
-bool IsSimulatedNpc(const FNpcRecord& Record)
-{
-	return Record.State.bAlive && Record.Identity.Kind == ENpcKind::Npc;
-}
-
 bool IsInWorld(const FNpcRecord& Record)
 {
 	if (!Record.State.bAlive) { return false; }
@@ -874,7 +869,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;

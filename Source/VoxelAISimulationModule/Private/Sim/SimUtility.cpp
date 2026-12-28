@@ -271,7 +271,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	// --- Rendre visite a la famille : le temps libre d'un sociable. Seulement si le projet est actif ---
 	const FSimProject* Court = Mind ? FindProject(*Mind, EProjectType::Courtship) : nullptr;   // phase 8 : la personne qu'il frequente passe d'abord
 	if (const FSimProject* Visit = Court ? Court : Mind ? FindProject(*Mind, EProjectType::VisitFamily) : nullptr;
-		Visit && !IsSickHome(World, Visit->Target))       // phase 8 : on evite la maison d'un malade
+		Visit && !(TalkOn(World) ? KnowsSickHome(World, R, Visit->Target) : IsSickHome(World, Visit->Target)))       // phase 8 : on evite la maison d'un malade
 	{
 		const int32 C[] = {
 			World.Mind.VisitBaseScore + (One - World.Mind.VisitBaseScore) * (int32)Visit->Strength / 255,
@@ -290,6 +290,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		O.AddTerm(EScoreTerm::Fatigue, C[2]);
 		UtilApply(O, EScoreTerm::Sociability, PersonalityWeight(P[(int32)EPersonalityAxis::Sociability]));
 		if (Court) { UtilApply(O, EScoreTerm::Bond, One + World.Couple.VisitBonus); }
+		if (const int32 W = ContemptPerMille(World, R, Visit->Target); W != One) { UtilApply(O, EScoreTerm::Emotion, W); }
 	}
 
 	// --- Phase 7 : aller sur la tombe, rester dans sa rupture ---

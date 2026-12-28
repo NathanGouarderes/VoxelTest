@@ -8,10 +8,13 @@
 #include "Structs/FTreeScatter.h"
 #include "Sim/SimNpcSheet.h"
 #include "Sim/SimEmotion.h"
+#include "Sim/SimPlayers.h"
+#include "Sim/SimTalk.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
 #include "Tasks/Task.h"
 
@@ -307,6 +310,7 @@ bool UNpcLandSubsystem::TryStartBuild()
 
 	FSimWorldConfig Config;
 	Config.DailyLife.bUseUtility = true;
+	Config.Talk.bRecordTalks = true;                         // les 20 000 dernieres paroles, pour VoxelAI.Rumour (borne, jamais sauvegarde)
 	Config.Town.OriginMeters = FIntVector(NpcLandToMeters(Site->CenterVox.X, VoxCm), NpcLandToMeters(Site->CenterVox.Y, VoxCm), NpcLandToMeters(Site->GroundZ, VoxCm));
 	Config.Town.HousePositionsMeters = Houses;
 	Config.Town.bHasCemetery = bChurch;
@@ -450,6 +454,37 @@ void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 			++EventCount;                                      // la vue des champs doit le savoir : des paysans ont quitte leur sole
 		}
 	}
+	if (Op.MaterialId == 0) { AccuseDigger(FIntPoint((int32)((int64)Op.CenterVoxel.X * VoxCm / 100), (int32)((int64)Op.CenterVoxel.Y * VoxCm / 100))); }
+}
+
+// Phase 8C. L'evenement du terrain ne dit pas QUI a creuse : chaque habitant accuse le joueur qu'il voit le plus pres du
+// trou. Il peut se tromper. Creuser longtemps au meme endroit ne pose la question qu'une fois par minute de jeu.
+void UNpcLandSubsystem::AccuseDigger(FIntPoint HoleMeters)
+{
+	const int64 Minute = Village->Now / 60;
+	const FIntPoint Away = HoleMeters - LastHoleMeters;
+	if (!TalkOn(*Village) || (Minute == LastHoleMinute && FMath::Max(FMath::Abs(Away.X), FMath::Abs(Away.Y)) < 20)) { return; }
+	LastHoleMinute = Minute;
+	LastHoleMeters = HoleMeters;
+	TArray<FSimSeenPlayer> Players;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		const APlayerState* PS = PC ? PC->PlayerState.Get() : nullptr;
+		if (!Pawn || !PS) { continue; }
+		const FVector P = Pawn->GetActorLocation() / 100.0;
+		const FIntPoint Meters(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y));
+		const FIntPoint D = Meters - HoleMeters;
+		if (FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)) > Village->Talk.HolePlayerMeters) { continue; }
+		// Le meme joueur garde le meme dossier : un UUID tire de son identifiant, qui n'est ecrit nulle part.
+		const FUniqueNetIdRepl& Net = PS->GetUniqueId();
+		const FString Key = Net.IsValid() ? Net->ToString() : FString::Printf(TEXT("local-%d"), PS->GetPlayerId());
+		const FNpcId Id = RegisterPlayerCharacter(*Village, FGuid::NewDeterministicGuid(Key), ENpcSex::Male);
+		if (Id.IsValid()) { Players.Add({ Id, Meters }); }
+	}
+	const int32 Accusers = Players.Num() > 0 ? TalkOnHole(*Village, HoleMeters, Players) : 0;
+	if (Accusers > 0) { UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | trou en (%d m, %d m) : %d habitants ont vu un joueur"), HoleMeters.X, HoleMeters.Y, Accusers); }
 }
 
 // =====================================================================
@@ -633,6 +668,52 @@ namespace
 		});
 	}
 
+	void NpcLandRumourCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			const FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() < 2) { UE_LOG(LogVoxelAI, Display, TEXT("%s\n%s"), *DescribeTalk(Village), *ListRumours(Village, 20)); return; }
+			const EFactType Type = (EFactType)FMath::Clamp(FCString::Atoi(*Args[0]), 0, (int32)EFactType::Count - 1);
+			const FNpcId Subject((uint32)FCString::Strtoui64(*Args[1], nullptr, 10));
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *FormatRumour(Village, Type, Subject, Args.Num() > 2 ? (uint32)FCString::Strtoui64(*Args[2], nullptr, 10) : 0));
+		});
+	}
+
+	void NpcLandTellCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() < 2) { UE_LOG(LogVoxelAI, Display, TEXT("Usage : VoxelAI.Tell <id> <id>")); return; }
+			const FNpcId A((uint32)FCString::Strtoui64(*Args[0], nullptr, 10)), B((uint32)FCString::Strtoui64(*Args[1], nullptr, 10));
+			const int32 Said = Converse(Village, A, B, Village.Talk.MaxItems);
+			UE_LOG(LogVoxelAI, Display, TEXT("%u et %u : %d nouvelles echangees\n%u\n%s\n%u\n%s"), A.Value, B.Value, Said, A.Value, *FormatTalkSheet(Village, A), B.Value, *FormatTalkSheet(Village, B));
+			Land.NoteVillageChanged();
+		});
+	}
+
+	void NpcLandInfectCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() < 2)
+			{
+				FString Names;
+				for (int32 i = 0; i < Village.Health.Diseases.Num(); ++i) { Names += FString::Printf(TEXT(" %d=%s"), i, Village.Health.Diseases[i].Name); }
+				UE_LOG(LogVoxelAI, Display, TEXT("Usage : VoxelAI.Infect <id> <maladie> ;%s\n%s"), *Names, *DescribeHealth(Village));
+				return;
+			}
+			const FNpcId Id((uint32)FCString::Strtoui64(*Args[0], nullptr, 10));
+			const int32 Disease = FCString::Atoi(*Args[1]);
+			const FNpcRecord* R = Village.FindNpc(Id);
+			const bool bCaught = R && IsSimulatedNpc(*R) && Village.Health.Diseases.IsValidIndex(Disease) && CatchDisease(Village, Id, Disease);
+			UE_LOG(LogVoxelAI, Display, TEXT("%u : %s"), Id.Value, bCaught ? *FormatHealthSheet(Village, Id) : TEXT("rien (inconnu, immunise, ou deja plus gravement malade)"));
+			Land.NoteVillageChanged();
+		});
+	}
+
 	void NpcLandMoodsCommand(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeMoods(*Land.GetVillage())); });
@@ -670,6 +751,15 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs GNpcFamilyCommand(TEXT("VoxelAI.Family"),
 		TEXT("Phase 8 : couple, frequentation, refus et services d'un habitant (serveur). Usage : VoxelAI.Family [id] ; sans id : tout le village."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandFamilyCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcRumourCommand(TEXT("VoxelAI.Rumour"),
+		TEXT("Phase 8 : ce qui se raconte (serveur). Usage : VoxelAI.Rumour [type sujet objet] ; sans argument : les nouvelles les plus connues."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandRumourCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcTellCommand(TEXT("VoxelAI.Tell"),
+		TEXT("Phase 8 : fait parler deux habitants tout de suite et montre leurs carnets (serveur). Usage : VoxelAI.Tell <id> <id>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandTellCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcInfectCommand(TEXT("VoxelAI.Infect"),
+		TEXT("Phase 8 : rend un habitant malade (serveur). Usage : VoxelAI.Infect <id> <maladie> ; sans argument : la liste des maladies."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandInfectCommand));
 	FAutoConsoleCommandWithWorldAndArgs GNpcVillageCommand(TEXT("VoxelAI.Village"),
 		TEXT("Resume du village simule : habitants, terres, temps de calcul (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandVillageCommand));

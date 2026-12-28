@@ -76,6 +76,7 @@ namespace
 		case EOpinionReason::RefusedHelp:   return TEXT("RefusedHelp");
 		case EOpinionReason::Defiance:      return TEXT("Defiance");
 		case EOpinionReason::Inheritance:   return TEXT("Inheritance");
+		case EOpinionReason::Reputation:    return TEXT("Reputation");
 		case EOpinionReason::Separation:    return TEXT("Separation");
 		case EOpinionReason::FamilyAlliance: return TEXT("FamilyAlliance");
 		case EOpinionReason::Count:         break;
@@ -93,8 +94,12 @@ namespace
 	}
 
 	// Les raisons CALCULEES de l'opinion de A sur B, dans un ordre FIXE.
-	template <typename TAlloc>
-	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, FSimTime Now, TArray<FOpinionLine, TAlloc>& Out)
+	// La somme seule, sans ecrire de lignes : GetOpinion est appelee des dizaines de millions de fois en vingt ans.
+	struct FSocialSum { int32 Total = 0; EOpinionReason Skip = EOpinionReason::Count; };
+	void AddComputedLine(FSocialSum& Out, EOpinionReason Reason, int32 Value) { Out.Total += Reason != Out.Skip ? Value : 0; }
+
+	template <typename TOut>
+	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, FSimTime Now, TOut& Out)
 	{
 		const FNpcRecord* RecordA = World.FindNpc(A);
 		const FNpcRecord* RecordB = World.FindNpc(B);
@@ -138,6 +143,7 @@ namespace
 
 		// ---------- Services recus (phase 8) ----------
 		if (const int32 Helped = HelpedValue(World, A, B, Now)) { AddComputedLine(Out, EOpinionReason::Helped, Helped); }
+		if (const int32 Reputation = ReputationValue(World, *RecordA, B, Now)) { AddComputedLine(Out, EOpinionReason::Reputation, Reputation); }
 
 		// ---------- Compatibilite ----------
 		// Le caractere de NAISSANCE (phase 7, choix ecrit) : l'opinion est recalculee a la lecture, et un ecart de quelques points
@@ -252,10 +258,10 @@ TArray<FOpinionLine> ExplainOpinion(const FSimWorld& World, FNpcId Holder, FNpcI
 int32 GetOpinionExcept(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now, EOpinionReason Skip)
 {
 	// Les memes lignes qu'ExplainOpinion, sans allocation (appele des millions de fois) ; Skip = Count : toutes.
-	TArray<FOpinionLine, TInlineAllocator<16>> Lines;
-	ComputeOpinionLines(World, Holder, Target, Now, Lines);
-	int32 Total = 0;
-	for (const FOpinionLine& Line : Lines) { Total += Line.Reason != Skip ? Line.Value : 0; }
+	FSocialSum Sum;
+	Sum.Skip = Skip;
+	ComputeOpinionLines(World, Holder, Target, Now, Sum);
+	int32 Total = Sum.Total;
 	if (const TArray<int32>* Positions = World.OpinionsByPair.Find(MakeOpinionPairKey(Holder, Target)))
 	{
 		for (const int32 Position : *Positions)

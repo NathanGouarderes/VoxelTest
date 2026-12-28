@@ -394,6 +394,7 @@ void FamilyAfterBirth(FSimWorld& World, FNpcId IdChild)
 		const int32 Yes = 400 + 4 * (ValueAt(World, *F, ESimValue::Honour) - 50) + 5 * (ValueAt(World, *F, ESimValue::Family) - 50) + 4 * GetOpinion(World, IdF, IdM, World.Now);
 		const int32 No = 300 + (Wife && Wife->State.bAlive ? 300 + 2 * GetOpinion(World, IdF, F->State.Spouse, World.Now) : 0);
 		FamilyRecognise(World, IdChild, IdF, Yes >= No);
+		if (Yes < No) { WitnessHome(World, M->State.Home, EFactType::UnrecognisedChild, IdF, IdChild.Value); }
 	}
 	if (!M || !IsSimulatedNpc(*M)) { return; }
 	int32 Risk = World.Family.MotherDeathPerMille * 1000;       // en millioniemes
@@ -574,8 +575,9 @@ void AddFamilyOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOpti
 			if (!L || Other < F.PlayMinAge || Other > F.PlayMaxAge || FMath::Abs(Other - Age) > F.PlayAgeGap || FindVisibleIllness(World, O.Identity.Id)) { continue; }
 			const FIntVector D = L->PositionMeters - Home->PositionMeters;
 			const int32 Meters = FMath::Abs(D.X) + FMath::Abs(D.Y);
+			if (Meters > 600 || 10 * 100 - Meters / 2 <= BestScore) { continue; }      // meme adore, il ne passerait pas devant
 			const int32 Score = 10 * GetOpinion(World, R.Identity.Id, O.Identity.Id, World.Now) - Meters / 2;
-			if (Meters <= 600 && Score > BestScore) { BestScore = Score; Where = O.State.Home; }
+			if (Score > BestScore) { BestScore = Score; Where = O.State.Home; }
 		}
 	}
 	if (!Where.IsValid()) { return; }
@@ -604,7 +606,8 @@ void FamilyPlayEnd(FSimWorld& World, FNpcId Child, FLocationId Where)
 		for (int32 n = 0; List && n < List->Num(); ++n)
 		{
 			const FNpcRecord& O = World.Population[(*List)[n]];
-			if (!IsSimulatedNpc(O) || O.State.Home != Where || O.Identity.Id == Child || FMath::Abs(O.GetAgeYears(World.Now) - Age) > World.Family.PlayAgeGap) { continue; }
+			if (Best >= 100) { break; }                             // personne ne peut faire mieux : inutile de lire les autres
+			if (O.State.Home != Where || !IsSimulatedNpc(O) || O.Identity.Id == Child || FMath::Abs(O.GetAgeYears(World.Now) - Age) > World.Family.PlayAgeGap) { continue; }
 			const int32 Opinion = GetOpinion(World, Child, O.Identity.Id, World.Now);
 			if (Opinion > Best) { Best = Opinion; Friend = O.Identity.Id; }
 		}
@@ -841,6 +844,10 @@ void FamilyOnDeath(FSimWorld& World, FNpcId Dead, uint8 Cause)
 		{
 			bWins = ArbitrateHeirs(World, (int32)(Land - World.Parcels.GetData()), World.FindNpc(Heirs[LandHeir])->State.Home, Heirs[LandHeir], H.State.Home, Heirs[i]);
 		}
+		// Phase 8C : les deux maisons parleront de cette dispute. Subject : celui qui a la terre ; Object : celui qui conteste.
+		const FNpcId Has = bWins ? Heirs[i] : Rival, Wants = bWins ? Rival : Heirs[i];
+		WitnessHome(World, World.FindNpc(Has)->State.Home, EFactType::HeirQuarrel, Has, Wants.Value);
+		WitnessHome(World, World.FindNpc(Wants)->State.Home, EFactType::HeirQuarrel, Has, Wants.Value);
 		if (bWins) { MergeOpinion(World, Rival, Heirs[i], EOpinionReason::Inheritance, World.Family.HeirGrudge, FMath::Abs(World.Family.HeirGrudge), Long); LandHeir = i; break; }
 		MergeOpinion(World, Heirs[i], Rival, EOpinionReason::Inheritance, World.Family.HeirGrudge, FMath::Abs(World.Family.HeirGrudge), Long);
 	}

@@ -8,6 +8,7 @@
 #include "Sim/SimFamily.h"
 #include "Sim/SimHealth.h"
 #include "Sim/SimBond.h"
+#include "Sim/SimTalk.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -190,15 +191,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimFamilyGenerationsTest, "VoxelSim.Family.Thr
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FSimFamilyGenerationsTest::RunTest(const FString& Parameters)
 {
-	for (int32 Custom = 0; Custom < 3; ++Custom)
+	// Une rancune qui traverse trois generations est rare, et depend de qui herite de quoi : environ un village sur trois en
+	// soixante ans (mesure sur les graines 60 a 65). Trois graines fixees d'avance, trois coutumes : neuf villages.
+	int32 Grudges = 0;
+	for (int32 Run = 0; Run < 9; ++Run)
 	{
+		const uint64 Seed = 60 + Run / 3;
+		const int32 Custom = Run % 3;
 		FSimWorld World;
-		FamTestMakeWorld(World, 60, 25, [Custom](FSimWorldConfig& C) { C.Family.Custom = Custom; });
+		FamTestMakeWorld(World, Seed, 25, [Custom](FSimWorldConfig& C) { C.Family.Custom = Custom; C.Talk.bRecordTalks = true; C.Talk.RecordMax = 20000000; });
 		const FSimTime Start = World.Now;
 		for (int32 Year = 0; Year < 60; ++Year)
 		{
 			AdvanceSimTo(World, World.Now + SimTime::Year);
-			if (!FamTestSound(*this, World, *FString::Printf(TEXT("coutume %d, an %d"), Custom, Year + 1))) { return false; }
+			if (!FamTestSound(*this, World, *FString::Printf(TEXT("graine %d, coutume %d, an %d"), (int32)Seed, Custom, Year + 1))) { return false; }
 		}
 		int32 Weddings = 0;
 		for (const FChronicleEntry& E : World.Chronicle)
@@ -215,7 +221,31 @@ bool FSimFamilyGenerationsTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("Coutume %d : %d vivants apres 60 ans, %d noces\n%s\n%s"), Custom, FamTestLiving(World), Weddings, *DescribeFamily(World), *DescribeHealth(World)));
 		TestTrue(TEXT("le village vit encore"), FamTestLiving(World) > 40);
 		TestTrue(TEXT("des noces, des heritages"), Weddings > 10 && World.FamilyStats.Inheritances > 5);
+		// Phase 8C : une rancune de famille, du grand-parent au parent, puis du parent a l'enfant. Rien n'est plante a la main.
+		auto IsParent = [&World](FNpcId Parent, FNpcId Child) { const FNpcRecord* R = World.FindNpc(Child); return R && (R->Identity.Father == Parent || R->Identity.Mother == Parent); };
+		TArray<const FSimTalkRecord*> FromParent;
+		int32 Here = 0;
+		for (const FSimTalkRecord& L : World.TalkLog)
+		{
+			if (!FactDef(L.Type).bFamilyOnly || L.Outcome != ETalkOutcome::Learned || !IsParent(L.From, L.To) || L.HeardObject == L.To.Value) { continue; }
+			for (const FSimTalkRecord* Before : FromParent)
+			{
+				if (Before->To != L.From || Before->Type != L.Type || Before->HeardSubject != L.SaidSubject || Before->HeardObject != L.SaidObject) { continue; }
+				// Le parent a pu en avoir confirmation ailleurs entre-temps : on compare ce qu'il DIT a ce que l'enfant retient.
+				if (L.HeardCertainty >= L.SaidCertainty) { AddError(TEXT("la rancune grandit en passant")); return false; }
+				if (++Here == 1)
+				{
+					AddInfo(FString::Printf(TEXT("Rancune de trois generations : %u (grand-parent) dit a %u (%d pour mille), qui dit a %u (%d pour mille), %d ans plus tard : « %u %s %u »"),
+						Before->From.Value, Before->To.Value, (int32)Before->HeardCertainty, L.To.Value, (int32)L.HeardCertainty, (L.Minute - Before->Minute) / (365 * 24 * 60), L.HeardSubject.Value, FactDef(L.Type).Name, L.HeardObject));
+				}
+				break;
+			}
+			FromParent.Add(&L);
+		}
+		AddInfo(FString::Printf(TEXT("Coutume %d : %d rancunes dites par un parent, %d arrivees jusqu'au petit-enfant\n%s"), Custom, FromParent.Num(), Here, *DescribeTalk(World)));
+		Grudges += Here;
 	}
+	TestTrue(TEXT("une rancune se retrouve chez un petit-enfant"), Grudges > 0);
 	return true;
 }
 

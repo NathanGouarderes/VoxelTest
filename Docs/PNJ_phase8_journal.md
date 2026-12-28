@@ -1,6 +1,6 @@
 # Phase 8 — journal
 
-État : **8A et 8B terminées**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
+État : **8A, 8B et 8C terminées**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
 Le début de ce journal décrit le noyau de la 8A (commit `c4c3d39`) ; la suite vient dessous, partie par partie.
 
 ## Où
@@ -169,7 +169,47 @@ villages les plus touchés, pas pour les cent.
 **Bugs trouvés par les mesures** : le soignant en visite était exposé comme s'il vivait dans la maison (la peste tuait un quart du
 village) ; la vue du champ ignorait le rendement réduit d'un enfant ou d'un malade.
 
+## 8C : savoir, parler, mentir
+
+**Fait** : carnets de 24 faits, témoins, conversation, déformation, écho, mensonge, réputation, secret, liaisons, rancunes, pardon,
+trous creusés par un joueur. Sauvegarde version 13. Coupures : `-notalk -noaffair -nolie`.
+
+**Vérifications finales**
+- 113 tests `VoxelSim` sur 113, sur le code final. Sommes de référence des anciens tests inchangées.
+- Neuf villages de vingt ans : `-nobond` redonne la phase 7, `-notalk` redonne la 8B, ligne à ligne, 9 sur 9 chacun.
+- Solutions des 18 exercices compilées et testées (3 tests), puis retirées du code.
+- Dans le vrai jeu (copie isolée, sans fenêtre, 4 minutes) : village de 750 habitants, aucun plantage. `VoxelAI.Village`, `Bonds`,
+  `Family`, `Rumour`, `Infect`, `Tell` et `NpcSheet` répondent. Au premier jour, les carnets sont vides : `Tell` n'échange rien, c'est
+  normal. **Non essayé en jeu** : creuser un trou devant un témoin, et une rumeur après plusieurs jours.
+
+**Villages** (20 ans, sans peste) : 5 635 habitants contre 5 732 en phase 7 (−1,7 %, limite ±20 %) ; 171 morts de faim contre 493, dont
+165 dans le seul village `plain1`. Les famines sont chaotiques : une version précédente donnait 77, une autre 175.
+
+**Temps de calcul : la limite de +15 % n'est pas tenue de façon sûre.** Cinq paires alternées contre le vrai binaire de la phase 7, médianes :
+
+| Série | Phase 7 | Phase 8 | Écart |
+|---|---|---|---|
+| 1 | 91,89 s | 104,76 s | +14,0 % |
+| 2, après le réglage des rancunes | 91,42 s | 105,29 s | +15,2 % |
+| 3, code final, peste coupée : **la mesure officielle** | 90,49 s | 105,54 s | **+16,6 %** |
+
+La troisième contient un essai anormal (120 s), que la médiane absorbe. La règle « cette série compte, quel que soit son résultat » était
+fixée avant de la lancer. Première version : +28 %. Pistes : `BondRelaxPerMille`, `FamilyPlayEnd`, `BondPrune`, `TlkGather`.
+
+**Valeurs [P] changées, avec leur mesure**
+- Liaisons : affection du conjoint sous 20 (sans la ligne « conjoint » de +40), estime 40, freins 0. Le document (10 et 50) donnait zéro
+  liaison en 180 années de village. Résultat : 6 à 13 pour mille des couples par an, sous la cible de 1 à 3 %.
+- `GrudgeFresh` 200 → 250 : un parent moyen ne racontait jamais une vieille rancune. Le petit-enfant est atteint dans 6 villages sur 18
+  au lieu de 1. `Family.ThreeGenerations` juge maintenant neuf villages (graines 60 à 62), choisies avant la mesure.
+- Une rumeur touche la moitié du village en 3 à 7 jours : plus vite que le modèle du document (9 à 10).
+
+**Bug trouvé par un test** : une partie rechargée ne suivait plus le même cours (`IsSharingPlace`, voir le cours, section 8).
+
+**Limites connues** : l'évènement du terrain ne dit pas qui creuse, les témoins accusent le joueur visible le plus proche ; aucun
+fait ne porte de quantité ; « a aidé le village » attend la phase 12 et « a tué » la phase 9.
+
 ## À faire
 
-- 8C, 8D.
+- 8D : **accord de l'utilisateur nécessaire** (téléchargement d'un moteur et de modèles).
+- Ramener le temps de calcul sous +15 %.
 - Essai en réseau, à plusieurs joueurs.

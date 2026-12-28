@@ -211,6 +211,8 @@ VOXELAISIMULATIONMODULE_API bool  IsDrawnToSameSex(const FCoupleRules& Rules, ui
 VOXELAISIMULATIONMODULE_API bool  SameSexMarriageAllowed(const FCoupleRules& Rules, uint64 RegionSeed);
 VOXELAISIMULATIONMODULE_API bool  AreAttracted(const FSimWorld& World, const FNpcRecord& A, const FNpcRecord& B);
 /** Parents, enfants, freres et soeurs, oncles, tantes, neveux, nieces, cousins germains. */
+/** Lui-meme, ses parents et ses grands-parents. A garder quand on compare UNE personne a beaucoup d'autres. */
+VOXELAISIMULATIONMODULE_API void NearAncestors(const FSimWorld& World, const FNpcRecord& R, TArray<FNpcId, TInlineAllocator<7>>& Out);
 VOXELAISIMULATIONMODULE_API bool  AreNearKin(const FSimWorld& World, const FNpcRecord& A, const FNpcRecord& B);
 VOXELAISIMULATIONMODULE_API const FSimCourtship* FindCourtship(const FSimWorld& World, FNpcId Id);
 VOXELAISIMULATIONMODULE_API bool  CanCourt(const FSimWorld& World, const FNpcRecord& A, const FNpcRecord& B);

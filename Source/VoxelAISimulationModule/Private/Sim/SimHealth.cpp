@@ -331,6 +331,7 @@ void AddHealthOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOpti
 		const FSimIllness& I = World.Illnesses[(Start + k) % N];
 		const FNpcRecord* S = World.FindNpc(I.Npc);
 		if (!S || I.Npc == R.Identity.Id || I.CareToday >= H.CareHoursPerDay || !HeaVisible(World, I) || I.Severity == (uint8)EIllnessSeverity::Light) { continue; }
+		if (TalkOn(World) && S->State.Home != R.State.Home && !KnowsSick(World, R.Identity.Id, I.Npc)) { continue; }   // phase 8C : on ne soigne que ce que l'on sait
 		const FSimLocation* At = FindLocation(World, S->State.Home);
 		const int32 Opinion = GetOpinion(World, R.Identity.Id, I.Npc, World.Now);
 		if (!At || Opinion <= 0) { continue; }

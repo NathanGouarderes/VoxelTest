@@ -165,6 +165,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	if (World.Bond.bEnabled) { Text += FormatBondSheet(World, Id) + TEXT("\n") + FormatCoupleSheet(World, Id) + TEXT("\n"); }   // phase 8
 	if (FamilyOn(World)) { Text += FormatFamilySheet(World, Id) + TEXT("\n"); }
 	if (HealthOn(World)) { Text += FormatHealthSheet(World, Id) + TEXT("\n"); }
+	if (TalkOn(World)) { Text += FormatTalkSheet(World, Id) + TEXT("\n"); }
 	SheetAppendHousehold(World, *R, Text);
 	SheetAppendLand(World, *R, Text);
 	SheetAppendOptions(World, *R, Text);

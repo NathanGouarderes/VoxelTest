@@ -30,8 +30,8 @@ enum class EEmotion : uint8
 	Joy = 0, Pride = 1, Gratitude = 2, Affection = 3, Relief = 4, Hope = 5,
 	Grief = 6, Fear = 7, Anger = 8, Shame = 9, Guilt = 10, Loneliness = 11,
 	Envy = 12,        // inactive : sa cause arrive en phase 9
-	Jealousy = 13,    // inactive : phase 8
-	Contempt = 14,    // inactive : phase 8
+	Jealousy = 13,    // phase 8 : suit la croyance, pas la verite
+	Contempt = 14,    // phase 8
 	Count
 };
 
@@ -61,6 +61,9 @@ enum class EFeelingCause : uint8
 	Separated = 28,      // phase 8 : son conjoint a quitte la maison
 	Play = 29,           // phase 8 : une heure de jeu
 	DreamRefused = 30,   // phase 8 : aucun maitre pour le metier de sa passion
+	Talk = 31,           // phase 8 : recue en parlant : ne se retransmet JAMAIS
+	Betrayed = 32,       // phase 8 : il croit a une liaison de son conjoint
+	Despised = 33,       // phase 8 : il a appris un acte contraire a ses valeurs
 	Count
 };
 

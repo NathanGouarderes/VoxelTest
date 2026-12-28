@@ -20,6 +20,7 @@
 #include "Sim/SimCouple.h"
 #include "Sim/SimHealth.h"
 #include "Sim/SimFamily.h"
+#include "Sim/SimTalk.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -60,8 +61,38 @@ struct FSimWorldConfig
 	FCoupleRules       Couple;
 	FHealthRules       Health;
 	FFamilyRules       Family;
+	FTalkRules         Talk;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
+};
+
+// Id -> position dans Population. Les Id d'une ville tiennent dans une petite plage (foyer x 32 + rang) : une table directe
+// remplace la recherche hachee, lue des centaines de millions de fois en vingt ans. Hors plage (joueurs, autre ville) : la TMap.
+struct FSimIdIndex
+{
+	const int32* Find(uint32 Id) const
+	{
+		const uint32 K = Id - Base;
+		if (K < (uint32)Direct.Num()) { return Direct[K] != INDEX_NONE ? &Direct[K] : nullptr; }
+		return Far.Find(Id);
+	}
+	bool Contains(uint32 Id) const { return Find(Id) != nullptr; }
+	void Add(uint32 Id, int32 Index)
+	{
+		if (Direct.Num() == 0 && Far.Num() == 0) { Base = Id & ~31u; }
+		const uint32 K = Id - Base;
+		if (K >= MaxDirect) { Far.Add(Id, Index); return; }
+		while ((uint32)Direct.Num() <= K) { Direct.Add(INDEX_NONE); }
+		Direct[K] = Index;
+	}
+	void Reset() { Direct.Reset(); Far.Reset(); Base = 0; }
+	void Reserve(int32 Num) { Direct.Reserve(Num); }
+
+private:
+	static constexpr uint32 MaxDirect = 1u << 18;   // 1 Mo au plus
+	uint32 Base = 0;
+	TArray<int32> Direct;
+	TMap<uint32, int32> Far;
 };
 
 struct FSimWorld
@@ -87,6 +118,7 @@ struct FSimWorld
 	FCoupleRules         Couple;
 	FHealthRules         Health;
 	FFamilyRules         Family;
+	FTalkRules           Talk;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -147,9 +179,12 @@ struct FSimWorld
 	TArray<FSimApprentice>       Apprentices;       // phase 8B : tries par PNJ
 	TArray<FNpcId>               OrphansAlone;      // phase 8B : enfants sans aucun grand chez eux
 	TArray<FSimInheritance>      Inheritances;      // phase 8B : les heritages et leurs raisons (vingt ans)
+	TArray<TArray<FSimFact>>     Facts;             // phase 8C : les carnets, PARALLELE a Population (peut etre plus court) ; 24 lignes contigues au plus
+	TArray<FSimPardon>           Pardons;           // phase 8C : rancunes adoucies, triees par (qui, envers qui)
+	TArray<FSimTold>             Told;              // phase 8C : ce qui a deja ete dit a qui (soixante jours)
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
-	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
+	FSimIdIndex                  IndexById;         // Id -> position dans Population
 	TMap<uint64, TArray<int32>>  OpinionsByPair;    // cle de paire -> positions dans Opinions
 	TMap<uint32, TArray<int32>>  MemoriesByOwner;   // Id -> positions dans Memories
 	TMap<uint32, TArray<uint32>> ChildrenByParent;  // Id d'un parent -> Id de ses enfants
@@ -176,7 +211,10 @@ struct FSimWorld
 
 	TMap<FIntPoint, TArray<FSimTrip>> TripsByCell;  // phase 8 : trajets en cours par cellule, tries par Id (nettoyes a la lecture et chaque nuit)
 	TMap<uint32, TArray<int32>>  ServicesByOwner;   // phase 8 : Id -> positions dans Services
+	TArray<uint64>               ServiceMask;       // derive, parallele a Population : un bit par bienfaiteur possible (un bit en trop ne coute qu'une lecture)
 	TMap<int32, TArray<int32>>   PeopleByBirth;     // phase 8 : (tranche de cinq ans de naissance, sexe) -> positions dans Population
+	TSet<uint64>                 ToldKeys;          // phase 8C : les cles de Told (recherche seulement)
+	TArray<uint64>               FactMask;          // phase 8C, derive : parallele a Facts. Un bit par coupable possible ; 0 : rien a lire
 	TArray<FSimHelpRequest>      HelpRequests;      // phase 8 : demandes d'aide de ce matin, triees (type, demandeur)
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
@@ -197,9 +235,12 @@ struct FSimWorld
 	FCoupleStats                 CoupleStats;
 	FHealthStats                 HealthStats;
 	FFamilyStats                 FamilyStats;
+	FTalkStats                   TalkStats;
+	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 
-	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
-	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;
+	// Pointeur DANS le tableau : invalide apres un Add.
+	FNpcRecord* FindNpc(FNpcId Id) { const int32* Index = IndexById.Find(Id.Value); return Index ? &Population[*Index] : nullptr; }
+	const FNpcRecord* FindNpc(FNpcId Id) const { const int32* Index = IndexById.Find(Id.Value); return Index ? &Population[*Index] : nullptr; }
 };
 
 // L'argument par defaut n'est QUE dans le header : les appels a 4 arguments compilent toujours.

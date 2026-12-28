@@ -256,6 +256,9 @@ namespace
 		case EFeelingCause::Separated:        return World.Couple.SeparationGriefDays;
 		case EFeelingCause::Play:             return 1;
 		case EFeelingCause::DreamRefused:     return World.Family.PassionGriefDays;
+		case EFeelingCause::Talk:             return World.Talk.PassEmotionDays;
+		case EFeelingCause::Betrayed:         return World.Talk.JealousyDays;
+		case EFeelingCause::Despised:         return World.Talk.ContemptDays;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -310,8 +313,8 @@ namespace
 		/* Guilt */      {  100,   400,  -200,     0,     0,     0,     0 },
 		/* Loneliness */ {    0,   100,   250,   500,     0,     0,     0 },
 		/* Envy */       {    0,     0,     0,     0,     0,     0,     0 },
-		/* Jealousy */   {    0,     0,     0,     0,     0,     0,     0 },
-		/* Contempt */   {    0,     0,     0,     0,     0,     0,     0 },
+		/* Jealousy */   { -200,  -200,   200,  -200,     0,   200,     0 },
+		/* Contempt */   {    0,     0,     0,     0,     0,     0,     0 },   // ne touche que la personne meprisee : ContemptPerMille
 	};
 
 	EEmoColumn EmoColumnOf(EActivityOption O)
@@ -862,7 +865,7 @@ void AddFeelingAndSpread(FSimWorld& World, FNpcId Id, EEmotion Emotion, int32 Am
 	if (!EmoOn(World)) { return; }
 	AddFeeling(World, Id, Emotion, Amount, Cause, CauseId);
 	const bool bContagious = Emotion == EEmotion::Fear || Emotion == EEmotion::Grief || Emotion == EEmotion::Anger || Emotion == EEmotion::Joy;
-	if (!bContagious || Cause == EFeelingCause::Contagion) { return; }   // une emotion recue d'un proche ne se retransmet jamais
+	if (!bContagious || Cause == EFeelingCause::Contagion || Cause == EFeelingCause::Talk) { return; }   // une emotion recue d'un proche ne se retransmet jamais
 	const FNpcRecord* R = World.FindNpc(Id);
 	if (!R) { return; }
 	TArray<FNpcId, TInlineAllocator<32>> Mates;
@@ -1114,7 +1117,11 @@ void EmotionOnLandChronicle(FSimWorld& World, EChronicleType Type, FNpcId A, FNp
 	switch (Type)
 	{
 	case EChronicleType::LandTaken:       AddFeeling(World, A, EEmotion::Hope, E.LandHope, EFeelingCause::LandGained, 0); break;
-	case EChronicleType::LandArbitration: AddFeelingAndSpread(World, B, EEmotion::Anger, E.LandAnger, EFeelingCause::LandRefused, A.Value); break;
+	case EChronicleType::LandArbitration: AddFeelingAndSpread(World, B, EEmotion::Anger, E.LandAnger, EFeelingCause::LandRefused, A.Value);
+		// Phase 8 : les deux maisons savent qui a eu la terre, et qui la voulait.
+		if (const FNpcRecord* Winner = World.FindNpc(A)) { WitnessHome(World, Winner->State.Home, EFactType::TookLand, A, B.Value); }
+		if (const FNpcRecord* Loser = World.FindNpc(B)) { WitnessHome(World, Loser->State.Home, EFactType::TookLand, A, B.Value); }
+		break;
 	case EChronicleType::LandCleared:     AddFeeling(World, A, EEmotion::Pride, E.ClearedPride, EFeelingCause::Cleared, 0); break;
 	default: break;
 	}
@@ -1204,6 +1211,8 @@ void EmotionSeedsEaten(FSimWorld& World, FNpcId Cook)
 		AddFeeling(World, Id, EEmotion::Guilt, World.Emotion.BetraySeeds * ValueAt(World, *O, ESimValue::Family) / 100, EFeelingCause::SeedsEaten, R->State.Home.Value);
 		DriftValue(World, Id, ESimValue::Family, -1);
 	}
+	const FLocationId SeedHome = Key.Home;
+	WitnessHome(World, SeedHome, EFactType::AteSeeds, Cook, SeedHome.Value);   // phase 8 : la maison le sait
 }
 
 void EmotionAfterChoice(FSimWorld& World, const FNpcRecord& R, const FActivityOptions& Options, int32 Chosen)
@@ -1251,15 +1260,17 @@ void EmotionAfterFlight(FSimWorld& World, TConstArrayView<FNpcId> Fled, FIntPoin
 		TArray<FNpcId, TInlineAllocator<32>> Mates;
 		EmoHousemates(World, *R, Mates);
 		bool bLeft = false;
+		FNpcId Child;
 		for (const FNpcId M : Mates)
 		{
 			const FNpcRecord* C = World.FindNpc(M);
 			if (!C || C->GetAgeYears(World.Now) >= E.FleeChildAge) { continue; }
 			const bool bInZone = EmoDistSq(NpcPositionMeters(World, *C, World.Now), Center) <= ZoneSq || Fled.Contains(M);
 			// Le petit etait dans la zone et n'est pas parti avec lui (pas vers le meme abri) : il l'a laisse.
-			if (bInZone && !(Fled.Contains(M) && C->State.Activity.Location == MyShelter)) { bLeft = true; break; }
+			if (bInZone && !(Fled.Contains(M) && C->State.Activity.Location == MyShelter)) { bLeft = true; Child = M; break; }
 		}
 		if (!bLeft) { continue; }
+		WitnessHome(World, World.FindNpc(Id)->State.Home, EFactType::FledFamily, Id, Child.Value);   // phase 8
 		AddFeeling(World, Id, EEmotion::Guilt, E.BetrayFlee * ValueAt(World, *World.FindNpc(Id), ESimValue::Family) / 100, EFeelingCause::FledFamily, 0);
 		DriftValue(World, Id, ESimValue::Family, -1);
 	}
@@ -1384,7 +1395,7 @@ void ApplyEmotionToOption(const FSimWorld& World, const FNpcRecord& R, const FEm
 	{
 		const int32* L = View.Levels;
 		int64 Sum = 0;
-		for (int32 e = 0; e < (int32)EEmotion::Count; ++e) { Sum += (int64)EmoEffect[e][(int32)Col] * L[e] / EmoOne; }
+		for (int32 e = 0; e < (int32)EEmotion::Count; ++e) { if (L[e] != 0) { Sum += (int64)EmoEffect[e][(int32)Col] * L[e] / EmoOne; } }   // presque toutes sont a zero : autant de divisions evitees
 		int32 W = FMath::Clamp<int32>((int32)(EmoOne + Sum), 300, 1800);   // le plancher : une emotion n'interdit rien, seule une rupture le peut
 		if (Col == EEmoColumn::Sleep) { W = FMath::Max(W, EmoOne); }        // dormir peut etre augmente, jamais reduit
 		if (W != EmoOne)
@@ -1835,7 +1846,8 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("mort d'un proche de la maison"), TEXT("mort de faim sous son toit"), TEXT("danger"), TEXT("danger passe"), TEXT("naissance"), TEXT("mariage"),
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
-		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse") };
+		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse"),
+		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

@@ -60,6 +60,7 @@ enum class ESeedDomain : uint64
 	Couple = 21,             // phase 8 : attirance, recherche, frequentation
 	Health = 22,             // phase 8 : maladies, contagion, soins
 	Family = 23,             // phase 8 : naissances, metiers, heritage
+	Talk = 24,               // phase 8 : deformations, liaisons vues, coupables
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

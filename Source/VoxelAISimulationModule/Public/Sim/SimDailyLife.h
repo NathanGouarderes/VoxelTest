@@ -101,7 +101,7 @@ VOXELAISIMULATIONMODULE_API FSimTime NextTimeOfDay(FSimTime Now, FSimTime TimeOf
 VOXELAISIMULATIONMODULE_API bool     IsInDailyWindow(FSimTime TimeOfDaySeconds, FSimTime WindowStart, FSimTime WindowEnd);
 
 // ---------- Qui est concerne ----------
-VOXELAISIMULATIONMODULE_API bool IsSimulatedNpc(const FNpcRecord& Record);   // vivant ET PNJ
+inline bool IsSimulatedNpc(const FNpcRecord& Record) { return Record.State.bAlive && Record.Identity.Kind == ENpcKind::Npc; }   // vivant ET PNJ
 VOXELAISIMULATIONMODULE_API bool IsInWorld(const FNpcRecord& Record);        // vivant ET (PNJ ou joueur connecte)
 
 // ---------- Deplacements ----------
