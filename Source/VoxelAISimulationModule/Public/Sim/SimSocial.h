@@ -26,8 +26,19 @@ enum class EOpinionReason : uint8
 	Quarrel       = 8,   // phase 7 : "on s'est disputes"
 	Hosting       = 9,   // phase 7 : "il est reste chez moi et a mange mon pain"
 	SharedTime    = 10,  // phase 8 : le temps passe ensemble, FUSIONNE en une ligne par paire (MergeOpinion, SimBond.h)
+	Helped        = 11,  // phase 8 : CALCULEE depuis les services recus (HelpedValue, SimCouple.h) ; jamais stockee
+	RefusedHelp   = 12,  // phase 8 : "il pouvait m'aider, il a dit non"
+	Defiance      = 13,  // phase 8 : "il s'est marie contre mon avis"
+	Separation    = 14,  // phase 8 : "il a quitte la maison"
+	FamilyAlliance = 15, // phase 8 : nos familles sont liees par un mariage
 	Count
 };
+
+// Calculee a la lecture, donc jamais stockee. A utiliser au lieu de comparer les numeros : Helped est apres des raisons stockees.
+inline bool IsComputedReason(EOpinionReason Reason)
+{
+	return Reason <= EOpinionReason::Compatibility || Reason == EOpinionReason::Helped;
+}
 
 // Lien du proprietaire d'un souvenir avec le sujet de l'evenement.
 // Valeurs SAUVEGARDEES : ne jamais renumeroter.

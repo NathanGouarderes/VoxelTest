@@ -709,6 +709,8 @@ void ExecuteVillageDay(FSimWorld& World)
 	}
 	ExecuteTownDues(World);
 	if (Date.DayOfMonth == 1) { JoinKin(World); }
+	ServicesVillageDay(World);                                 // phase 8 : demandes d'aide, dons de nourriture
+	CoupleVillageDay(World);                                   // phase 8 : disputes ; le premier du mois, demandes et noces
 	EmptyDeadHomes(World);
 
 	// La terre : chaque foyer y repense au debut de chaque saison (a son jour, dans les premieres semaines), et apres un choc.

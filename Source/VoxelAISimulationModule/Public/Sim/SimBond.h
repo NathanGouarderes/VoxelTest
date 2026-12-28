@@ -24,7 +24,10 @@ struct FSimEvent;
 // Reglages. Configuration : non sauvegardee.
 struct FBondRules
 {
-	bool  bEnabled = true;
+	bool  bEnabled = true;                 // toute la partie 8A
+	bool  bCrossings = true;               // se croiser en chemin
+	bool  bMeals = true;                   // le repas en famille
+	bool  bServices = true;                // services rendus et demandes d'aide (FServiceRules)
 
 	// --- Rencontres au meme lieu ---
 	int32 EncounterDelayMinutes = 10;      // [P] la rencontre arrive 10 min apres la seconde arrivee, si les deux restent encore 10 min
@@ -39,7 +42,15 @@ struct FBondRules
 	int32 GainField = 2;                   // [P] travail aux champs (moisson, aide)
 	int32 GainWork = 1;                    // [P] atelier
 	int32 GainNeighbour = 1;               // [P] voisin salue
+	int32 GainCrossing = 1;                // [P] croisement en chemin
+	int32 GainMeal = 1;                    // [P] repas en famille
 	int32 SharedTimeCap = 30;              // le temps partage seul plafonne a +30
+
+	// --- En se croisant ---
+	int32 TripCellMeters = 40;             // [P]
+	int32 TripMaxCells = 8;                // cellules inscrites et lues par trajet
+	int32 TripMaxReads = 4;                // trajets lus par cellule : 32 comparaisons au plus
+	int32 MaxCrossingsPerDay = 1;          // [P] par personne, compris dans les 3 rencontres
 	int32 SharedTimeDays = 730;            // [P] il s'efface en ligne droite sur 2 ans
 
 	// --- Liens et amis ---
@@ -87,11 +98,23 @@ struct FSimOccupant
 	int32  Index = INDEX_NONE;
 };
 
+// Derive : un trajet en cours, inscrit dans une cellule qu'il traverse entre In et Out.
+struct FSimTrip
+{
+	FNpcId   Id;
+	int32    Index = INDEX_NONE;            // position dans Population
+	FSimTime Start = 0;                    // depart : reconnait le trajet (une interruption en commence un autre)
+	FSimTime In = 0;
+	FSimTime Out = 0;
+};
+
 // Rencontres deja programmees aujourd'hui pour une personne. SAUVEGARDE (le plafond doit survivre au chargement).
 struct FSimEncounterCount
 {
 	FNpcId Npc;
-	uint8  Count = 0;
+	uint8  Count = 0;                      // 4 bits bas : toutes les rencontres ; 4 bits hauts : dont croisements
+	int32  All() const { return Count & 15; }
+	int32  Crossings() const { return Count >> 4; }
 };
 
 // --- Opinions fusionnees ---
@@ -121,7 +144,11 @@ VOXELAISIMULATIONMODULE_API void  RebuildBondLinks(FSimWorld& World);           
 VOXELAISIMULATIONMODULE_API void  BondOnDailyLifeEnabled(FSimWorld& World);        // amorcage des liens, une seule fois
 VOXELAISIMULATIONMODULE_API void  BondOnActivityStart(FSimWorld& World, FNpcRecord& Record);
 VOXELAISIMULATIONMODULE_API void  ExecuteEncounter(FSimWorld& World, const FSimEvent& Event);
-VOXELAISIMULATIONMODULE_API void  BondVillageDay(FSimWorld& World);                // compteurs du jour, voisins salues
+VOXELAISIMULATIONMODULE_API void  BondVillageDay(FSimWorld& World);                // compteurs du jour, voisins salues, repas en famille
+/** Du temps passe ensemble, dans les deux sens (divise par deux si les deux se detestent). */
+VOXELAISIMULATIONMODULE_API void  BondShareTime(FSimWorld& World, FNpcId A, FNpcId B, int32 Gain);
+/** Trajets encore inscrits, toutes cellules confondues (test de fuite). */
+VOXELAISIMULATIONMODULE_API int32 CountTrips(const FSimWorld& World);
 
 // --- Ce que les liens changent dans les choix (1000 = neutre) ---
 VOXELAISIMULATIONMODULE_API int32 BondRelaxPerMille(const FSimWorld& World, const FNpcRecord& Record);

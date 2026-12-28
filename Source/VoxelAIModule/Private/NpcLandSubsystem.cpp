@@ -610,6 +610,29 @@ namespace
 		});
 	}
 
+	// Phase 8 : les liens et la famille d'un habitant, ou le resume du village sans identifiant.
+	void NpcLandBondsCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			const FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() == 0) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeBonds(Village)); return; }
+			const FNpcId Id((uint32)FCString::Strtoui64(*Args[0], nullptr, 10));
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *FormatBondSheet(Village, Id));
+		});
+	}
+
+	void NpcLandFamilyCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcLandRun(World, [Args](UNpcLandSubsystem& Land)
+		{
+			const FSimWorld& Village = *Land.GetVillage();
+			if (Args.Num() == 0) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeCouples(Village)); return; }
+			const FNpcId Id((uint32)FCString::Strtoui64(*Args[0], nullptr, 10));
+			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *FormatCoupleSheet(Village, Id));
+		});
+	}
+
 	void NpcLandMoodsCommand(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcLandRun(World, [](UNpcLandSubsystem& Land) { UE_LOG(LogVoxelAI, Display, TEXT("%s"), *DescribeMoods(*Land.GetVillage())); });
@@ -641,6 +664,12 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs GNpcMoodsCommand(TEXT("VoxelAI.Moods"),
 		TEXT("Phase 7 : les humeurs du village simule, ruptures, phobies, memoire (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandMoodsCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcBondsCommand(TEXT("VoxelAI.Bonds"),
+		TEXT("Phase 8 : liens et amis d'un habitant (serveur). Usage : VoxelAI.Bonds [id] ; sans id : tout le village."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandBondsCommand));
+	FAutoConsoleCommandWithWorldAndArgs GNpcFamilyCommand(TEXT("VoxelAI.Family"),
+		TEXT("Phase 8 : couple, frequentation, refus et services d'un habitant (serveur). Usage : VoxelAI.Family [id] ; sans id : tout le village."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandFamilyCommand));
 	FAutoConsoleCommandWithWorldAndArgs GNpcVillageCommand(TEXT("VoxelAI.Village"),
 		TEXT("Resume du village simule : habitants, terres, temps de calcul (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcLandVillageCommand));

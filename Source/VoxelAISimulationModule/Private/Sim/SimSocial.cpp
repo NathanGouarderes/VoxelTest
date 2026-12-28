@@ -3,6 +3,7 @@
 #include "Sim/SimArchive.h"
 #include "Npc/NpcRecord.h"
 #include "Sim/SimBond.h"
+#include "Sim/SimCouple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimSocial, Log, All);
 
@@ -71,6 +72,11 @@ namespace
 		case EOpinionReason::Quarrel:       return TEXT("Quarrel");
 		case EOpinionReason::Hosting:       return TEXT("Hosting");
 		case EOpinionReason::SharedTime:    return TEXT("SharedTime");
+		case EOpinionReason::Helped:        return TEXT("Helped");
+		case EOpinionReason::RefusedHelp:   return TEXT("RefusedHelp");
+		case EOpinionReason::Defiance:      return TEXT("Defiance");
+		case EOpinionReason::Separation:    return TEXT("Separation");
+		case EOpinionReason::FamilyAlliance: return TEXT("FamilyAlliance");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");
@@ -87,7 +93,7 @@ namespace
 
 	// Les raisons CALCULEES de l'opinion de A sur B, dans un ordre FIXE.
 	template <typename TAlloc>
-	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, TArray<FOpinionLine, TAlloc>& Out)
+	void ComputeOpinionLines(const FSimWorld& World, FNpcId A, FNpcId B, FSimTime Now, TArray<FOpinionLine, TAlloc>& Out)
 	{
 		const FNpcRecord* RecordA = World.FindNpc(A);
 		const FNpcRecord* RecordB = World.FindNpc(B);
@@ -128,6 +134,9 @@ namespace
 		{
 			AddComputedLine(Out, EOpinionReason::FormerSpouse, World.Social.FormerSpouseValue);
 		}
+
+		// ---------- Services recus (phase 8) ----------
+		if (const int32 Helped = HelpedValue(World, A, B, Now)) { AddComputedLine(Out, EOpinionReason::Helped, Helped); }
 
 		// ---------- Compatibilite ----------
 		// Le caractere de NAISSANCE (phase 7, choix ecrit) : l'opinion est recalculee a la lecture, et un ecart de quelques points
@@ -190,6 +199,7 @@ void AddOpinion(FSimWorld& World, FNpcId Holder, FNpcId Target, EOpinionReason R
 		return;
 	}
 
+	checkf(!IsComputedReason(Reason), TEXT("AddOpinion : la raison %d se calcule, elle ne se stocke pas"), (int32)Reason);
 	FOpinionModifier Opinion;
 	Opinion.Holder = Holder;
 	Opinion.Target = Target;
@@ -204,7 +214,7 @@ void AddOpinion(FSimWorld& World, FNpcId Holder, FNpcId Target, EOpinionReason R
 TArray<FOpinionLine> ExplainOpinion(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSimTime Now)
 {
 	TArray<FOpinionLine> Lines;
-	ComputeOpinionLines(World, Holder, Target, Lines);
+	ComputeOpinionLines(World, Holder, Target, Now, Lines);
 
 	const TArray<int32>* Positions = World.OpinionsByPair.Find(MakeOpinionPairKey(Holder, Target));
 	if (Positions == nullptr)
@@ -242,7 +252,7 @@ int32 GetOpinionExcept(const FSimWorld& World, FNpcId Holder, FNpcId Target, FSi
 {
 	// Les memes lignes qu'ExplainOpinion, sans allocation (appele des millions de fois) ; Skip = Count : toutes.
 	TArray<FOpinionLine, TInlineAllocator<16>> Lines;
-	ComputeOpinionLines(World, Holder, Target, Lines);
+	ComputeOpinionLines(World, Holder, Target, Now, Lines);
 	int32 Total = 0;
 	for (const FOpinionLine& Line : Lines) { Total += Line.Reason != Skip ? Line.Value : 0; }
 	if (const TArray<int32>* Positions = World.OpinionsByPair.Find(MakeOpinionPairKey(Holder, Target)))
@@ -319,7 +329,8 @@ void AddMemory(FSimWorld& World, FNpcId Owner, int32 ChronicleIndex, EMemoryRela
 		UE_LOG(LogSimSocial, Error, TEXT("AddMemory : ChronicleIndex invalide (%d)"), ChronicleIndex);
 		return;
 	}
-	const int32 Capacity = World.Social.MemoryCapacity;
+	// Phase 8 : trente places, communes aux souvenirs et aux services. L'histoire, elle, garde ses seize souvenirs.
+	const int32 Capacity = ServicesOn(World) ? World.Service.MemoryCapacity : World.Social.MemoryCapacity;
 	if (Capacity <= 0)
 	{
 		return;                                                 // reglage valide : "pas de memoire"
@@ -366,7 +377,16 @@ void AddMemory(FSimWorld& World, FNpcId Owner, int32 ChronicleIndex, EMemoryRela
 		}
 	}
 
+	int32 WeakService = INDEX_NONE, ServiceI = 0;
+	if (ServicesOn(World)) { LivingCount += CountServices(World, Owner, WeakService, ServiceI); }
+
 	// 4) Decider.
+	if (LivingCount >= Capacity && WeakService != INDEX_NONE && (WeakestPosition == INDEX_NONE || ServiceI <= WeakestImportance))
+	{
+		if (Memory.BaseImportance < ServiceI) { return; }
+		ForgetService(World, WeakService);                       // un service banal s'oublie avant un deuil
+		--LivingCount;
+	}
 	if (LivingCount >= Capacity && WeakestPosition != INDEX_NONE)
 	{
 		if (Memory.BaseImportance < WeakestImportance)
@@ -467,6 +487,7 @@ void CompactSocial(FSimWorld& World)
 		});
 
 	RebuildSocialIndex(World);                                  // les positions ont change : index a refaire
+	CompactServices(World);                                     // phase 8 : services oublies ou de proprietaire mort
 	RebuildBondLinks(World);                                    // phase 8 : les liens pointent aussi dans Opinions
 }
 

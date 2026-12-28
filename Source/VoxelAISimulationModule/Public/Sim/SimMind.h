@@ -69,6 +69,7 @@ enum class EProjectType : uint8
 	VisitFamily = 3,     // un parent ou un enfant d'une autre maison n'a pas ete vu depuis longtemps
 	Rest = 4,            // fatigue accumulee : dormir plus, travailler moins
 	VisitGrave = 5,      // phase 7 : un chagrin ne d'une mort, un jour sur trois : aller sur la tombe
+	Courtship = 6,       // phase 8 : aller voir la personne qu'il frequente, un jour sur trois
 	Count
 };
 

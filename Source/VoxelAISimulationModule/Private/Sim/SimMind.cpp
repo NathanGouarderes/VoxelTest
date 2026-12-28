@@ -222,6 +222,8 @@ void RefreshProjects(FSimWorld& World, FNpcId Id)
 		// Phase 7 : le chagrin d'un mort ramene sur sa tombe, un jour sur trois.
 		const int32 Grave = VisitGraveStrength(World, *R);
 		if (Grave > 0) { Wake.Add({ EProjectType::VisitGrave, Grave, World.Cemetery }); }
+		const FLocationId Beloved = CourtshipVisitTarget(World, *R);   // phase 8
+		if (Beloved.IsValid()) { Wake.Add({ EProjectType::Courtship, 255, Beloved }); }
 	}
 	{
 		const int32 Fatigue = R->Needs[(int32)ENeed::Fatigue].ValueAt(World.Now);
@@ -393,7 +395,7 @@ const TCHAR* ScoreTermName(EScoreTerm Term)
 
 const TCHAR* ProjectName(EProjectType Type)
 {
-	static const TCHAR* Names[] = { TEXT("aucun"), TEXT("faire des reserves"), TEXT("epargner"), TEXT("voir la famille"), TEXT("se reposer"), TEXT("aller sur la tombe") };
+	static const TCHAR* Names[] = { TEXT("aucun"), TEXT("faire des reserves"), TEXT("epargner"), TEXT("voir la famille"), TEXT("se reposer"), TEXT("aller sur la tombe"), TEXT("faire sa cour") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EProjectType::Count, "un nom par projet");
 	return (int32)Type < (int32)EProjectType::Count ? Names[(int32)Type] : TEXT("?");
 }

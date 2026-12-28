@@ -78,16 +78,23 @@ namespace
 	int32 BondCountToday(const FSimWorld& World, FNpcId Id)
 	{
 		const int32 At = Algo::LowerBoundBy(World.EncountersToday, Id.Value, [](const FSimEncounterCount& C) { return C.Npc.Value; });
-		return World.EncountersToday.IsValidIndex(At) && World.EncountersToday[At].Npc == Id ? World.EncountersToday[At].Count : 0;
+		return World.EncountersToday.IsValidIndex(At) && World.EncountersToday[At].Npc == Id ? World.EncountersToday[At].All() : 0;
 	}
 
-	void BondCountUp(FSimWorld& World, FNpcId Id)
+	int32 BondCrossingsToday(const FSimWorld& World, FNpcId Id)
 	{
 		const int32 At = Algo::LowerBoundBy(World.EncountersToday, Id.Value, [](const FSimEncounterCount& C) { return C.Npc.Value; });
-		if (World.EncountersToday.IsValidIndex(At) && World.EncountersToday[At].Npc == Id) { ++World.EncountersToday[At].Count; return; }
+		return World.EncountersToday.IsValidIndex(At) && World.EncountersToday[At].Npc == Id ? World.EncountersToday[At].Crossings() : 0;
+	}
+
+	void BondCountUp(FSimWorld& World, FNpcId Id, bool bCrossing = false)
+	{
+		const uint8 One = bCrossing ? 17 : 1;
+		const int32 At = Algo::LowerBoundBy(World.EncountersToday, Id.Value, [](const FSimEncounterCount& C) { return C.Npc.Value; });
+		if (World.EncountersToday.IsValidIndex(At) && World.EncountersToday[At].Npc == Id) { World.EncountersToday[At].Count += One; return; }
 		FSimEncounterCount C;
 		C.Npc = Id;
-		C.Count = 1;
+		C.Count = One;
 		World.EncountersToday.Insert(C, At);
 	}
 
@@ -201,6 +208,89 @@ namespace
 		const FSimTime Duration = (FSimTime)R.SharedTimeDays * SimTime::Day;
 		MergeOpinion(World, A, B, EOpinionReason::SharedTime, G, R.SharedTimeCap, Duration);
 		MergeOpinion(World, B, A, EOpinionReason::SharedTime, G, R.SharedTimeCap, Duration);
+	}
+
+	// --- Trajets en cours, par cellule ---
+	struct FBondStep { FIntPoint Cell; FSimTime In; FSimTime Out; };
+	// Le segment droit, coupe en pas de la taille d'une cellule ; les TripMaxCells premiers seulement.
+	void BondTripSteps(const FSimWorld& World, const FNpcActivity& A, TArray<FBondStep, TInlineAllocator<8>>& Out)
+	{
+		const FSimLocation* From = FindLocation(World, A.From);
+		const FSimLocation* To = FindLocation(World, A.Location);
+		if (!From || !To || From == To || A.Arrive <= A.Start) { return; }
+		const int32 Cell = FMath::Max(8, World.Bond.TripCellMeters);
+		const int64 DX = To->PositionMeters.X - From->PositionMeters.X, DY = To->PositionMeters.Y - From->PositionMeters.Y;
+		const int64 N = FMath::Max<int64>(1, FMath::DivideAndRoundUp<int64>(FMath::Max(FMath::Abs(DX), FMath::Abs(DY)), Cell));
+		const FSimTime Total = A.Arrive - A.Start;
+		auto Floor = [Cell](int64 V) { return (int32)(V >= 0 ? V / Cell : -((-V + Cell - 1) / Cell)); };
+		for (int64 k = 0; k < FMath::Min<int64>(N, World.Bond.TripMaxCells); ++k)
+		{
+			// Le milieu du pas dit dans quelle cellule on est.
+			Out.Add({ FIntPoint(Floor(From->PositionMeters.X + DX * (2 * k + 1) / (2 * N)), Floor(From->PositionMeters.Y + DY * (2 * k + 1) / (2 * N))),
+				A.Start + Total * k / N, A.Start + Total * (k + 1) / N });
+		}
+	}
+
+	bool BondTripAlive(const FSimWorld& World, const FSimTrip& T)
+	{
+		if (!World.Population.IsValidIndex(T.Index)) { return false; }
+		const FNpcRecord& R = World.Population[T.Index];
+		return IsSimulatedNpc(R) && R.State.Activity.Start == T.Start && R.State.Activity.Arrive > World.Now && R.State.Activity.Type != ENpcActivity::None;
+	}
+
+	void BondPruneTrips(const FSimWorld& World, TArray<FSimTrip>& List)
+	{
+		List.RemoveAll([&World](const FSimTrip& T) { return !BondTripAlive(World, T); });   // stable
+	}
+
+	void BondAddTrip(TArray<FSimTrip>& List, const FSimTrip& T)
+	{
+		int32 At = Algo::LowerBoundBy(List, T.Id.Value, [](const FSimTrip& X) { return X.Id.Value; });
+		while (List.IsValidIndex(At) && List[At].Id == T.Id && List[At].In < T.In) { ++At; }
+		List.Insert(T, At);
+	}
+
+	// Il part : qui croisera-t-il ? Un seul, celui qu'il connait le mieux, puis le plus petit Id.
+	void BondCrossings(FSimWorld& World, const FNpcRecord& Me, int32 MyIndex)
+	{
+		const FBondRules& R = World.Bond;
+		const FNpcActivity& A = Me.State.Activity;
+		TArray<FBondStep, TInlineAllocator<8>> Steps;
+		BondTripSteps(World, A, Steps);
+		if (Steps.Num() == 0 || MyIndex == INDEX_NONE) { return; }
+		const FNpcId MyId = Me.Identity.Id;
+		const bool bLook = BondCountToday(World, MyId) < R.MaxEncountersPerDay && BondCrossingsToday(World, MyId) < R.MaxCrossingsPerDay;
+		FNpcId Best;
+		FSimTime BestWhen = 0;
+		int32 BestLink = -1;
+		FSimRandom Rng = BondRng(World, 4, MyId.Value, (uint64)World.Now);
+		for (const FBondStep& S : Steps)
+		{
+			TArray<FSimTrip>& List = World.TripsByCell.FindOrAdd(S.Cell);
+			BondPruneTrips(World, List);
+			if (bLook && List.Num() > 0)
+			{
+				const int32 From = (int32)Rng.RangeInt(0, List.Num() - 1);
+				for (int32 k = 0; k < FMath::Min(R.TripMaxReads, List.Num()); ++k)
+				{
+					const FSimTrip& T = List[(From + k) % List.Num()];
+					const FSimTime When = FMath::Max(S.In, T.In);
+					if (T.Id == MyId || When >= FMath::Min(S.Out, T.Out) || When < World.Now) { continue; }
+					if (World.Population[T.Index].State.Home == Me.State.Home || BondMetToday(World, MyId, T.Id)
+						|| BondCountToday(World, T.Id) >= R.MaxEncountersPerDay || BondCrossingsToday(World, T.Id) >= R.MaxCrossingsPerDay) { continue; }
+					const int32 P = BondFindLink(World, MyIndex, T.Id);
+					const int32 Link = P != INDEX_NONE ? FMath::Max(0, RoundedOpinionValue(World.Opinions[P], World.Now)) : 0;
+					if (Link > BestLink || (Link == BestLink && T.Id.Value < Best.Value)) { Best = T.Id; BestWhen = When; BestLink = Link; }
+				}
+			}
+			BondAddTrip(List, { MyId, MyIndex, A.Start, S.In, S.Out });
+		}
+		if (!Best.IsValid()) { return; }
+		ScheduleEvent(World, BestWhen, ESimEventType::Encounter, MyId, Best);
+		BondCountUp(World, MyId, true);
+		BondCountUp(World, Best, true);
+		BondMarkMet(World, MyId, Best);
+		++World.EncountersScheduled;
 	}
 
 	// --- Voisins : les 6 maisons les plus proches, par une grille ---
@@ -453,6 +543,18 @@ void RebuildBondDerived(FSimWorld& World)
 		if (A.Type == ENpcActivity::Relax && A.Location == World.RelaxLocation) { World.RelaxUntil[i] = A.End; World.RelaxMaxEnd = FMath::Max(World.RelaxMaxEnd, A.End); }
 	}
 	for (TArray<FSimOccupant>& List : World.OccupantsOfLocation) { List.Sort([](const FSimOccupant& A, const FSimOccupant& B) { return A.Id.Value < B.Id.Value; }); }
+	World.TripsByCell.Reset();
+	if (World.Bond.bCrossings && BondOn(World))
+	{
+		for (int32 i = 0; i < World.Population.Num(); ++i)          // les trajets en cours : la meme liste triee qu'avant la sauvegarde
+		{
+			const FNpcRecord& R = World.Population[i];
+			if (!IsSimulatedNpc(R) || R.State.Activity.Type == ENpcActivity::None || R.State.Activity.Arrive <= World.Now) { continue; }
+			TArray<FBondStep, TInlineAllocator<8>> Steps;
+			BondTripSteps(World, R.State.Activity, Steps);
+			for (const FBondStep& S : Steps) { BondAddTrip(World.TripsByCell.FindOrAdd(S.Cell), { R.Identity.Id, i, R.State.Activity.Start, S.In, S.Out }); }
+		}
+	}
 	BondBuildNeighbours(World);
 }
 
@@ -538,6 +640,7 @@ void BondOnActivityStart(FSimWorld& World, FNpcRecord& Me)
 		World.RelaxUntil[MyIndex] = bRelax ? A.End : 0;
 		if (bRelax) { World.RelaxMaxEnd = FMath::Max(World.RelaxMaxEnd, A.End); }
 	}
+	if (World.Bond.bCrossings) { BondCrossings(World, Me, MyIndex); }
 	if (!BondShareable(A.Type) || !A.Location.IsValid() || World.Bond.MaxScan <= 0) { return; }
 	// Cuisiner chez soi : on n'y croise que les siens (exclus) ; inutile de tenir la liste des occupants d'une maison.
 	if (A.Type == ENpcActivity::Work && A.Location == Me.State.Home) { return; }
@@ -593,6 +696,16 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 	const FNpcRecord* B = World.FindNpc(Event.Secondary);
 	if (!A || !B) { return; }
 	const FLocationId Where = A->State.Activity.Location;
+	if (World.Bond.bCrossings && IsSimulatedNpc(*A) && IsSimulatedNpc(*B) && A->State.Activity.Arrive > World.Now && B->State.Activity.Arrive > World.Now)
+	{
+		// En chemin tous les deux : encore pres l'un de l'autre ? (une interruption a pu les envoyer ailleurs)
+		const FIntPoint D = NpcPositionMeters(World, *A, World.Now) - NpcPositionMeters(World, *B, World.Now);
+		if (FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)) > 2 * World.Bond.TripCellMeters) { return; }
+		BondMeet(World, Event.Primary, Event.Secondary, World.Bond.GainCrossing);
+		++World.EncountersMet;
+		++World.CrossingsMet;
+		return;
+	}
 	// Ils doivent y etre encore, arrives, et l'activite ne doit pas avoir ete interrompue.
 	if (!BondIsThere(*A, Where, World.Now) || !BondIsThere(*B, Where, World.Now)) { return; }
 	if (A->State.Activity.Arrive > World.Now || B->State.Activity.Arrive > World.Now) { return; }
@@ -607,6 +720,14 @@ void BondVillageDay(FSimWorld& World)
 	World.PairsMetToday.Reset();
 	if (!BondOn(World)) { return; }
 	if (World.NeighboursBuiltFor != World.Locations.Num()) { BondBuildNeighbours(World); }
+	// Les trajets finis sortent de toutes leurs cellules. Le parcours du TMap ne decide de rien : il ne fait qu'enlever.
+	World.TripsLastNight = 0;
+	for (auto It = World.TripsByCell.CreateIterator(); It; ++It)
+	{
+		BondPruneTrips(World, It.Value());
+		World.TripsLastNight += It.Value().Num();
+		if (It.Value().Num() == 0) { It.RemoveCurrent(); }
+	}
 	if (World.Bond.GainNeighbour <= 0) { return; }
 
 	// Chaque foyer salue UN voisin : le numero (Jour + IdMaison) % 6. Un adulte de chaque cote, tire a cle.
@@ -625,6 +746,27 @@ void BondVillageDay(FSimWorld& World)
 		BondMeet(World, Mine, Theirs, World.Bond.GainNeighbour);
 		++World.NeighbourGreetings;
 	}
+	if (!World.Bond.bMeals) { return; }
+	// Le repas du soir : une paire du foyer se parle, a tour de role.
+	for (int32 h = 0; h < World.Locations.Num(); ++h)
+	{
+		const int32 N = Adults[h].Num();
+		if (N < 2) { continue; }
+		int32 Pair = (int32)((Day + World.Locations[h].Id.Value) % (N * (N - 1) / 2));
+		int32 First = 0;
+		while (Pair >= N - 1 - First) { Pair -= N - 1 - First; ++First; }
+		BondMeet(World, Adults[h][First], Adults[h][First + 1 + Pair], World.Bond.GainMeal);
+		++World.FamilyMeals;
+	}
+}
+
+void BondShareTime(FSimWorld& World, FNpcId A, FNpcId B, int32 Gain) { if (BondOn(World)) { BondMeet(World, A, B, Gain); } }
+
+int32 CountTrips(const FSimWorld& World)
+{
+	int32 N = 0;
+	for (const TPair<FIntPoint, TArray<FSimTrip>>& Cell : World.TripsByCell) { N += Cell.Value.Num(); }   // une somme : l'ordre ne compte pas
+	return N;
 }
 
 // =====================================================================
@@ -711,6 +853,8 @@ FString DescribeBonds(const FSimWorld& World)
 	for (int32 k = 0; k <= 10; ++k) { Text += FString::Printf(TEXT(" %d:%d"), k, FriendHist[k]); }
 	Text += FString::Printf(TEXT("\n  Rencontres : %lld programmees, %lld faites, %lld voisins salues ; aujourd'hui %d compteurs, %d paires"),
 		(long long)World.EncountersScheduled, (long long)World.EncountersMet, (long long)World.NeighbourGreetings, World.EncountersToday.Num(), World.PairsMetToday.Num());
+	Text += FString::Printf(TEXT("\n  Dont %lld croisements en chemin ; %lld repas en famille ; %d trajets encore inscrits cette nuit, dans %d cellules"),
+		(long long)World.CrossingsMet, (long long)World.FamilyMeals, World.TripsLastNight, World.TripsByCell.Num());
 	Text += FString::Printf(TEXT("\n  Octets : opinions %d x %d ; index derives %lld (%.1f par adulte)"),
 		World.Opinions.Num(), (int32)sizeof(FOpinionModifier), Index, Adults > 0 ? (double)Index / Adults : 0.0);
 	return Text;

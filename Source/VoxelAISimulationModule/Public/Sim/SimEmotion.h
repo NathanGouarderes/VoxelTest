@@ -57,6 +57,8 @@ enum class EFeelingCause : uint8
 	Quarrel = 24,        // on s'est dispute avec lui
 	Contagion = 25,      // recue d'un proche de la maison : ne se retransmet JAMAIS
 	Command = 26,        // VoxelAI.Feel : pour essayer a la main
+	LoveLost = 27,       // phase 8 : une frequentation finie
+	Separated = 28,      // phase 8 : son conjoint a quitte la maison
 	Count
 };
 

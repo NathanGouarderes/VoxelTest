@@ -3,6 +3,7 @@
 #include "Sim/SimPlaces.h"
 #include "Sim/SimEmotion.h"
 #include "Sim/SimBond.h"
+#include "Sim/SimCouple.h"
 #include "Random/SimSeed.h"
 #include "Sim/SimArchive.h"
 #include "Serialization/CustomVersion.h"
@@ -33,6 +34,7 @@ namespace
 		SimWorldMind = 8,                                     // + habitudes et projets (esprits), travaux laisses en plan
 		SimWorldEmotion = 9,                                  // + emotions, marques de vie, phobies, ruptures, cimetiere
 		SimWorldBond = 10,                                    // + rencontres du jour (plafond par personne, paires deja vues)
+		SimWorldCouple = 11,                                  // + services, frequentations, dots, couples en difficulte, choix
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -118,7 +120,9 @@ namespace
 		{
 			return;                                                // trop age pour chercher : rien a programmer
 		}
-		ScheduleEvent(W, When, ESimEventType::MarriageAttempt, R.Identity.Id);
+		// Phase 8 : la frequentation retarde les noces, la recherche commence donc plus tot (jamais avant 18 ans).
+		const FSimTime Start = CoupleOn(W) ? FMath::Max3(W.Now, Adult, When - SimDays(W.Couple.LeadDays)) : When;
+		ScheduleEvent(W, Start, ESimEventType::MarriageAttempt, R.Identity.Id);
 	}
 
 	void ScheduleCoupleBirths(FSimWorld& W, const FNpcRecord& Father, const FNpcRecord& Mother,
@@ -196,10 +200,12 @@ namespace
 					S.DeathOfChildImportance, SimYears(S.DeathOfChildFadeYears));
 			}
 		}
+		CoupleOnDeath(W, DeadId, SpouseId);                       // phase 8 : fin d'une frequentation, veuvage
 	}
 
 	void ExecuteMarriageAttempt(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
 	{
+		if (CoupleOn(W)) { CoupleSeek(W, E.Primary, Rng); return; }   // phase 8, au present : il cherche quelqu'un a frequenter
 		FNpcRecord* Seeker = W.FindNpc(E.Primary);
 		if (!Seeker || !Seeker->State.bAlive || Seeker->Identity.Kind != ENpcKind::Npc || HasLivingSpouse(W, *Seeker))
 		{
@@ -233,29 +239,8 @@ namespace
 			return;
 		}
 
-		FNpcRecord& Partner = W.Population[Candidates[(int32)Rng.RangeInt(0, Candidates.Num() - 1)]];
-		Seeker->State.Spouse = Partner.Identity.Id;               // dans les deux sens
-		Partner.State.Spouse = Seeker->Identity.Id;
-		const FNpcId SeekerId = Seeker->Identity.Id;
-		const FNpcId PartnerId = Partner.Identity.Id;
-		const int32 MarriageEntry = AddChronicle(W, EChronicleType::Marriage, SeekerId, PartnerId);
-
-		// Aucun Add dans Population jusqu'a la fin : Husband et Wife restent valides.
-		FNpcRecord& Husband = (Seeker->Identity.Sex == ENpcSex::Male) ? *Seeker : Partner;
-		FNpcRecord& Wife = (Seeker->Identity.Sex == ENpcSex::Male) ? Partner : *Seeker;
-
-		SettleCouple(W, Husband, Wife);
-
-		ScheduleCoupleBirths(W, Husband, Wife, W.Now + SimDays(W.Rules.FirstBirthDelayDays), 0, Rng);
-		// La recherche deja programmee du partenaire s'annulera seule : il est marie.
-
-		// Opinions et souvenirs : sans hasard, donc sans effet sur le flux Rng ci-dessus.
-		const FSocialRules& S = W.Social;
-		AddOpinion(W, SeekerId, PartnerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
-		AddOpinion(W, PartnerId, SeekerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
-		AddMemory(W, SeekerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
-		AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
-		EmotionOnMarriage(W, SeekerId, PartnerId);
+		const FNpcId PartnerId = W.Population[Candidates[(int32)Rng.RangeInt(0, Candidates.Num() - 1)]].Identity.Id;
+		MarryCouple(W, E.Primary, PartnerId, Rng);
 	}
 
 	void ExecuteBirth(FSimWorld& W, const FSimEvent& E, FSimRandom& Rng)
@@ -266,6 +251,7 @@ namespace
 		{
 			return;                                                // un parent est mort : la naissance n'a pas lieu
 		}
+		if (!CoupleMayHaveChild(W, *Mother, *Father)) { return; }  // phase 8 : ils vivent separes, ou leur mariage est annule
 
 		// Allocation de l'Id : foyers "virtuels" au-dela des foyers generes, 32 membres chacun.
 		if (W.NextBirthMember >= NpcIdLayout::MaxMembers)
@@ -295,6 +281,7 @@ namespace
 		Mother = nullptr;
 		Father = nullptr;
 		W.IndexById.Add(Id.Value, Index);
+		CoupleNoteBorn(W, Index);                                  // phase 8 : index des ages
 		W.ChildrenByParent.FindOrAdd(MotherId.Value).Add(Id.Value);   // meme ordre que RebuildSocialIndex
 		W.ChildrenByParent.FindOrAdd(FatherId.Value).Add(Id.Value);
 
@@ -389,6 +376,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Mind = Config.Mind;
 	World.Emotion = Config.Emotion;
 	World.Bond = Config.Bond;
+	World.Service = Config.Service;
+	World.Couple = Config.Couple;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -420,6 +409,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.InitialMoneyTotal = TotalMoney(World);                   // reference de l'invariant "argent constant", bourses comprises
 	RebuildEmotionDerived(World);                                  // valeurs de naissance de tout le village
 	RebuildBondDerived(World);                                     // phase 8 : voisins (aucun lien encore : l'histoire n'en cree pas)
+	RebuildCoupleDerived(World);                                   // phase 8 : index des ages
 
 	// Nombre d'enfants par mere, en UN seul parcours. Le TMap ne sert qu'a des recherches,
 	// jamais a un parcours : son ordre n'influence donc aucune decision.
@@ -456,6 +446,33 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	// Le premier menage : au 1er janvier suivant. Programme EN DERNIER : les Seq des evenements
 	// initiaux ne changent pas.
 	ScheduleEvent(World, SimNextNewYear(World.Now), ESimEventType::Housekeeping, FNpcId());
+}
+
+void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rng)
+{
+	FNpcRecord* Seeker = W.FindNpc(SeekerId);
+	FNpcRecord* Partner = W.FindNpc(PartnerId);
+	if (!Seeker || !Partner || Seeker == Partner) { return; }
+	check(AgeYearsAt(*Seeker, W.Now) >= 18 && AgeYearsAt(*Partner, W.Now) >= 18);   // regle absolue : des adultes
+	Seeker->State.Spouse = PartnerId;                              // dans les deux sens
+	Partner->State.Spouse = SeekerId;
+	const int32 MarriageEntry = AddChronicle(W, EChronicleType::Marriage, SeekerId, PartnerId);
+
+	// Aucun Add dans Population jusqu'a la fin : Husband et Wife restent valides.
+	const bool bSameSex = Seeker->Identity.Sex == Partner->Identity.Sex;
+	FNpcRecord& Husband = (bSameSex || Seeker->Identity.Sex == ENpcSex::Male) ? *Seeker : *Partner;
+	FNpcRecord& Wife = (&Husband == Seeker) ? *Partner : *Seeker;
+	SettleCouple(W, Husband, Wife);
+	if (!bSameSex) { ScheduleCoupleBirths(W, Husband, Wife, W.Now + SimDays(W.Rules.FirstBirthDelayDays), 0, Rng); }
+	// La recherche deja programmee du partenaire s'annulera seule : il est marie.
+
+	// Opinions et souvenirs : sans hasard, donc sans effet sur le flux Rng ci-dessus.
+	const FSocialRules& S = W.Social;
+	AddOpinion(W, SeekerId, PartnerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
+	AddOpinion(W, PartnerId, SeekerId, EOpinionReason::Married, S.MarriedValue, SimYears(S.MarriedDurationYears));
+	AddMemory(W, SeekerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
+	AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
+	EmotionOnMarriage(W, SeekerId, PartnerId);
 }
 
 bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause)
@@ -697,6 +714,24 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.PairsMetToday.Empty();
 	}
 
+	// --- Version 11 : services et couples. Plus ancien : aucun service en memoire, personne ne se frequente encore. ---
+	if (Version >= SimWorldCouple)
+	{
+		Ar << World.Services;
+		Ar << World.Courtships;
+		Ar << World.Advances;
+		Ar << World.Strains;
+		Ar << World.CoupleChoices;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.Services.Empty();
+		World.Courtships.Empty();
+		World.Advances.Empty();
+		World.Strains.Empty();
+		World.CoupleChoices.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -749,7 +784,8 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		}
 		RebuildSocialIndex(World);
 		RebuildEmotionDerived(World);                              // index des dossiers, valeurs de naissance, cellule du cimetiere
-		RebuildBondDerived(World);                                 // phase 8 : liens, occupants des lieux, voisins
+		RebuildBondDerived(World);                                 // phase 8 : liens, occupants des lieux, voisins, trajets
+		RebuildCoupleDerived(World);                               // phase 8 : services par proprietaire, index des ages
 		if (Version < SimWorldSocial)
 		{
 			// Une sauvegarde de version 0 n'a pas de menage dans sa file : on en programme un.
@@ -798,6 +834,9 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			break;
 		case EChronicleType::LandCleared:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : le foyer de %u a fini de preparer sa terre\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Annulment:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : le mariage de %u et %u est annule\n"), Year, Day, E.A.Value, E.B.Value);
 			break;
 		default:
 			break;

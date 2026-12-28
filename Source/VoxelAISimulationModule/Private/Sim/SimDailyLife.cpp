@@ -393,7 +393,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				const FLocationId FieldHome = Field ? Field->Home : FLocationId();
 				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, Minutes) ? 1 : 0;
 				World.DailyRecipes += Detail;
-				if (Detail && FieldHome.IsValid() && FieldHome != R->State.Home) { EmotionHelped(World, FieldHome, Event.Primary); }   // il a aide un voisin
+				if (Detail && FieldHome.IsValid() && FieldHome != R->State.Home) 
+				{
+					EmotionHelped(World, FieldHome, Event.Primary);   // il a aide un voisin
+					ServiceFieldHelp(World, FieldHome, Event.Primary, Minutes);   // phase 8 : le voisin s'en souviendra
+				}
 				R = World.FindNpc(Event.Primary);
 				break;
 			}
@@ -458,6 +462,15 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		FNpcNeed& Stress = R->Needs[(int32)ENeed::Stress];
 		Stress.SetValue(Stress.ValueAt(World.Now) - World.Mind.VisitStressRelief, World.Now);
 		FSimMind& Mind = MindOf(World, Event.Primary);
+		if (const FSimProject* Court = FindProject(Mind, EProjectType::Courtship); Court && Court->Target == FinishedAt)
+		{
+			// Phase 8 : il est alle voir la personne qu'il frequente, pas sa famille.
+			for (FSimProject& P : Mind.Projects) { if (P.Type == EProjectType::Courtship) { P = FSimProject(); } }
+			CoupleVisitEnd(World, Event.Primary, FinishedAt);
+			R = World.FindNpc(Event.Primary);
+			Detail = 2;
+			break;
+		}
 		Mind.LastVisitDay = (int32)(World.Now / SimTime::Day);
 		for (FSimProject& P : Mind.Projects) { if (P.Type == EProjectType::VisitFamily) { P = FSimProject(); } }
 		R = World.FindNpc(Event.Primary);                      // MindOf a pu agrandir un tableau : on ne garde rien
@@ -605,6 +618,7 @@ void EnableDailyLife(FSimWorld& World)
 	}
 	World.bDailyLifeEnabled = true;
 	BondOnDailyLifeEnabled(World);                             // phase 8 : liens de depart, AVANT les premieres activites
+	CoupleOnDailyLifeEnabled(World);                           // phase 8 : les recherches de conjoint avancent
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
 	for (int32 i = 0; i < World.Population.Num(); ++i)
 	{
@@ -843,6 +857,8 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 		OutError = FString::Printf(TEXT("Argent : total %lld, attendu %lld"), Money, World.InitialMoneyTotal);
 		return false;
 	}
+
+	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;

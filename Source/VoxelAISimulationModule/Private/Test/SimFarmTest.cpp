@@ -124,15 +124,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimFarmSeedsEatenTest, "VoxelSim.Farm.SeedsEat
 
 bool FSimFarmSeedsEatenTest::RunTest(const FString& Parameters)
 {
-	// Trois villages jumeaux, meteo douce. Dans B et C, un seul foyer perd tout sauf ses semences, et n'a plus ni argent ni credit.
-	// La halle de B ne donne rien a personne ; celle de C fait l'aumone.
-	FSimWorld A, B, C;
+	// Quatre villages jumeaux, meteo douce. Dans B, C et D, un seul foyer perd tout sauf ses semences, et n'a plus ni argent ni credit.
+	// B est seul au monde : ni aumone de la halle, ni don des voisins (phase 8). La halle de C fait l'aumone. D n'a que ses voisins.
+	FSimWorld A, B, C, D;
 	FarmTestMakeWorld(A, 2026, 20, true);
 	FarmTestMakeWorld(B, 2026, 20, true);
 	FarmTestMakeWorld(C, 2026, 20, true);
+	FarmTestMakeWorld(D, 2026, 20, true);
 	B.Economy.AlmsFromPerMille = MAX_int32;
+	D.Economy.AlmsFromPerMille = MAX_int32;
+	B.Bond.bServices = false;
 	const FLocationId HomeId = A.Parcels[0].Home;
-	for (FSimWorld* W : { &B, &C })
+	for (FSimWorld* W : { &B, &C, &D })
 	{
 		FSimLocation& Home = *SimStock::Find(*W, HomeId);
 		const FHomeFood Food = CountHomeFood(*W, Home);
@@ -144,7 +147,7 @@ bool FSimFarmSeedsEatenTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Halle fermee : pas d'aumone"), AlmsKg(B, *SimStock::Find(B, HomeId), CountHomeFood(B, *SimStock::Find(B, HomeId))), 0);
 	TestTrue(TEXT("Halle pleine : l'aumone"), AlmsKg(C, *SimStock::Find(C, HomeId), CountHomeFood(C, *SimStock::Find(C, HomeId))) > 0);
 
-	if (!FarmTestRun(*this, A, 300, 5) || !FarmTestRun(*this, B, 300, 5) || !FarmTestRun(*this, C, 300, 5)) { return false; }   // apres les deux moissons
+	if (!FarmTestRun(*this, A, 300, 5) || !FarmTestRun(*this, B, 300, 5) || !FarmTestRun(*this, C, 300, 5) || !FarmTestRun(*this, D, 300, 5)) { return false; }   // apres les deux moissons
 	AddInfo(DescribeFarmYears(B, 2));
 	for (const FNpcRecord& R : B.Population) { if (IsSimulatedNpc(R) && R.State.Home == HomeId) { AddInfo(BuildNpcSheet(B, R.Identity.Id)); break; } }
 	const FSimParcel* PA = FindParcel(A, HomeId);
@@ -154,6 +157,9 @@ bool FSimFarmSeedsEatenTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Semences mangees : %d kg. Moisson du foyer : %d kg, contre %d chez son jumeau"), Eaten, (int32)PB->YearHarvest, (int32)PA->YearHarvest));
 	TestTrue(TEXT("Affame et sans un sou, il a mange ses semences"), Eaten > 0);
 	TestTrue(TEXT("Sa moisson suivante est plus petite"), PB->YearHarvest < PA->YearHarvest * 9 / 10);
+	const int32 EatenD = D.FarmYears[0].SeedEatenKg - A.FarmYears[0].SeedEatenKg;
+	AddInfo(FString::Printf(TEXT("Avec ses voisins seulement : %d kg de semences mangees, %d dons"), EatenD, D.CoupleStats.FoodGiven));
+	TestTrue(TEXT("Nourri par ses voisins, il en mange bien moins"), D.CoupleStats.FoodGiven > 0 && EatenD < Eaten / 2);
 	TestEqual(TEXT("Nourri par la halle, il garde ses semences"), C.FarmYears[0].SeedEatenKg, A.FarmYears[0].SeedEatenKg);
 	return true;
 }

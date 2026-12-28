@@ -1,9 +1,7 @@
-# Phase 8 — journal (partie 8A, noyau seulement)
+# Phase 8 — journal
 
-Session autonome de nuit (28/12). Personne ne pouvait répondre aux questions : chaque choix est écrit ici, et tout ce qui
-n'a pas été fait est listé en bas. **Seule une partie de 8A est faite : les rencontres, le temps partagé et l'amitié.**
-Le couple (section 6), les services (5.4), les demandes d'aide, les croisements en chemin (4.3), les repas en famille,
-et toutes les parties 8B, 8C et 8D restent à faire.
+État : **8A terminée**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
+Le début de ce journal décrit le noyau de la 8A (commit `c4c3d39`) ; la suite vient dessous, partie par partie.
 
 ## Où
 
@@ -132,13 +130,29 @@ d'environ +3 % : le gain de `GetOpinionExcept` paie une partie du coût. Le docu
 total de +15 % pour 8A, 8B et 8C. Le reste du coût : la mise à jour des occupants à chaque départ d'activité, le terme de
 la taverne à chaque décision (75 millions en 20 ans), les 2 millions d'évènements de rencontre.
 
-## Pas fait (à reprendre)
+## 8A, suite : services, croisements, repas, couple
 
-- 4.3 croisements en chemin (`TripsByCell`) ; 4.4 repas en famille.
-- 5.4 services (`FSimService`, `Helped`), `MemoryCapacity` 30 ; 5.5 demandes d'aide communes, `RefusedHelp`.
-- Section 6 entière : attirance, fréquentation, accord des familles, dot, dispute, séparation, remariage.
-- Raisons d'opinion 11 à 15 du document (`RefusedHelp`, `Defiance`, `Inheritance`, `Separation`, `FamilyAlliance`).
-- `TrimFactsForDistance` (8C) ; parties 8B, 8C, 8D. **Aucun modèle de langage n'a été téléchargé** (8D exige l'accord
-  de l'utilisateur).
-- Mesure de `sizeof(FMemoryEntry)` et proposition d'une version compacte (section 3) : non faite.
-- Aucun essai en jeu (PIE) ni en réseau.
+**Fait** : croisements en chemin, repas en famille, services et demandes d'aide (`Helped`, `RefusedHelp`), fréquentation, accord des
+familles, dot, disputes, départ, annulation. Sauvegarde version 11. Coupures : `-nocouple -noservice -nocrossing -nomeal -nobond`.
+
+**Noms [V] faux dans le document** : la version 10 était prise par le noyau, donc 11 (8A), 12 (8B), 13 (8C) ; les raisons
+d'opinion commencent à 10 et non 8, car la phase 7 avait pris 8 et 9.
+
+**Valeur changée** : `LeadDays = 365`. La fréquentation retarde les noces ; la recherche commence un an plus tôt, jamais avant 18 ans.
+
+**Tests existants modifiés** (à relire, car un test que l'on change peut cacher un défaut) :
+- `Farm.SeedsEaten` : un voisin donne maintenant à manger ; le foyer témoin est isolé, un quatrième village vérifie le don ;
+- `Belief`, scène d'inondation : jugée sur six graines fixées d'avance (30 à 35), car dans un seul village « tout le monde part »
+  arrive par hasard. Cette scène reste fragile ;
+- `Land.PlainVsSlope` : mariages coupés, le fermier comparé pouvait quitter sa terre ;
+- `Emotion`, lecture d'une vieille sauvegarde : les nouveaux tableaux vides sont retirés aussi.
+
+**Vérifié** : `-nobond` redonne la phase 7, ligne à ligne, sur neuf villages.
+
+**Limite connue** : dans les bancs, aucun couple ne se dispute assez pour se séparer. Le départ et l'annulation ne sont prouvés que par
+leurs tests.
+
+## À faire
+
+- 8B, 8C, 8D.
+- Essai en réseau, à plusieurs joueurs.

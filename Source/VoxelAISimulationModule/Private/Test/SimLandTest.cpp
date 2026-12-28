@@ -145,6 +145,7 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 	FSimWorld A, B;
 	LandTestMakeWorld(A, 2026, 20, LandTestMap(Plain), true, Near);
 	LandTestMakeWorld(B, 2026, 20, LandTestMap(Slope), true, Near);
+	A.Rules.MaxMarriageAgeYears = B.Rules.MaxMarriageAgeYears = 0;   // ni les noces : depuis la phase 8, le fermier pourrait quitter sa terre dans l'annee
 	// Le nombre de parcelles peut differer : sur la pente, une terre trop raide ne vaut pas d'etre prise. Ce qui compte : le meme fermier en a une des deux cotes.
 	AddInfo(FString::Printf(TEXT("Parcelles : plaine %d, pente %d"), A.Parcels.Num(), B.Parcels.Num()));
 	if (!TestTrue(TEXT("Des parcelles des deux cotes"), A.Parcels.Num() > 0 && B.Parcels.Num() > 0)) { return false; }
@@ -164,8 +165,11 @@ bool FSimLandPlainVsSlopeTest::RunTest(const FString& Parameters)
 
 	// 2) Une annee vecue : chacun mange, dort, travaille selon ses besoins.
 	if (!LandTestRun(*this, A, 364) || !LandTestRun(*this, B, 364)) { return false; }
-	const int32 YearA = FindParcel(A, A.FindNpc(Farmer)->State.Home)->YearHarvest;
-	const int32 YearB = FindParcel(B, B.FindNpc(Farmer)->State.Home)->YearHarvest;
+	const FSimParcel* EndA = FindParcel(A, A.FindNpc(Farmer)->State.Home);
+	const FSimParcel* EndB = FindParcel(B, B.FindNpc(Farmer)->State.Home);
+	if (!TestTrue(TEXT("Un an plus tard, il a toujours sa terre"), EndA && EndB)) { return false; }
+	const int32 YearA = EndA->YearHarvest;
+	const int32 YearB = EndB->YearHarvest;
 	AddInfo(FString::Printf(TEXT("Fermier %u : plaine %d de ble en un an (qualite %d), forte pente %d (qualite %d)"),
 		Farmer.Value, YearA, (int32)PA.QualityPerMille, YearB, (int32)PB.QualityPerMille));
 	TestTrue(TEXT("En un an, la plaine a rendu plus"), YearA > YearB && YearB > 0);

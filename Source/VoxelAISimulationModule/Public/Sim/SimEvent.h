@@ -46,6 +46,7 @@ enum class EChronicleType : uint8
 	LandDeal        = 5,   // A = celui qui garde la terre, B = celui qui la lui cede contre dedommagement
 	LandArbitration = 6,   // A = celui a qui le village la donne, B = le deboute
 	LandCleared     = 7,   // A = chef du foyer qui a fini de defricher ou de batir ses terrasses
+	Annulment       = 8,   // phase 8 : A = celui qui etait parti, B = celui qui restait ; leur mariage n'existe plus
 	Count
 };
 

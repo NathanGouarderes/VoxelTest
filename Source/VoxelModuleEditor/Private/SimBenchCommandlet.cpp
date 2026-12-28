@@ -100,6 +100,10 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Belief.bLearn = Learn != 0;
 	Config.Emotion.bEnabled = !FParse::Param(*Params, TEXT("noemotion"));          // -noemotion : la phase 7 coupee (doit refaire la phase 6)
 	Config.Bond.bEnabled = !FParse::Param(*Params, TEXT("nobond"));                // -nobond : la phase 8A coupee (doit refaire la phase 7)
+	Config.Bond.bCrossings = !FParse::Param(*Params, TEXT("nocrossing"));
+	Config.Bond.bMeals = !FParse::Param(*Params, TEXT("nomeal"));
+	Config.Bond.bServices = !FParse::Param(*Params, TEXT("noservice"));
+	Config.Couple.bEnabled = !FParse::Param(*Params, TEXT("nocouple"));
 	if (LandKind != TEXT("none"))
 	{
 		FSimUniformLand Terrain;
@@ -115,6 +119,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	const double CreateStart = FPlatformTime::Seconds();
 	CreateSimWorld(World, P, FSimRules(), (uint32)FMath::Max(1, Households), Config);
 	EnableDailyLife(World);
+	const FSimTime PresentStart = World.Now;
 	World.bRecordActionLog = bJournal;
 	const double CreateSeconds = FPlatformTime::Seconds() - CreateStart;
 
@@ -207,6 +212,11 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 			if (R && EmotionLevel(World, *R, EEmotion::Grief) > 0) { UE_LOG(LogSimBench, Display, TEXT("Un deuil :\n%s"), *FormatEmotionSheet(World, M.Npc)); break; }
 		}
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeBonds(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeCouples(World));
+		int32 Counts[4] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
+		for (const FChronicleEntry& E : World.Chronicle) { if (E.Time > PresentStart && (int32)E.Type < 4) { ++Counts[(int32)E.Type]; } }
+		UE_LOG(LogSimBench, Display, TEXT("Etat civil : %d naissances, %d morts, %d mariages, %d morts de faim"), Counts[0], Counts[1], Counts[2], Counts[3]);
+		if (World.CoupleChoices.Num() > 0) { UE_LOG(LogSimBench, Display, TEXT("Un refus de famille (%u) :\n%s"), World.CoupleChoices.Last().Npc.Value, *FormatCoupleSheet(World, World.CoupleChoices.Last().Npc)); }
 		// Phase 8 : un adulte qui a des amis, et ses liens.
 		for (const FNpcRecord& R : World.Population)
 		{

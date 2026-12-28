@@ -17,6 +17,7 @@
 #include "Sim/SimMind.h"
 #include "Sim/SimEmotion.h"
 #include "Sim/SimBond.h"
+#include "Sim/SimCouple.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -53,6 +54,8 @@ struct FSimWorldConfig
 	FMindRules         Mind;
 	FEmotionRules      Emotion;
 	FBondRules         Bond;
+	FServiceRules      Service;
+	FCoupleRules       Couple;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -76,6 +79,8 @@ struct FSimWorld
 	FMindRules           Mind;
 	FEmotionRules        Emotion;
 	FBondRules           Bond;
+	FServiceRules        Service;
+	FCoupleRules         Couple;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -123,6 +128,12 @@ struct FSimWorld
 	TArray<FSimEncounterCount>   EncountersToday;   // phase 8 : rencontres programmees aujourd'hui, triees par PNJ
 	TArray<uint64>               PairsMetToday;     // phase 8 : paires deja programmees aujourd'hui (cle du plus petit Id d'abord), triees
 
+	TArray<FSimService>          Services;          // phase 8 : services recus, dans l'ordre d'arrivee
+	TArray<FSimCourtship>        Courtships;        // phase 8 : frequentations, triees par A
+	TArray<FSimAdvance>          Advances;          // phase 8 : dots deja recues (avance sur l'heritage), triees par PNJ
+	TArray<FSimCoupleStrain>     Strains;           // phase 8 : couples qui vont mal ou vivent separes, tries par PNJ
+	TArray<FSimCoupleChoice>     CoupleChoices;     // phase 8 : pourquoi, apres un refus des familles (dix ans)
+
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	TMap<uint32, int32>          IndexById;         // Id -> position dans Population
 	TMap<uint64, TArray<int32>>  OpinionsByPair;    // cle de paire -> positions dans Opinions
@@ -149,6 +160,11 @@ struct FSimWorld
 	TArray<TArray<int32>>        NeighboursOfLocation; // phase 8 : PARALLELE a Locations : les 6 maisons les plus proches d'une maison
 	int32                        NeighboursBuiltFor = -1; // phase 8 : nombre de lieux quand les voisins ont ete calcules
 
+	TMap<FIntPoint, TArray<FSimTrip>> TripsByCell;  // phase 8 : trajets en cours par cellule, tries par Id (nettoyes a la lecture et chaque nuit)
+	TMap<uint32, TArray<int32>>  ServicesByOwner;   // phase 8 : Id -> positions dans Services
+	TMap<int32, TArray<int32>>   PeopleByBirth;     // phase 8 : (tranche de cinq ans de naissance, sexe) -> positions dans Population
+	TArray<FSimHelpRequest>      HelpRequests;      // phase 8 : demandes d'aide de ce matin, triees (type, demandeur)
+
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
 	int32                        DailyRecipes = 0;  // recettes terminees aujourd'hui
@@ -161,6 +177,10 @@ struct FSimWorld
 	int64                        EncountersScheduled = 0;   // phase 8 : statistiques du banc
 	int64                        EncountersMet = 0;
 	int64                        NeighbourGreetings = 0;
+	int64                        CrossingsMet = 0;
+	int64                        FamilyMeals = 0;
+	int32                        TripsLastNight = 0;        // trajets encore inscrits apres le nettoyage de la nuit
+	FCoupleStats                 CoupleStats;
 
 	VOXELAISIMULATIONMODULE_API FNpcRecord* FindNpc(FNpcId Id);
 	VOXELAISIMULATIONMODULE_API const FNpcRecord* FindNpc(FNpcId Id) const;
@@ -174,6 +194,8 @@ VOXELAISIMULATIONMODULE_API void    RebuildIndex(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API uint64  ScheduleEvent(FSimWorld& World, FSimTime Time, ESimEventType Type,
 	FNpcId Primary, FNpcId Secondary = FNpcId());
 VOXELAISIMULATIONMODULE_API int32   AdvanceSimTo(FSimWorld& World, FSimTime Target);
+/** Les noces elles-memes, pour l'histoire comme pour le present : liens, chronique, maison, naissances prevues, souvenirs. */
+VOXELAISIMULATIONMODULE_API void    MarryCouple(FSimWorld& World, FNpcId A, FNpcId B, FSimRandom& Rng);
 /** Le SEUL chemin vers la mort d'un PNJ : place liberee, chronique, souvenirs des proches. Faux s'il etait deja mort. */
 VOXELAISIMULATIONMODULE_API bool    KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause = EChronicleType::Death);
 VOXELAISIMULATIONMODULE_API bool    SerializeSimWorld(FArchive& Ar, FSimWorld& World);

@@ -163,7 +163,7 @@ bool FSimBondVillageTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("des rencontres"), World.EncountersMet > 1000);
 	TestTrue(TEXT("des voisins salues"), World.NeighbourGreetings > 1000);
 	int32 OverDay = 0;
-	for (const FSimEncounterCount& C : World.EncountersToday) { OverDay += C.Count > World.Bond.MaxEncountersPerDay ? 1 : 0; }
+	for (const FSimEncounterCount& C : World.EncountersToday) { OverDay += C.All() > World.Bond.MaxEncountersPerDay || C.Crossings() > World.Bond.MaxCrossingsPerDay ? 1 : 0; }
 	TestEqual(TEXT("plafond par jour"), OverDay, 0);
 
 	int32 Pairs = 0, Bad = 0, Asym = 0, Over = 0;

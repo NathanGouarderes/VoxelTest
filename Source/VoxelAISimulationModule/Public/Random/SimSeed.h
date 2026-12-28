@@ -57,6 +57,7 @@ enum class ESeedDomain : uint64
 	Values = 18,             // phase 7 : valeurs de naissance (honneur, foi, famille, argent), par habitant
 	Emotion = 19,            // phase 7 : hasard des emotions (duree d'une fuite...), par personne et par date
 	Bond = 20,               // phase 8 : rencontres, voisins salues, liens de depart
+	Couple = 21,             // phase 8 : attirance, recherche, frequentation
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

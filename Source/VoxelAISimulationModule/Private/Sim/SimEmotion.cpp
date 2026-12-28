@@ -252,6 +252,8 @@ namespace
 		case EFeelingCause::FledFamily:
 		case EFeelingCause::RefusedHelp:      return E.GuiltDays;
 		case EFeelingCause::Quarrel:          return E.QuarrelAngerDays;
+		case EFeelingCause::LoveLost:         return World.Couple.LoveLostDays;
+		case EFeelingCause::Separated:        return World.Couple.SeparationGriefDays;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -525,6 +527,7 @@ namespace
 			const FNpcId HostHead = HouseholdHead(World, Host);
 			const int32 Days = FMath::Max(0, (EmoNowMinute(World) - (M.LastBreakdownDay * EmoDayMinutes)) / EmoDayMinutes);
 			AddFeeling(World, Id, EEmotion::Gratitude, E.GratitudeForce, EFeelingCause::HelpReceived, HostHead.Value);
+			AddService(World, Id, HostHead, EServiceKind::Hosting, 10 + 10 * Days);   // phase 8 : il s'en souviendra
 			if (HostHead.IsValid() && Days > 2)
 			{
 				AddOpinion(World, HostHead, Id, EOpinionReason::Hosting, E.RunAwayHostOpinionPerDay * (Days - 2), SimTime::Year);
@@ -1830,7 +1833,7 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("mort d'un proche de la maison"), TEXT("mort de faim sous son toit"), TEXT("danger"), TEXT("danger passe"), TEXT("naissance"), TEXT("mariage"),
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
-		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande") };
+		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

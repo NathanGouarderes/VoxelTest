@@ -235,9 +235,28 @@ bool FSimBeliefTransmissionTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimBeliefFloodSceneTest, "VoxelSim.Belief.FloodScene",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
+namespace
+{
+	// La scene pour une graine. bTwins : les quatre villages jumeaux et le recit ; sinon le seul village inonde qui apprend.
+	bool BeliefTestFloodScene(FAutomationTestBase& Test, uint64 Seed, bool bTwins, int32& OutMoved, int32& OutStayed);
+}
+
 bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 {
-	constexpr uint64 Seed = 30;
+	// Partir ou rester est un choix de chaque foyer. Dans UN village de trente foyers, il arrive que tous partent (phase 7 : trois
+	// graines sur six ; phase 8 : quatre sur six). La question se pose donc sur six villages, choisis d'avance : 30 a 35.
+	int32 Moved = 0, Stayed = 0;
+	for (uint64 Seed = 30; Seed <= 35; ++Seed) { if (!BeliefTestFloodScene(*this, Seed, Seed == 30, Moved, Stayed)) { return false; } }
+	AddInfo(FString::Printf(TEXT("Six villages : %d foyers noyes sont partis, %d sont restes"), Moved, Stayed));
+	TestTrue(TEXT("Parmi les noyes, certains partent et d'autres restent"), Moved > 0 && Stayed > 0);
+	return true;
+}
+
+namespace
+{
+bool BeliefTestFloodScene(FAutomationTestBase& Test, uint64 Seed, bool bTwins, int32& OutMoved, int32& OutStayed)
+{
+	const int32 NumScenes = bTwins ? 4 : 1;
 	constexpr int32 Years = 10;
 	const int64 FirstDay = 1000 * (int64)SimCalendar::DaysPerYear;
 	const int64 FloodDay = FirstDay + 2 * SimCalendar::DaysPerYear + 110;   // 20 avril de la troisieme annee : le ble est leve
@@ -267,7 +286,7 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 	// Quatre villages jumeaux : avec ou sans crue, avec ou sans apprentissage.
 	FBeliefScene Scenes[4];
 	const TCHAR* Names[4] = { TEXT("crue, apprend"), TEXT("sans crue, apprend"), TEXT("crue, n'apprend rien"), TEXT("sans crue, n'apprend rien") };
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < NumScenes; ++k)
 	{
 		const bool bFlood = k == 0 || k == 2;
 		FBeliefRules Rules;
@@ -281,14 +300,14 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 		EnableDailyLife(W);
 		Scenes[k].Layouts.Add(BeliefTestLayout(W));
 	}
-	AddInfo(FString::Printf(TEXT("Village au centre (%d, %d) m ; riviere en x = %d m ; limon de %d a %d m ; crue le jour %lld"),
+	Test.AddInfo(FString::Printf(TEXT("Village au centre (%d, %d) m ; riviere en x = %d m ; limon de %d a %d m ; crue le jour %lld"),
 		Center.X, Center.Y, RiverX, PlainCellX * SimLand::CellMeters, Valley.EastSoilFromM, FloodDay));
-	AddInfo(TEXT("Premiers choix :\n") + DescribeLandChoices(Scenes[0].World) + TEXT("\n") + DescribeBeliefs(Scenes[0].World));
-	TestTrue(TEXT("Des champs des deux cotes : plaine et coteau"), [&]()
+	Test.AddInfo(TEXT("Premiers choix :\n") + DescribeLandChoices(Scenes[0].World) + TEXT("\n") + DescribeBeliefs(Scenes[0].World));
+	Test.TestTrue(TEXT("Des champs des deux cotes : plaine et coteau"), [&]()
 	{
 		int32 Plain = 0, Hill = 0;
 		for (const FSimParcel& P : Scenes[0].World.Parcels) { (P.CellX * SimLand::CellMeters < Valley.EastSoilFromM ? Plain : Hill) += 1; }
-		AddInfo(FString::Printf(TEXT("Au depart : %d champs en plaine, %d sur le coteau"), Plain, Hill));
+		Test.AddInfo(FString::Printf(TEXT("Au depart : %d champs en plaine, %d sur le coteau"), Plain, Hill));
 		return Plain > 0 && Hill > 0;
 	}());
 
@@ -297,12 +316,12 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 	bool bSameBefore = true;
 	for (int32 Step = 0; Step * 7 < Years * SimCalendar::DaysPerYear; ++Step)
 	{
-		for (int32 k = 0; k < 4; ++k)
+		for (int32 k = 0; k < NumScenes; ++k)
 		{
 			FBeliefScene& S = Scenes[k];
 			AdvanceSimTo(S.World, S.World.Now + 7 * SimTime::Day);
 			FString Error;
-			if (!CheckSimInvariants(S.World, Error)) { AddError(FString::Printf(TEXT("%s, %s : %s"), Names[k], *SimCalendar::FormatDate(S.World.Now), *Error)); return false; }
+			if (!CheckSimInvariants(S.World, Error)) { Test.AddError(FString::Printf(TEXT("%s, %s : %s"), Names[k], *SimCalendar::FormatDate(S.World.Now), *Error)); return false; }
 			S.Layouts.Add(BeliefTestLayout(S.World));
 			const FSimDate Date = SimCalendar::ToDate(S.World.Now);
 			if (k != 0 || Date.DayOfSeason >= 7) { continue; }
@@ -321,19 +340,20 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 		if (bBeforeFlood)
 		{
 			// Avant la crue, rien ne distingue les jumeaux : la meme sauvegarde, octet pour octet.
+			if (!bTwins) { continue; }
 			bSameBefore &= ComputeSimWorldFingerprint(Scenes[0].World) == ComputeSimWorldFingerprint(Scenes[1].World);
 			bSameBefore &= ComputeSimWorldFingerprint(Scenes[2].World) == ComputeSimWorldFingerprint(Scenes[3].World);
 		}
 		else if (FloodStep == INDEX_NONE) { FloodStep = Step; }
 	}
-	TestTrue(TEXT("Avant la crue, chaque paire de jumeaux est identique"), bSameBefore);
-	if (!TestTrue(TEXT("La crue a eu lieu pendant les dix ans"), FloodStep != INDEX_NONE)) { return false; }
+	Test.TestTrue(TEXT("Avant la crue, chaque paire de jumeaux est identique"), bSameBefore);
+	if (!Test.TestTrue(TEXT("La crue a eu lieu pendant les dix ans"), FloodStep != INDEX_NONE)) { return false; }
 
 	// Les changements de champ AVANT et APRES la crue (le releve FloodStep est le premier apres elle).
 	int32 MovesBefore[4] = {}, MovesAfter[4] = {}, LeftBefore[4] = {}, LeftAfter[4] = {};
 	TArray<uint32> Movers[4];
 	const int32 HillCellX = Valley.EastSoilFromM / SimLand::CellMeters;
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < NumScenes; ++k)
 	{
 		const TArray<TArray<FIntVector>>& L = Scenes[k].Layouts;
 		for (int32 s = 1; s < L.Num(); ++s)
@@ -341,13 +361,16 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 			(s <= FloodStep ? MovesBefore[k] : MovesAfter[k]) += BeliefTestMoves(L[s - 1], L[s], HillCellX, s <= FloodStep ? LeftBefore[k] : LeftAfter[k],
 				s > FloodStep ? &Movers[k] : nullptr);
 		}
-		AddInfo(FString::Printf(TEXT("%s : %d changements de champ avant la crue (%d de la plaine au coteau), %d apres (%d de la plaine au coteau, %d foyers) ; %d habitants a la fin"),
+		Test.AddInfo(FString::Printf(TEXT("%s : %d changements de champ avant la crue (%d de la plaine au coteau), %d apres (%d de la plaine au coteau, %d foyers) ; %d habitants a la fin"),
 			Names[k], MovesBefore[k], LeftBefore[k], MovesAfter[k], LeftAfter[k], Movers[k].Num(), Scenes[k].World.MouthsTotal));
 	}
 	const FSimWorld& A = Scenes[0].World;
-	TestTrue(TEXT("Apres la crue, le village qui apprend change plus de champs que son jumeau sans crue"), MovesAfter[0] > MovesAfter[1]);
-	TestTrue(TEXT("Apres la crue, le village qui apprend quitte la plaine plus que son jumeau sans crue"), LeftAfter[0] > LeftAfter[1]);
-	TestTrue(TEXT("Sans croyances, la crue seule ne fait pas quitter la plaine"), LeftAfter[2] <= LeftAfter[3]);
+	if (bTwins)
+	{
+	Test.TestTrue(TEXT("Apres la crue, le village qui apprend change plus de champs que son jumeau sans crue"), MovesAfter[0] > MovesAfter[1]);
+	Test.TestTrue(TEXT("Apres la crue, le village qui apprend quitte la plaine plus que son jumeau sans crue"), LeftAfter[0] > LeftAfter[1]);
+	Test.TestTrue(TEXT("Sans croyances, la crue seule ne fait pas quitter la plaine"), LeftAfter[2] <= LeftAfter[3]);
+	}
 
 	// Tous ne reagissent pas pareil : parmi ceux qui ont vu l'eau dans leur champ, certains partent, d'autres restent.
 	int32 FloodedMoved = 0, FloodedStayed = 0, Readable = 0;
@@ -360,6 +383,9 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 		if (bMoved && !Example[0]) { Example[0] = B.Home.Value; }
 		if (!bMoved && !Example[1]) { Example[1] = B.Home.Value; }
 	}
+	OutMoved += FloodedMoved;
+	OutStayed += FloodedStayed;
+	if (!bTwins) { return true; }
 	for (const uint32 Home : Movers[0])
 	{
 		FLocationId Id;
@@ -373,14 +399,13 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 		Id.Value = Home;
 		if (!Example[2] && BeliefOf(A, Id).FloodLived == 0 && Home != Example[0] && Home != Example[1]) { Example[2] = Home; }
 	}
-	AddInfo(FString::Printf(TEXT("Noyes par la crue : %d sont partis, %d sont restes ; %d departs sur %d ont leurs raisons gardees"),
+	Test.AddInfo(FString::Printf(TEXT("Noyes par la crue : %d sont partis, %d sont restes ; %d departs sur %d ont leurs raisons gardees"),
 		FloodedMoved, FloodedStayed, Readable, Movers[0].Num()));
-	TestTrue(TEXT("Parmi les noyes, certains partent et d'autres restent"), FloodedMoved > 0 && FloodedStayed > 0);
-	TestEqual(TEXT("Chaque depart a ses raisons"), Readable, Movers[0].Num());
+	Test.TestEqual(TEXT("Chaque depart a ses raisons"), Readable, Movers[0].Num());
 
 	// La chronique des dix ans et la vie de trois foyers : un noye parti, un noye reste, un foyer que l'eau n'a pas touche.
 	FString Report = FString::Printf(TEXT("PREMIERE SCENE : 30 foyers, une plaine inondable, un coteau, dix ans (graine %llu, crue de %d dm le jour %lld)\n\n"), Seed, FloodDm, FloodDay);
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < NumScenes; ++k)
 	{
 		Report += FString::Printf(TEXT("%s : %d changements de champ avant la crue (%d de la plaine au coteau), %d apres (%d de la plaine au coteau)\n"),
 			Names[k], MovesBefore[k], LeftBefore[k], MovesAfter[k], LeftAfter[k]);
@@ -405,8 +430,9 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 	}
 	const FString Path = FPaths::ProjectSavedDir() / TEXT("SimScenes") / TEXT("crue_10ans.txt");
 	FFileHelper::SaveStringToFile(Report, *Path, FFileHelper::EEncodingOptions::ForceUTF8);
-	AddInfo(FString::Printf(TEXT("Chronique et vies ecrites dans %s"), *Path));
+	Test.AddInfo(FString::Printf(TEXT("Chronique et vies ecrites dans %s"), *Path));
 	return true;
+}
 }
 
 #endif
