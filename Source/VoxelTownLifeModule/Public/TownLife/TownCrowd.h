@@ -9,6 +9,7 @@
 
 class AChunckManager;
 struct FSimFieldView;
+struct FSimTalkView;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UTownCharacterSet;
@@ -105,6 +106,11 @@ public:
 	void UpdateSimWorkers(const FSimFieldView& View, const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
 	void ReleaseSimWorkers();
 	int32 NumSimWorkersShown() const { return SimBodies.Num(); }
+	// PNJ, phase 8D (TownCrowdTalk.cpp) : les habitants du village simule qui se parlent, ou marchent l'un vers l'autre.
+	void UpdateSimTalks(const TArray<FSimTalkView>& Talks, const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
+	int32 NumSimTalkersShown() const { return TalkBodies.Num(); }
+	// Le haut de la tete de celui qui parle, sur cette machine (faux s'il n'est pas dessine) : pour y ecrire ce qu'il dit.
+	bool GetTalkerHead(uint32 Npc, FVector& OutCm) const;
 	// Parmi eux, ceux qui ont le corps de femme (TownLife.SimFields : verifier que chacun a le corps de son sexe).
 	int32 NumSimWomenShown() const;
 	// Ou se tient le paysan numero Worker de la vue a cet instant, dessine ou non (faux si sa parcelle manque) : la camera.
@@ -237,6 +243,9 @@ private:
 	FTownPropLook PropLook;                                             // outils tenus par les personnages
 	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> SimBodies;  // paysan du village simule (FNpcId) -> son personnage
 	double SimLastReal = 0.0;
+	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> TalkBodies; // habitant en conversation (FNpcId) -> son personnage
+	TMap<uint32, FVector> TalkFeet;                                      // le haut de sa tete, cm
+	double TalkLastReal = 0.0;
 	void GiveBack(ATownResidentActor* Actor);                           // rendu a la reserve de son sexe
 	bool bCharactersLoaded = false;
 	double LastFrameReal = 0.0;

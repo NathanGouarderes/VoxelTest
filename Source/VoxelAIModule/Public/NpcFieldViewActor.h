@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Sim/SimFieldView.h"
+#include "Sim/SimTalkView.h"
 #include "NpcFieldViewActor.generated.h"
 
 // =====================================================================
@@ -61,6 +62,34 @@ struct FNpcFieldWorkerRep
 	UPROPERTY() uint16 HeightCm = 0;
 };
 
+// Phase 8D : deux habitants qui se parlent (SimTalkView.h). AUCUN texte : il ne part qu'a ceux qui entendent (ANpcEarActor).
+USTRUCT()
+struct FNpcTalkerRep
+{
+	GENERATED_BODY()
+
+	UPROPERTY() uint32 Npc = 0;
+	UPROPERTY() uint32 Look = 0;
+	UPROPERTY() uint8 Sex = 0;
+	UPROPERTY() uint16 HeightCm = 0;
+	UPROPERTY() TArray<FIntPoint> In;                        // cm
+	UPROPERTY() TArray<FIntPoint> Out;
+};
+
+USTRUCT()
+struct FNpcTalkRep
+{
+	GENERATED_BODY()
+
+	UPROPERTY() uint32 Serial = 0;
+	UPROPERTY() int64 Meet = 0;
+	UPROPERTY() int64 End = 0;
+	UPROPERTY() int32 Slot = 0;
+	UPROPERTY() uint8 Lines = 0;
+	UPROPERTY() uint8 SpokenByB = 0;
+	UPROPERTY() FNpcTalkerRep Who[2];
+};
+
 UCLASS(NotPlaceable, Transient)
 class VOXELAIMODULE_API ANpcFieldViewActor : public AActor
 {
@@ -74,6 +103,8 @@ public:
 
 	/** Serveur : la nouvelle vue du village InSiteId. Partira vers les clients a la prochaine mise a jour reseau. */
 	void SetView(int32 InSiteId, const FSimFieldView& InView);
+	/** Serveur, phase 8D : les conversations a montrer. */
+	void SetTalks(const TArray<FSimTalkView>& InTalks);
 	/** La vue telle que cette machine la connait (client : la derniere recue). */
 	const FSimFieldView& GetView() const { return View; }
 	int32 GetSiteId() const { return SiteId; }
@@ -86,7 +117,10 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_View) TArray<FNpcFieldParcelRep> Parcels;
 	UPROPERTY(ReplicatedUsing = OnRep_View) TArray<FNpcFieldWorkerRep> Workers;
 
+	UPROPERTY(ReplicatedUsing = OnRep_Talks) TArray<FNpcTalkRep> Talks;
+
 	UFUNCTION() void OnRep_View();
+	UFUNCTION() void OnRep_Talks();
 	// Refait View a partir des tableaux recus, puis la donne a la vie des villes.
 	void RebuildFromReplicated();
 	void Publish();

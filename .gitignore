@@ -368,3 +368,7 @@ DerivedDataCache/
 Intermediate/
 Saved/
 .vs/
+# Modele de langage (voir LLM/README.md)
+LLM/bin/
+LLM/models/
+*.gguf

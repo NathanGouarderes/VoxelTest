@@ -546,4 +546,61 @@ bool FSimTalkSaveTest::RunTest(const FString& Parameters)
 	return TlkTestSound(*this, B, TEXT("apres chargement"));
 }
 
+// ---------------- Phase 8D : noter ce qui se dit ne change rien a l'histoire ----------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimTalkScenesTest, "VoxelSim.Dialogue.ScenesChangeNothing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FSimTalkScenesTest::RunTest(const FString& Parameters)
+{
+	FSimWorld Plain, Noted;
+	TlkTestMakeWorld(Plain, 7, 60);
+	TlkTestMakeWorld(Noted, 7, 60);
+	Noted.Talk.bRecordScenes = true;
+	// Un village neuf n'a rien a raconter : on lui donne une nouvelle, la meme des deux cotes.
+	for (FSimWorld* W : { &Plain, &Noted })
+	{
+		const TArray<FNpcId> S = TlkTestStrangers(*W, 2);
+		if (!TestEqual(TEXT("deux inconnus"), S.Num(), 2)) { return false; }
+		WitnessFact(*W, S[0], EFactType::DugHole, S[1], PackFactCell(FIntPoint(100, -340)));
+	}
+	int32 Scenes = 0, Lines = 0, Bad = 0;
+	uint32 Last = 0;
+	for (int32 Day = 0; Day < 60; ++Day)
+	{
+		AdvanceSimTo(Plain, Plain.Now + SimTime::Day);
+		for (int32 h = 0; h < 24; ++h)
+		{
+			AdvanceSimTo(Noted, Noted.Now + SimTime::Hour);
+			for (const FSimScene& S : Noted.Scenes)
+			{
+				++Scenes;
+				Lines += S.Lines.Num();
+				Bad += S.Serial <= Last || S.A == S.B || !Noted.FindNpc(S.A) || !Noted.FindNpc(S.B) ? 1 : 0;
+				Last = S.Serial;
+				for (const FSimSceneLine& L : S.Lines) { Bad += L.Fact.Type == EFactType::None || L.Day > (int32)(Noted.Now / SimTime::Day) ? 1 : 0; }
+			}
+			Noted.Scenes.Reset();
+		}
+	}
+	TestEqual(TEXT("scenes bien formees"), Bad, 0);
+	TestTrue(TEXT("des conversations"), Scenes > 100 && Lines > 20);
+	TestTrue(TEXT("empreinte identique"), ComputeSimWorldFingerprint(Plain) == ComputeSimWorldFingerprint(Noted));
+	AddInfo(FString::Printf(TEXT("DIALOGUE SCENES | 60 jours : %d rencontres, %d nouvelles dites en scene, %lld dites en tout, %lld conversations"), Scenes, Lines, Noted.TalkStats.Told, Noted.TalkStats.Talks));
+
+	// Un joueur inconnu tout pres : une liaison ne se dit pas devant lui, une naissance si.
+	const TArray<FNpcId> S = TlkTestStrangers(Noted, 4);
+	const FNpcId Player = RegisterPlayerCharacter(Noted, FGuid(1, 2, 3, 4), ENpcSex::Male);
+	if (!TestTrue(TEXT("quatre inconnus et un joueur"), S.Num() == 4 && Player.IsValid())) { return false; }
+	FSimFact Affair, Birth;
+	Affair.Type = EFactType::Affair;
+	Affair.Subject = S[1];
+	Affair.Object = S[2].Value;
+	Affair.Source = S[0];
+	Affair.SetTrust(1000, 0);
+	Birth = Affair;
+	Birth.Type = EFactType::Birth;
+	TestFalse(TEXT("un secret devant un inconnu"), MaySayBefore(Noted, S[0], Player, Affair));
+	TestTrue(TEXT("une naissance devant un inconnu"), MaySayBefore(Noted, S[0], Player, Birth));
+	return TlkTestSound(*this, Noted, TEXT("apres 60 jours"));
+}
+
 #endif

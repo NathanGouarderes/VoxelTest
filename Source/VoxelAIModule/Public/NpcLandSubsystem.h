@@ -8,6 +8,7 @@
 
 class AChunckManager;
 class ANpcFieldViewActor;
+class APlayerController;
 struct FVoxelBrushOp;
 
 /**
@@ -50,6 +51,10 @@ public:
 	FString DescribeVillage() const;
 	/** La simulation a change hors de son pas (une commande, une fuite) : la vue des champs sera relue a la prochaine frame. */
 	void NoteVillageChanged() { ++EventCount; }
+	/** Le dossier de ce joueur dans la simulation (cree au besoin) : le meme pour ses trous et pour ce qu'il entend. */
+	FNpcId NpcOfPlayer(const APlayerController& PC);
+	AChunckManager* GetManager() const { return Manager.Get(); }
+	ANpcFieldViewActor* GetFieldActor() const { return FieldActor.Get(); }
 	/** Metres du monde sous le premier joueur. Faux sans joueur. */
 	bool GetPlayerMeters(FIntPoint& OutMeters) const;
 

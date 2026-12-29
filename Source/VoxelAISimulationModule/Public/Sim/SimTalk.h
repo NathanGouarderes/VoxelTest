@@ -96,6 +96,8 @@ struct FTalkRules
 	bool  bLies = true;
 	bool  bRecordTalks = false;       // journal transitoire (tests, VoxelAI.Rumour)
 	int32 RecordMax = 20000;
+	bool  bRecordScenes = false;      // phase 8D : garder ce qui se dit dans les rencontres, pour le montrer (World.Scenes)
+	int32 HearMeters = 8;             // [D] un joueur a cette distance entend une voix normale : il compte comme une oreille
 
 	int32 MaxFacts = 24;
 	int32 MaxItems = 5;               // un plafond, pas un objectif : le frein est DesireMin
@@ -195,6 +197,26 @@ struct FSimTalkRecord
 	bool      bLie = false;
 };
 
+// Phase 8D : ce qui s'est VRAIMENT dit pendant une rencontre, pour que le jeu puisse le montrer. Transitoire : ni sauvegarde,
+// ni dans l'empreinte ; le jeu les prend et vide la liste. Rien ici ne decide de quoi que ce soit.
+struct FSimSceneLine
+{
+	FSimFact Fact;                // la version de CELUI QUI PARLE (vraie ou non : personne ne le dit au jeu)
+	int32    Day = 0;             // jour absolu du fait, selon lui
+	bool     bFromA = true;
+	bool     bDenied = false;     // « ce n'est pas vrai » : il nie sa faute devant quelqu'un qui l'accuse
+};
+struct FSimScene
+{
+	uint32      Serial = 0;
+	FSimTime    Time = 0;
+	FNpcId      A, B;
+	FLocationId Where;            // invalide : ils se croisent en chemin
+	FIntPoint   Meters = FIntPoint::ZeroValue;
+	TArray<FSimSceneLine> Lines;  // vide : ils se sont seulement salues
+	bool        bLand = false;    // ils ont parle de la terre et du temps
+};
+
 struct FTalkStats
 {
 	int64 Talks = 0, Told = 0, Withheld = 0, Distorted = 0, Confirmed = 0, Echoes = 0;
@@ -250,6 +272,15 @@ VOXELAISIMULATIONMODULE_API void TalkOnEncounter(FSimWorld& World, FNpcId A, FNp
 /** From dit ce fait a To, sans se demander s'il en a envie. Vrai si To en retient quelque chose. */
 VOXELAISIMULATIONMODULE_API bool TellFact(FSimWorld& World, FNpcId From, FNpcId To, const FSimFact& Fact, bool bLie = false);
 VOXELAISIMULATIONMODULE_API void TalkVillageDay(FSimWorld& World);
+
+// ---------- Les joueurs qui ecoutent (phase 8D) ----------
+/** Le serveur dit ou sont les joueurs, entre deux tranches de temps : la simulation ne lit jamais leur position d'elle-meme.
+ *  Comme un cratere, cela change la suite de l'histoire, et c'est voulu : on se tait devant un inconnu. */
+VOXELAISIMULATIONMODULE_API void SetPlayersNear(FSimWorld& World, TConstArrayView<FSimSeenPlayer> Players);
+/** From accepterait-il de dire ce fait devant Listener ? La regle de 12.3, la meme que pour un habitant. */
+VOXELAISIMULATIONMODULE_API bool MaySayBefore(const FSimWorld& World, FNpcId From, FNpcId Listener, const FSimFact& Fact);
+/** Une rencontre tout de suite, comme si elle etait prevue (commande VoxelAI.TalkHere). La scene s'ajoute a World.Scenes. */
+VOXELAISIMULATIONMODULE_API bool ForceTalk(FSimWorld& World, FNpcId A, FNpcId B, FIntPoint Meters);
 
 // ---------- Pardonner ----------
 VOXELAISIMULATIONMODULE_API void Forgive(FSimWorld& World, FNpcId Holder, FNpcId Target, int32 PerMille);

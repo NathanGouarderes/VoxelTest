@@ -143,6 +143,7 @@ void ATownCrowdActor::UpdateSimWorkers(const FSimFieldView& View, const AChunckM
 	{
 		const FSimFieldWorkerView& W = View.Workers[w];
 		if (GameSeconds < (double)W.Arrive || GameSeconds >= (double)W.End) continue;
+		if (TalkBodies.Contains(W.Npc)) continue;                      // phase 8D : il parle a quelqu'un, il est dessine la-bas
 		FPick Pick;
 		Pick.Worker = w;
 		if (!SimWorkerPoseAt(View, w, GameSeconds, TimeScale, Pick.Pose)) continue;

@@ -237,6 +237,10 @@ struct FSimWorld
 	FFamilyStats                 FamilyStats;
 	FTalkStats                   TalkStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
+	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
+	uint32                       SceneSerial = 0;   // transitoire
+	bool                         bSceneOpen = false;   // Converse ecrit dans la derniere scene
+	TArray<FSimSeenPlayer>       PlayersNear;       // phase 8D : donne par le serveur (SetPlayersNear). Transitoire
 
 	// Pointeur DANS le tableau : invalide apres un Add.
 	FNpcRecord* FindNpc(FNpcId Id) { const int32* Index = IndexById.Find(Id.Value); return Index ? &Population[*Index] : nullptr; }

@@ -574,6 +574,7 @@ void UTownLifeSubsystem::TickCrowd()
 	TArray<FVector> Players;
 	GetPlayerPawns(Players);
 	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers, Players, ClaimedSeeds);
+	Crowd->UpdateSimTalks(SimTalks, *M, GameSeconds, Population.TimeScale, Viewers);   // d'abord : un paysan qui parle quitte son sillon
 	Crowd->UpdateSimWorkers(SimView, *M, GameSeconds, Population.TimeScale, Viewers);
 }
 
@@ -587,6 +588,7 @@ void UTownLifeSubsystem::ClearSimVillage()
 {
 	SimSiteId = INDEX_NONE;
 	SimView = FSimFieldView();
+	SimTalks.Reset();
 }
 
 void UTownLifeSubsystem::RefreshSimClaims()

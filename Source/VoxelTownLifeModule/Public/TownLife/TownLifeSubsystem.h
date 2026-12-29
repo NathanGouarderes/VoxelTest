@@ -4,6 +4,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "TownLife/TownPopulation.h"
 #include "Sim/SimFieldView.h"
+#include "Sim/SimTalkView.h"
 #include "TownLifeSubsystem.generated.h"
 
 class AChunckManager;
@@ -85,6 +86,8 @@ public:
 	// dessines : ce sont ceux de la simulation, a leur place. Les autres sites ne changent pas.
 	void SetSimVillage(int32 SiteId, const FSimFieldView& View);
 	void ClearSimVillage();
+	// Phase 8D : les conversations a montrer (sans texte), donnees par VoxelAIModule a chaque changement.
+	void SetSimTalks(const TArray<FSimTalkView>& Talks) { SimTalks = Talks; }
 	int32 GetSimSiteId() const { return SimSiteId; }
 	const FSimFieldView& GetSimView() const { return SimView; }
 
@@ -128,6 +131,7 @@ private:
 
 	// Village simule (phase 5).
 	FSimFieldView SimView;
+	TArray<FSimTalkView> SimTalks;
 	int32 SimSiteId = INDEX_NONE;
 	TArray<uint32> SimClaimed;                               // paysans du site caches par nous (pas ceux d'un combattant)
 	int32 SimClaimedSite = INDEX_NONE;

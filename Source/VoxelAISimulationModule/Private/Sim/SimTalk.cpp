@@ -158,6 +158,31 @@ namespace
 		L.bLie = bLie;
 	}
 
+	// Phase 8D : note ce qui vient d'etre dit, sans rien changer.
+	void TlkScene(FSimWorld& World, const FNpcRecord& From, bool bFromA, const FSimFact& F, bool bDenied = false)
+	{
+		if (!World.bSceneOpen || World.Scenes.Num() == 0) { return; }
+		FSimSceneLine& L = World.Scenes.Last().Lines.AddDefaulted_GetRef();
+		L.Fact = F;
+		L.Day = FactDay(From, F);
+		L.bFromA = bFromA;
+		L.bDenied = bDenied;
+	}
+
+	void TlkOpenScene(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where, FIntPoint Meters)
+	{
+		if (!World.Talk.bRecordScenes) { return; }
+		if (World.Scenes.Num() >= 64) { World.Scenes.RemoveAt(0, 32); }    // personne ne les prend : on garde les dernieres
+		FSimScene& S = World.Scenes.AddDefaulted_GetRef();
+		S.Serial = ++World.SceneSerial;
+		S.Time = World.Now;
+		S.A = A;
+		S.B = B;
+		S.Where = Where;
+		S.Meters = Meters;
+		World.bSceneOpen = true;
+	}
+
 	int32 TlkLeftPerMille(const FNpcRecord& Owner, const FSimFact& F, int32 Today)
 	{
 		const int32 Total = FMath::Max<int32>(1, FactDef(F.Type).MemoryDays);
@@ -907,6 +932,7 @@ int32 Converse(FSimWorld& World, FNpcId A, FNpcId B, int32 MaxItems, TConstArray
 				{
 					// Nier : il n'y a rien a retenir pour qui ne savait rien. Qui savait compare les deux versions.
 					++World.TalkStats.Denied;
+					TlkScene(World, Me, I.bFromA, F, true);
 					++World.TalkStats.Lies;
 					++Said;
 					TArray<FSimFact>& Book = TlkBook(World, Other);
@@ -926,6 +952,7 @@ int32 Converse(FSimWorld& World, FNpcId A, FNpcId B, int32 MaxItems, TConstArray
 				++World.TalkStats.Lies;
 				++Said;
 				F.SetTrust(TlkOne, 0);
+				TlkScene(World, Me, I.bFromA, F);
 				TellFact(World, From, To, F, true);
 				continue;
 			}
@@ -937,6 +964,7 @@ int32 Converse(FSimWorld& World, FNpcId A, FNpcId B, int32 MaxItems, TConstArray
 		if (!bMay) { ++World.TalkStats.Withheld; continue; }
 		TlkMarkTold(World, Key);
 		++Said;
+		TlkScene(World, Me, I.bFromA, F);
 		TellFact(World, From, To, F);
 		Rely[0] = Rely[1] = -1;
 	}
@@ -949,6 +977,7 @@ int32 Converse(FSimWorld& World, FNpcId A, FNpcId B, int32 MaxItems, TConstArray
 			&& TlkMarkTold(World, TlkToldKey(FNpcId(FMath::Min(A.Value, B.Value)), FNpcId(FMath::Max(A.Value, B.Value)), EFactType::None, (uint32)(World.Now / SimTime::Year), 0)))
 		{
 			BeliefTalk(World, A, B);
+			if (World.bSceneOpen && World.Scenes.Num() > 0) { World.Scenes.Last().bLand = true; }
 			++Said;
 		}
 	}
@@ -1003,7 +1032,48 @@ void TalkOnEncounter(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where)
 			if (const FSimIllness* I = FindVisibleIllness(World, Pair[i])) { const uint32 Disease = I->Disease + 1u; WitnessFact(World, Pair[1 - i], EFactType::Sick, Pair[i], Disease); }
 		}
 	}
+	// Phase 8D : un joueur a portee de voix est une oreille de plus. Les temoins d'une liaison, plus haut, restent des habitants.
+	const FNpcRecord* RA = World.PlayersNear.Num() > 0 || T.bRecordScenes ? World.FindNpc(A) : nullptr;
+	if (RA)
+	{
+		const FIntPoint Meters = NpcPositionMeters(World, *RA, World.Now);
+		for (const FSimSeenPlayer& P : World.PlayersNear)
+		{
+			const FIntPoint D = P.Meters - Meters;
+			if (D.X * D.X + D.Y * D.Y <= T.HearMeters * T.HearMeters) { Around.Add(P.Npc); }
+		}
+		TlkOpenScene(World, A, B, Where, Meters);
+	}
 	Converse(World, A, B, Where.IsValid() ? T.MaxItems : T.MaxItemsCrossing, Around);
+	World.bSceneOpen = false;
+}
+
+void SetPlayersNear(FSimWorld& World, TConstArrayView<FSimSeenPlayer> Players)
+{
+	World.PlayersNear.Reset();
+	World.PlayersNear.Append(Players.GetData(), Players.Num());
+	World.PlayersNear.Sort([](const FSimSeenPlayer& A, const FSimSeenPlayer& B) { return A.Npc.Value < B.Npc.Value; });
+}
+
+bool MaySayBefore(const FSimWorld& World, FNpcId From, FNpcId Listener, const FSimFact& Fact)
+{
+	const FNpcRecord* Me = World.FindNpc(From);
+	// Un grief contre celui qui ecoute : on ne le dit pas devant lui, meme si le sujet n'est pas secret.
+	if (!Me || (FactDef(Fact.Type).Opinion < 0 && TlkDid(Fact, Listener))) { return false; }
+	return TlkMaySay(World, *Me, Listener, Fact);
+}
+
+bool ForceTalk(FSimWorld& World, FNpcId A, FNpcId B, FIntPoint Meters)
+{
+	const FNpcRecord* RA = TalkOn(World) ? World.FindNpc(A) : nullptr;
+	const FNpcRecord* RB = RA ? World.FindNpc(B) : nullptr;
+	if (!RB || A == B || !IsSimulatedNpc(*RA) || !IsSimulatedNpc(*RB)) { return false; }
+	TlkOpenScene(World, A, B, FLocationId(), Meters);
+	TArray<FNpcId, TInlineAllocator<4>> Ears;
+	for (const FSimSeenPlayer& P : World.PlayersNear) { Ears.Add(P.Npc); }
+	Converse(World, A, B, World.Talk.MaxItems, Ears);
+	World.bSceneOpen = false;
+	return true;
 }
 
 void TalkVillageDay(FSimWorld& World)

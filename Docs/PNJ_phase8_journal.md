@@ -1,6 +1,6 @@
 # Phase 8 — journal
 
-État : **8A, 8B et 8C terminées**. La 8D (les dialogues avec un modèle de langage) attend l'accord de l'utilisateur.
+État : **phase 8 terminée**.
 Le début de ce journal décrit le noyau de la 8A (commit `c4c3d39`) ; la suite vient dessous, partie par partie.
 
 ## Où
@@ -208,8 +208,36 @@ fixée avant de la lancer. Première version : +28 %. Pistes : `BondRelaxPerMill
 **Limites connues** : l'évènement du terrain ne dit pas qui creuse, les témoins accusent le joueur visible le plus proche ; aucun
 fait ne porte de quantité ; « a aidé le village » attend la phase 12 et « a tué » la phase 9.
 
+## 8D : voir et entendre
+
+**Fait** : conversations montrées dans la rue (marche, regard, gestes), texte au-dessus des têtes ou en sous-titres, écoute côté serveur,
+habitants qui se taisent devant un joueur, phrases simples en français et en anglais, modèle de langage livré avec le jeu. La 8D ne
+sauvegarde rien : la version reste 13.
+
+**Décisions de l'utilisateur** : tout dans un seul téléchargement ; un modèle léger par défaut (Qwen3.5-2B, 1,28 Go), que le joueur peut
+changer ; la carte graphique reste possible pour son serveur.
+
+**Vérifications finales**
+- 120 tests sur 120, sur le code final.
+- Neuf villages de vingt ans : identiques à la 8C, ligne à ligne. `-nobond` redonne la phase 7, `-notalk` la 8B, 9 sur 9 chacun.
+- Sommes `ac053dde`, `22868508` et `28955f9e` inchangées dans le vrai jeu.
+- Vrai jeu, sans fenêtre, village de 750 habitants : aucun plantage. Certaines conversations prévues n'ont fait entendre aucune réplique
+  au joueur d'essai (une sur trois au dernier essai) : cause non établie, l'essai déplaçait le joueur lui-même.
+- Deux programmes en réseau : l'hôte entend sa conversation, le client à 20 m ne reçoit rien ; puis l'inverse.
+- Modèle livré, réglage final (processeur, deux fils) : 139 répliques gardées sur 148, 4,8 s en médiane, 9,4 s au pire, 1,5 Go de mémoire.
+- Solutions des exercices compilées et testées, puis retirées du code.
+
+**Limite non tenue, après plus de trois réglages : +3 % sur la durée d'une image.** Le meilleur réglage coûte encore 15 à 20 % de durée
+(environ 13 % d'images par seconde) pendant que le modèle écrit. Il est donc livré **éteint** (`Enabled=False` dans `LLM/llm.ini`).
+
+**Test existant modifié** : aucun d'une phase précédente. Le faux modèle des tests 8D donne des phrases différentes, car il se répétait.
+
+**Pas vérifié** : un jeu empaqueté complet. La liste des fichiers à livrer contient bien le dossier `LLM`, programme et modèle compris.
+
+**Défaut vu, cause non cherchée** : une grande forme sombre et pointue apparaît parfois dans le ciel du village.
+
 ## À faire
 
-- 8D : **accord de l'utilisateur nécessaire** (téléchargement d'un moteur et de modèles).
-- Ramener le temps de calcul sous +15 %.
-- Essai en réseau, à plusieurs joueurs.
+- Ramener le temps de calcul sous +15 % (l'utilisateur a accepté +16,6 %).
+- Créer un jeu empaqueté et l'essayer.
+- Un menu pour allumer et choisir le modèle.

@@ -459,6 +459,16 @@ void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 
 // Phase 8C. L'evenement du terrain ne dit pas QUI a creuse : chaque habitant accuse le joueur qu'il voit le plus pres du
 // trou. Il peut se tromper. Creuser longtemps au meme endroit ne pose la question qu'une fois par minute de jeu.
+FNpcId UNpcLandSubsystem::NpcOfPlayer(const APlayerController& PC)
+{
+	const APlayerState* PS = PC.PlayerState.Get();
+	if (!PS || !Village.IsValid()) { return FNpcId(); }
+	// Le meme joueur garde le meme dossier : un UUID tire de son identifiant, qui n'est ecrit nulle part.
+	const FUniqueNetIdRepl& Net = PS->GetUniqueId();
+	const FString Key = Net.IsValid() ? Net->ToString() : FString::Printf(TEXT("local-%d"), PS->GetPlayerId());
+	return RegisterPlayerCharacter(*Village, FGuid::NewDeterministicGuid(Key), ENpcSex::Male);
+}
+
 void UNpcLandSubsystem::AccuseDigger(FIntPoint HoleMeters)
 {
 	const int64 Minute = Village->Now / 60;
@@ -471,16 +481,12 @@ void UNpcLandSubsystem::AccuseDigger(FIntPoint HoleMeters)
 	{
 		const APlayerController* PC = It->Get();
 		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
-		const APlayerState* PS = PC ? PC->PlayerState.Get() : nullptr;
-		if (!Pawn || !PS) { continue; }
+		if (!Pawn) { continue; }
 		const FVector P = Pawn->GetActorLocation() / 100.0;
 		const FIntPoint Meters(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y));
 		const FIntPoint D = Meters - HoleMeters;
 		if (FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)) > Village->Talk.HolePlayerMeters) { continue; }
-		// Le meme joueur garde le meme dossier : un UUID tire de son identifiant, qui n'est ecrit nulle part.
-		const FUniqueNetIdRepl& Net = PS->GetUniqueId();
-		const FString Key = Net.IsValid() ? Net->ToString() : FString::Printf(TEXT("local-%d"), PS->GetPlayerId());
-		const FNpcId Id = RegisterPlayerCharacter(*Village, FGuid::NewDeterministicGuid(Key), ENpcSex::Male);
+		const FNpcId Id = NpcOfPlayer(*PC);
 		if (Id.IsValid()) { Players.Add({ Id, Meters }); }
 	}
 	const int32 Accusers = Players.Num() > 0 ? TalkOnHole(*Village, HoleMeters, Players) : 0;

@@ -188,6 +188,9 @@ void ATownCrowdActor::HideAll()
 	Shown.Reset();
 	ReleaseAllAnimated();
 	ReleaseSimWorkers();
+	for (const TPair<uint32, TObjectPtr<ATownResidentActor>>& Pair : TalkBodies) GiveBack(Pair.Value);
+	TalkBodies.Reset();
+	TalkFeet.Reset();
 	for (UInstancedStaticMeshComponent* C : Bodies)
 	{
 		if (C && C->GetInstanceCount() > 0) C->ClearInstances();

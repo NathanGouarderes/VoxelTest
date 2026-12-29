@@ -19,7 +19,25 @@ public class VoxelAIModule : ModuleRules
         // PRIVEES : utilisees seulement dans nos .cpp.
         PrivateDependencyModuleNames.AddRange(
             new string[] { "NavigationSystem", "VoxelWeatherModule",   // VoxelWeatherModule : l'heure du monde (horloge)
-                           "VoxelTownLifeModule" }                    // phase 5 : la vie des villes dessine les champs du village simule
+                           "VoxelTownLifeModule",                     // phase 5 : la vie des villes dessine les champs du village simule
+                           "Slate", "SlateCore",                      // phase 8D : le texte au-dessus des tetes
+                           "HTTP", "Json", "Sockets" }                // phase 8D : parler a llama-server, sur cette machine seulement
         );
+
+        // Phase 8D : le modele de langage part AVEC le jeu, en fichiers ordinaires a cote des .pak (NonUFS) : le joueur ne
+        // telecharge rien d'autre, et peut changer de modele plus tard. Voir LLM/README.md. Les gros fichiers ne sont pas
+        // dans git : s'ils manquent, le jeu se compile quand meme et les habitants gardent leurs phrases simples.
+        if (Target.Platform == UnrealTargetPlatform.Win64)
+        {
+            string Llm = System.IO.Path.Combine(ModuleDirectory, "..", "..", "LLM");
+            if (System.IO.File.Exists(System.IO.Path.Combine(Llm, "bin", "llama-server.exe")))
+            {
+                RuntimeDependencies.Add("$(ProjectDir)/LLM/llm.ini", StagedFileType.NonUFS);
+                RuntimeDependencies.Add("$(ProjectDir)/LLM/README.md", StagedFileType.NonUFS);
+                RuntimeDependencies.Add("$(ProjectDir)/LLM/bin/...", StagedFileType.NonUFS);
+                RuntimeDependencies.Add("$(ProjectDir)/LLM/models/...", StagedFileType.NonUFS);
+                RuntimeDependencies.Add("$(ProjectDir)/LLM/licences/...", StagedFileType.NonUFS);
+            }
+        }
     }
 }

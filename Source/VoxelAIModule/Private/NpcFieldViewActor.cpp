@@ -29,6 +29,7 @@ void ANpcFieldViewActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(ANpcFieldViewActor, Version);
 	DOREPLIFETIME(ANpcFieldViewActor, Parcels);
 	DOREPLIFETIME(ANpcFieldViewActor, Workers);
+	DOREPLIFETIME(ANpcFieldViewActor, Talks);
 }
 
 void ANpcFieldViewActor::SetView(int32 InSiteId, const FSimFieldView& InView)
@@ -79,6 +80,63 @@ void ANpcFieldViewActor::SetView(int32 InSiteId, const FSimFieldView& InView)
 	ForceNetUpdate();
 	LogVersion();
 	Publish();                                               // serveur d'ecoute ou partie seule : il a un ecran aussi
+}
+
+void ANpcFieldViewActor::SetTalks(const TArray<FSimTalkView>& InTalks)
+{
+	Talks.SetNum(InTalks.Num());
+	for (int32 i = 0; i < InTalks.Num(); ++i)
+	{
+		const FSimTalkView& V = InTalks[i];
+		FNpcTalkRep& R = Talks[i];
+		R.Serial = V.Serial;
+		R.Meet = V.Meet;
+		R.End = V.End;
+		R.Slot = V.Slot;
+		R.Lines = V.Lines;
+		R.SpokenByB = V.SpokenByB;
+		for (int32 w = 0; w < 2; ++w)
+		{
+			R.Who[w].Npc = V.Who[w].Npc;
+			R.Who[w].Look = V.Who[w].Look;
+			R.Who[w].Sex = (uint8)V.Who[w].Sex;
+			R.Who[w].HeightCm = V.Who[w].HeightCm;
+			R.Who[w].In.Reset();
+			R.Who[w].Out.Reset();
+			for (const FVector2D& P : V.Who[w].In) { R.Who[w].In.Add(FIntPoint(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y))); }
+			for (const FVector2D& P : V.Who[w].Out) { R.Who[w].Out.Add(FIntPoint(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y))); }
+		}
+	}
+	ForceNetUpdate();
+	OnRep_Talks();                                           // le serveur a peut-etre un ecran
+}
+
+void ANpcFieldViewActor::OnRep_Talks()
+{
+	UWorld* World = GetWorld();
+	UTownLifeSubsystem* Town = World && World->GetNetMode() != NM_DedicatedServer ? World->GetSubsystem<UTownLifeSubsystem>() : nullptr;
+	if (!Town) { return; }
+	TArray<FSimTalkView> Views;
+	for (const FNpcTalkRep& R : Talks)
+	{
+		FSimTalkView& V = Views.AddDefaulted_GetRef();
+		V.Serial = R.Serial;
+		V.Meet = R.Meet;
+		V.End = R.End;
+		V.Slot = R.Slot;
+		V.Lines = R.Lines;
+		V.SpokenByB = R.SpokenByB;
+		for (int32 w = 0; w < 2; ++w)
+		{
+			V.Who[w].Npc = R.Who[w].Npc;
+			V.Who[w].Look = R.Who[w].Look;
+			V.Who[w].Sex = (ENpcSex)FMath::Min<uint8>(R.Who[w].Sex, (uint8)ENpcSex::Count - 1);
+			V.Who[w].HeightCm = R.Who[w].HeightCm;
+			for (const FIntPoint& P : R.Who[w].In) { V.Who[w].In.Add(FVector2D(P.X, P.Y)); }
+			for (const FIntPoint& P : R.Who[w].Out) { V.Who[w].Out.Add(FVector2D(P.X, P.Y)); }
+		}
+	}
+	Town->SetSimTalks(Views);
 }
 
 void ANpcFieldViewActor::OnRep_View()
