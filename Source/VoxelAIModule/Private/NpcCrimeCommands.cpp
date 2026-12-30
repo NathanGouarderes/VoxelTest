@@ -65,6 +65,18 @@ namespace
 		});
 	}
 
+	void NpcCrimeCase(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcCrimeRun(World, [Args](UNpcLandSubsystem*, FSimWorld* V)
+		{
+		if (Args.Num() > 0) { UE_LOG(LogNpcCrime, Display, TEXT("%s"), *FormatCase(*V, (uint32)FCString::Strtoui64(*Args[0], nullptr, 10))); return; }
+		UE_LOG(LogNpcCrime, Display, TEXT("%s"), *DescribeJustice(*V));
+		for (int32 k = FMath::Max(0, V->Cases.Num() - 5); k < V->Cases.Num(); ++k) { UE_LOG(LogNpcCrime, Display, TEXT("%s"), *FormatCase(*V, V->Cases[k].Id)); }
+		});
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GNpcCaseCommand(TEXT("VoxelAI.Case"), TEXT("Phase 9B : une affaire du prevot, qui a dit quoi, et pourquoi c'est prouve ou non (serveur). Usage : VoxelAI.Case [numero]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcCrimeCase));
 	FAutoConsoleCommandWithWorldAndArgs GNpcGrudgeCommand(TEXT("VoxelAI.Grudge"), TEXT("Phase 9 : griefs d'un habitant (serveur). Usage : VoxelAI.Grudge [id] ou VoxelAI.Grudge <id> <cible> <force 1..1000>."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcCrimeGrudge));
 	FAutoConsoleCommandWithWorldAndArgs GNpcCrimesCommand(TEXT("VoxelAI.Crimes"), TEXT("Phase 9 : les comptes des vols, feux, combats et meurtres (serveur)."),

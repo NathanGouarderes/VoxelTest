@@ -38,6 +38,7 @@ namespace
 		SimWorldFamily = 12,                                  // + maladies, immunites, naissances repoussees, filiations, gardiens, apprentis, heritages
 		SimWorldTalk = 13,                                    // + carnets de faits, pardons, ce qui a ete dit
 		SimWorldCrime = 14,                                   // + morts pas encore decouvertes, griefs
+		SimWorldJustice = 15,                                 // + indices, prevot, affaires, peines
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -386,6 +387,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Family = Config.Family;
 	World.Talk = Config.Talk;
 	World.Conflict = Config.Conflict;
+	World.Justice = Config.Justice;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -857,6 +859,18 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Confessions.Empty();
 	}
 
+	// --- Version 15 : la justice. Plus ancien : aucun prevot, il sera nomme le lendemain. ---
+	if (Version >= SimWorldJustice) { SerializeJustice(Ar, World); }
+	else if (Ar.IsLoading())
+	{
+		World.Clues.Empty();
+		World.Offices.Empty();
+		World.Cases.Empty();
+		World.LastCaseId = 0;
+		World.Sentences.Empty();
+		World.Blackmails.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -951,6 +965,9 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			break;
 		case EChronicleType::Wounds:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : %u meurt de ses blessures\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Execution:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u est mis a mort par la justice\n"), Year, Day, E.A.Value);
 			break;
 		case EChronicleType::Killing:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : %u est retrouve mort, tue\n"), Year, Day, E.A.Value);

@@ -22,6 +22,7 @@
 #include "Sim/SimFamily.h"
 #include "Sim/SimTalk.h"
 #include "Sim/SimConflict.h"
+#include "Sim/SimJustice.h"
 #include "Sim/SimCrimeBook.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
@@ -66,6 +67,7 @@ struct FSimWorldConfig
 	FFamilyRules       Family;
 	FTalkRules         Talk;
 	FConflictRules     Conflict;
+	FJusticeRules      Justice;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -134,6 +136,7 @@ struct FSimWorld
 	FFamilyRules         Family;
 	FTalkRules           Talk;
 	FConflictRules       Conflict;
+	FJusticeRules        Justice;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -209,6 +212,12 @@ struct FSimWorld
 	TArray<FSimPlot>             Plots;             // phase 9 : projets de meurtre, tries par auteur
 	TArray<FSimCorpse>           Corpses;           // phase 9 : corps pas encore trouves
 	TArray<FSimConfession>       Confessions;       // phase 9 : aveux faits de soi-meme
+	TArray<FSimClue>             Clues;             // phase 9B : ce qui reste sur place. Jamais de nom
+	TArray<FSimOffice>           Offices;           // phase 9B : prevot, sergents, juge
+	TArray<FSimCase>             Cases;             // phase 9B : les affaires, par Id
+	uint32                       LastCaseId = 0;
+	TArray<FSimSentence>         Sentences;         // phase 9B : enfermes ou exposes en ce moment
+	TArray<FSimBlackmail>        Blackmails;        // phase 9B
 	FSimCrimeBook                Crimes;            // phase 9 : la verite, fermee (SimCrimeTruth.h)
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
@@ -269,6 +278,8 @@ struct FSimWorld
 	FTheftStats                  TheftStats;
 	FFireStats                   FireStats;
 	FPlotStats                   PlotStats;
+	FSightStats                  SightStats;
+	FJusticeStats                JusticeStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

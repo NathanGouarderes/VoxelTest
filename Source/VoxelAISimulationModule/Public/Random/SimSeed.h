@@ -63,6 +63,7 @@ enum class ESeedDomain : uint64
 	Conflict = 25,           // phase 9 : griefs, actes, combats
 	Talk = 24,               // phase 8 : deformations, liaisons vues, coupables
 	Fight = 26,              // phase 9 : echanges d'un combat
+	Justice = 27,            // phase 9B : temoins, enquete, peines
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

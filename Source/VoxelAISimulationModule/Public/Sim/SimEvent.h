@@ -59,6 +59,7 @@ enum class EChronicleType : uint8
 	Wounds          = 11,  // phase 9 : A = mort de ses blessures
 	Killing         = 12,  // phase 9 : A = trouve mort, tue. Par qui : la chronique ne le sait pas.
 	Fire            = 13,  // phase 9 : A = mort dans l'incendie de sa maison
+	Execution       = 14,  // phase 9B : A = mis a mort par la justice
 	Count
 };
 

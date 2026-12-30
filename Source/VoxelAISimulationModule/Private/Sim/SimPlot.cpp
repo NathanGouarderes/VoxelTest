@@ -142,6 +142,13 @@ namespace
 			B.Day = PltToday(World);
 			B.Hidden = PltDraw(World, 2, P.Author.Value, (uint64)B.Day) < Rules.HidePerMille ? 1 : 0;
 			World.Corpses.Add(B);
+			FSimAct Act;                                          // qui a vu, et ce qui reste : ensuite, personne ne sait plus rien
+			Act.Fact = EFactType::Killed;
+			Act.Author = P.Author;
+			Act.Victim = P.Target;
+			Act.Meters = Meters;
+			Act.Weapon = (uint8)Weapon;
+			SightAct(World, Act);
 			if (const FNpcRecord* A = World.FindNpc(P.Author); A && A->State.bAlive)
 			{
 				const int32 Virtue = ValueAt(World, *A, ESimValue::Honour) + ValueAt(World, *A, ESimValue::Faith);
@@ -156,6 +163,7 @@ namespace
 			WitnessFact(World, P.Target, EFactType::Struck, P.Author, P.Target.Value);
 			AddGrievance(World, P.Target, P.Author, EGrievanceCause::Blows, 2 * World.Conflict.BlowsForce);
 			AddFeeling(World, P.Target, EEmotion::Fear, 800, EFeelingCause::Threatened, P.Author.Value);
+			Complain(World, EFactType::Struck, P.Target, P.Target, FLocationId(), Meters, PltToday(World), 0, true, World.Justice.ComplainGrave);
 		}
 		if (const FNpcRecord* A = World.FindNpc(P.Author); A && IsSimulatedNpc(*A) && A->State.Activity.Type == ENpcActivity::None)
 		{
@@ -224,7 +232,7 @@ void ExecutePlotStep(FSimWorld& World, FNpcId Author)
 	const FSimPlot P = World.Plots[At];
 	const FNpcRecord* A = World.FindNpc(Author);
 	const FNpcRecord* T = World.FindNpc(P.Target);
-	if (!ConflictOn(World) || !A || !IsSimulatedNpc(*A) || !T || !T->State.bAlive || !IsAllowedTarget(World, Author, P.Target, EViolenceKind::Kill)) { PltRemove(World, Author); ++S.Abandoned; return; }
+	if (!ConflictOn(World) || !A || !IsSimulatedNpc(*A) || FindHeld(World, Author) || !T || !T->State.bAlive || !IsAllowedTarget(World, Author, P.Target, EViolenceKind::Kill)) { PltRemove(World, Author); ++S.Abandoned; return; }
 	const int32 Today = PltToday(World);
 
 	// Une fois par jour, il repense a ce qu'il va faire.
@@ -353,6 +361,8 @@ EFightEnd ExecuteBrawl(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where)
 	WitnessFact(World, B, EFactType::Struck, A, B.Value);
 	for (const FNpcId X : Seen) { WitnessFact(World, X, EFactType::Struck, A, B.Value); }
 	AddGrievance(World, B, A, EGrievanceCause::Blows, World.Conflict.BlowsForce);
+	const bool bHurt = World.Injuries.ContainsByPredicate([&](const FSimInjury& I) { return I.Npc == B && I.StartMinute == PltMinute(World) && I.Severity >= (uint8)EWoundSeverity::Strong; });
+	Complain(World, EFactType::Struck, B, B, Where, NpcPositionMeters(World, *World.FindNpc(B), World.Now), PltToday(World), 0, false, bHurt ? World.Justice.ComplainStrong : World.Justice.ComplainBlows);
 	return End;
 }
 
@@ -399,6 +409,8 @@ void DyingOfWounds(FSimWorld& World, FNpcId Npc, int32 WoundDay)
 	}
 	const FNpcRecord* S = World.FindNpc(Striker);
 	if (S && IsSimulatedNpc(*S)) { AddFeeling(World, Striker, EEmotion::Guilt, FMath::Clamp(200 + 4 * (ValueAt(World, *S, ESimValue::Honour) + ValueAt(World, *S, ESimValue::Faith)), 0, 1000), EFeelingCause::TookLife, Npc.Value); }
+	if (!Plaintiff.IsValid()) { Plaintiff = FindOffice(World, EOffice::Provost); }
+	OpenCase(World, EFactType::Killed, Npc, Plaintiff, FLocationId(), NpcPositionMeters(World, *World.FindNpc(Npc), World.Now), WoundDay, 0, true);
 }
 
 void QuarrelMayTurnToBlows(FSimWorld& World, FNpcId A, FNpcId B)
@@ -448,6 +460,19 @@ void ExecuteCorpseFound(FSimWorld& World, FNpcId Finder, FNpcId Dead)
 		const FNpcId Presumed = R ? PltPresumed(World, *R, Dead) : FNpcId();
 		if (Presumed.IsValid()) { AddGrievance(World, K, Presumed, EGrievanceCause::KinKilled, World.Conflict.KinForce); }
 	}
+	OpenCase(World, EFactType::Killed, Dead, Kin.Num() > 0 ? Kin[0] : Finder, FLocationId(), Body.CellMeters, Body.Day, 0, true);
+}
+
+// Pour le banc : les jugements d'hier etaient-ils justes ? Personne dans le village ne lit cette reponse.
+static void PltCheckVerdicts(FSimWorld& World, int32 Today)
+{
+	for (const FSimCase& C : World.Cases)
+	{
+		if (C.Verdict != (uint8)EVerdict::Guilty || C.CloseDay != Today - 1) { continue; }
+		bool bRight = C.Fact == EFactType::Stole && C.Value == 0 && C.Deposits.ContainsByPredicate([&C](const FSimDeposition& D) { return D.By == C.Victim && D.Against == C.Accused && D.Kind == (uint8)EDepositionKind::Direct; });   // surpris les mains vides : aucun vol au registre
+		for (const FSimCrime& X : FCrimeTruth::MutableRows(World)) { bRight |= X.Victim == C.Victim && FMath::Abs(X.Minute / (24 * 60) - C.EventDay) <= 2 && (X.Author == C.Accused || X.Helper == C.Accused); }
+		++(bRight ? World.PlotStats.RightVerdicts : World.PlotStats.WrongVerdicts);
+	}
 }
 
 void PlotVillageDay(FSimWorld& World)
@@ -455,6 +480,7 @@ void PlotVillageDay(FSimWorld& World)
 	if (!ConflictOn(World)) { return; }
 	const FPlotRules& Rules = World.Conflict.Plot;
 	const int32 Today = PltToday(World);
+	PltCheckVerdicts(World, Today);
 	World.PlotStats.FoundLate += World.Corpses.RemoveAll([&World](const FSimCorpse& C) { return !IsDeathHidden(World, C.Npc); });   // cru mort apres une longue absence
 
 	// La maison s'inquiete des la premiere nuit : on cherche trois jours.

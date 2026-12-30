@@ -1,6 +1,6 @@
 # Phase 9 — journal
 
-État : **9A finie**.
+État : **9A et 9B finies**.
 
 **Interrupteurs** : `-noconflict` redonne la 8D, `-nojustice` la 9A, `-nooutlaw` la 9B. Vérifié ligne à ligne sur neuf villages de vingt ans.
 
@@ -23,4 +23,16 @@ corps cachés, morts dont personne ne sait rien. Sauvegarde version 14 (le docum
 tueur payé, rivière comme cachette, meurtre pour faire taire un témoin, tous les choix d'un passant.
 
 **Test ancien modifié** : `Mind.SheetScores` exigeait au plus 5 termes par choix. La limite est de 11 depuis la phase 7.
+
+## 9B : témoins, enquête, procès
+
+**Fait** : ce qu'un témoin voit selon la distance, la nuit et le visage, indices, guet, prévôt et juge, affaires, règle de preuve (deux témoins directs, ou un aveu répété), duel,
+peines, chantage, pots-de-vin. Sauvegarde version 15.
+
+**Mesures** : 998 verdicts dans les villages, dont **1 innocent**, soit 0,1 %. Le document espérait 5 à 20 %. Exiger deux témoins directs protège presque tout le monde.
+Dans des villages d'essai plus petits, les erreurs existent et se lisent dans `VoxelAI.Case`.
+
+**Exemple d'erreur** : graine 3004, l'aubergiste 2359552 est condamné. Deux témoins directs l'ont reconnu, de bonne foi. L'auteur était 2360416, 69 ans, vu par un seul témoin.
+
+**Écarts** : la halle est la bourse du seigneur ; une affaire avance avec le jour du village ; pas d'indice de lame ; une plaie seule n'accuse personne.
 

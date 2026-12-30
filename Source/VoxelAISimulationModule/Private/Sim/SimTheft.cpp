@@ -121,6 +121,12 @@ namespace
 	}
 }
 
+static void ThfComplain(FSimWorld& World, EFactType Fact, FNpcId Victim, FLocationId Where, int32 Day, int32 Value, bool bGrave, int32 PerMille)
+{
+	const FSimLocation* L = FindLocation(World, Where);
+	if (L) { Complain(World, Fact, Victim, Victim, Where, FIntPoint(L->PositionMeters.X, L->PositionMeters.Y), Day, Value, bGrave, PerMille); }
+}
+
 bool TheftNoticed(int32 Taken, int32 StockBefore, int32 Discipline)
 {
 	if (Taken <= 0 || StockBefore <= 0) { return false; }
@@ -246,6 +252,7 @@ int32 ExecuteStealEnd(FSimWorld& World, FNpcId Thief, FLocationId Where, bool)
 		ThfMissing(World, Owner, Head, Name, Kg, Yield, false);
 		FCrimeTruth::ThiefSucceeded(World, Thief);
 		++S.Done; ++S.ByHunger; S.GrainKg += Kg;
+		SightAt(World, EFactType::Stole, Thief, Head, Where);
 		return Kg;
 	}
 
@@ -265,6 +272,7 @@ int32 ExecuteStealEnd(FSimWorld& World, FNpcId Thief, FLocationId Where, bool)
 				++S.Fights;
 				AddGrievance(World, Seen, Thief, EGrievanceCause::Blows, World.Conflict.BlowsForce);
 			}
+			ThfComplain(World, EFactType::Stole, Seen, Where, ThfToday(World), 0, false, World.Justice.ComplainTheft);
 		}
 		return 0;                                                // il s'enfuit
 	}
@@ -310,6 +318,7 @@ int32 ExecuteStealEnd(FSimWorld& World, FNpcId Thief, FLocationId Where, bool)
 	if (Taken <= 0) { ++S.Empty; return 0; }
 	++S.Done;
 	FCrimeTruth::ThiefSucceeded(World, Thief);
+	SightAt(World, EFactType::Stole, Thief, Head, Where);
 	return Taken;
 }
 
@@ -332,6 +341,7 @@ bool ExecuteSabotage(FSimWorld& World, FNpcId Author, FNpcId Target)
 		++World.FireStats.Arsons;
 		ThfRecord(World, ECrimeKind::Arson, Cause, Author, Head, Home, FName(), 1);
 		ThfMissing(World, Home, Head, FName(), 1, 1, true);
+		SightAt(World, EFactType::SetFire, Author, Head, Home);
 		return true;
 	}
 
@@ -349,6 +359,7 @@ bool ExecuteSabotage(FSimWorld& World, FNpcId Author, FNpcId Target)
 				World.TheftStats.CropSpoiledKg += Kg;
 				ThfRecord(World, ECrimeKind::Sabotage, Cause, Author, Head, Home, Name, Kg);
 				ThfMissing(World, Home, Head, Name, Yield, Yield, true);   // un champ pietine se voit toujours
+				SightAt(World, EFactType::Sabotaged, Author, Head, P->Place.IsValid() ? P->Place : Home);
 				return true;
 			}
 		}
@@ -365,6 +376,7 @@ bool ExecuteSabotage(FSimWorld& World, FNpcId Author, FNpcId Target)
 			++World.TheftStats.ToolsBroken;
 			ThfRecord(World, ECrimeKind::Sabotage, Cause, Author, Head, Home, Name, 1);
 			ThfMissing(World, Home, Head, Name, 1, 1, true);
+			SightAt(World, EFactType::Sabotaged, Author, Head, Home);
 			return true;
 		}
 	}
@@ -378,6 +390,7 @@ bool ExecuteSabotage(FSimWorld& World, FNpcId Author, FNpcId Target)
 	ThfRecord(World, ECrimeKind::Sabotage, Cause, Author, Head, Home, Name, Kg);
 	if (ThfDraw(World, 8, Key, Day) < 400) { ThfMissing(World, Home, Head, Name, Kg, MostKg, true); }   // souvent pris pour l'humidite
 	else { ++World.TheftStats.Unnoticed; }
+	SightAt(World, EFactType::Sabotaged, Author, Head, Home);
 	return Kg > 0;
 }
 
@@ -395,6 +408,11 @@ void TheftVillageDay(FSimWorld& World)
 		const FNpcRecord* H = World.FindNpc(Head);
 		if (!H || !IsSimulatedNpc(*H)) { continue; }
 		AddFeeling(World, Head, EEmotion::Anger, M.bBroken ? 400 : 250, EFeelingCause::Wronged, 0);
+		// Il va voir le prevot, ou non. Il ne dit que ce qui manque : personne n'est nomme.
+		{
+			const bool bFire = M.bBroken && M.Good.IsNone();
+			ThfComplain(World, bFire ? EFactType::SetFire : M.bBroken ? EFactType::Sabotaged : EFactType::Stole, Head, M.Home, M.Day, M.Good.IsNone() && !bFire ? M.Quantity : 1, bFire, bFire ? World.Justice.ComplainGrave : World.Justice.ComplainTheft);
+		}
 		// A qui en veut-il ? A quelqu'un qu'il connait et n'aime pas. Il peut se tromper : il n'a rien vu.
 		FNpcId Suspect;
 		int32 Worst = T.SuspectOpinion;

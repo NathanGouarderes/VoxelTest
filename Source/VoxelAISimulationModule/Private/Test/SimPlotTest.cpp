@@ -79,6 +79,7 @@ bool FSimMurderTest::RunTest(const FString&)
 		const int64 Money = TotalMoney(World);
 		World.Conflict.Plot.ConfessPerMille = 0;                 // sans aveu, personne ne peut savoir
 		World.Conflict.Plot.AskFriendPerMille = 0;
+		World.Justice.Sight.RangeDark = World.Justice.Sight.RangeDay = 0;   // sans temoin : c'est le sujet de cet essai
 		if (!TestTrue(TEXT("le projet commence"), PltTestMurder(World, A, B))) { return false; }
 		Attempts += (int32)World.PlotStats.Attempts;
 		if (const FSimGrievance* G = FindGrievance(World, A, B))

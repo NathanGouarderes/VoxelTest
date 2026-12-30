@@ -283,6 +283,7 @@ namespace
 		const FNpcRecord* H = World.FindNpc(G.Holder);
 		const FNpcRecord* T = World.FindNpc(G.Target);
 		if (!H || !T) { return; }
+		if (World.Sentences.Num() > 0 && FindHeld(World, G.Holder)) { return; }   // phase 9B : au cachot
 		const bool bMissed = G.Has(GrievanceBit::Pending);
 		if (bMissed) { ++World.ConflictStats.Lost; }   // l'occasion n'est pas venue : il y repense a neuf
 		G.Clear(GrievanceBit::Pending | GrievanceBit::Avoids);
@@ -447,7 +448,7 @@ FSimConflictChoice WeighConflict(const FSimWorld& World, const FSimGrievance& G)
 		Out.Attraction = G.Force * SimUtility::PersonalityWeight((int8)Aggressive) / CflOne + Out.Gain;
 		Out.Morale = C.StageGravity[S] * Virtue / 200;
 		// Medire n'est puni par personne : ni peur, ni souci des siens.
-		Out.Fear = S >= 2 ? C.FearOfPunishment * C.StageRisk[S] / CflOne : 0;
+		Out.Fear = S >= 2 ? BelievedPunishment(World, *H, C.FearOfPunishment) * C.StageRisk[S] / CflOne : 0;
 		Out.Dependants = S >= 2 ? Children : 0;
 		Out.Calm = FriendCalm * S / 5;
 		const EViolenceKind Kind = S == 5 ? EViolenceKind::Kill : S == 4 ? EViolenceKind::Assault : EViolenceKind::Threat;
