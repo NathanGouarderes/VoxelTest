@@ -29,7 +29,7 @@ enum class EEmotion : uint8
 {
 	Joy = 0, Pride = 1, Gratitude = 2, Affection = 3, Relief = 4, Hope = 5,
 	Grief = 6, Fear = 7, Anger = 8, Shame = 9, Guilt = 10, Loneliness = 11,
-	Envy = 12,        // inactive : sa cause arrive en phase 9
+	Envy = 12,        // phase 9 : un voisin reussit mieux, ou l'a emporte sur lui
 	Jealousy = 13,    // phase 8 : suit la croyance, pas la verite
 	Contempt = 14,    // phase 8
 	Count
@@ -64,6 +64,11 @@ enum class EFeelingCause : uint8
 	Talk = 31,           // phase 8 : recue en parlant : ne se retransmet JAMAIS
 	Betrayed = 32,       // phase 8 : il croit a une liaison de son conjoint
 	Despised = 33,       // phase 8 : il a appris un acte contraire a ses valeurs
+	Envied = 34,         // phase 9 : CauseId a mieux reussi
+	Threatened = 35,     // phase 9 : CauseId l'a menace
+	Wronged = 36,        // phase 9 : on l'a vole ou saccage. Sans CauseId : il ne sait pas qui
+	HouseBurnt = 37,     // phase 9 : sa maison a brule
+	TookLife = 38,       // phase 9 : il a tue CauseId
 	Count
 };
 

@@ -134,6 +134,7 @@ bool FSimFarmSeedsEatenTest::RunTest(const FString& Parameters)
 	B.Economy.AlmsFromPerMille = MAX_int32;
 	D.Economy.AlmsFromPerMille = MAX_int32;
 	B.Bond.bServices = false;
+	for (FSimWorld* W : { &A, &B, &C, &D }) { W->Conflict.bEnabled = false; }   // phase 9 : ni vol non plus. Sinon il vole avant de manger ses semences (essai Crime.HungryStealBeforeSeeds)
 	const FLocationId HomeId = A.Parcels[0].Home;
 	for (FSimWorld* W : { &B, &C, &D })
 	{

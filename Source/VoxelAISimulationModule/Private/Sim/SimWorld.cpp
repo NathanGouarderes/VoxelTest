@@ -37,6 +37,7 @@ namespace
 		SimWorldCouple = 11,                                  // + services, frequentations, dots, couples en difficulte, choix
 		SimWorldFamily = 12,                                  // + maladies, immunites, naissances repoussees, filiations, gardiens, apprentis, heritages
 		SimWorldTalk = 13,                                    // + carnets de faits, pardons, ce qui a ete dit
+		SimWorldCrime = 14,                                   // + morts pas encore decouvertes, griefs
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -73,7 +74,7 @@ namespace
 			return false;
 		}
 		const FNpcRecord* Spouse = W.FindNpc(R.State.Spouse);
-		return Spouse && Spouse->State.bAlive;                    // veuf = celibataire de fait
+		return Spouse && IsBelievedAlive(W, *Spouse);             // veuf = celibataire de fait ; mais il faut le savoir (phase 9)
 	}
 
 	bool AreCloseKin(const FNpcRecord& A, const FNpcRecord& B)
@@ -147,8 +148,8 @@ namespace
 	}
 
 	// --- Les executeurs : chacun verifie d'abord que l'evenement a encore un sens ---
-	// La mort elle-meme, quelle qu'en soit la cause. Appelee par KillNpc seulement.
-	void ApplyDeath(FSimWorld& W, const FNpcId DeadId, EChronicleType Cause)
+	// Ce qui se passe vraiment, su ou non. Appelee par KillNpc seulement.
+	void ApplyDeath(FSimWorld& W, const FNpcId DeadId)
 	{
 		FNpcRecord* R = W.FindNpc(DeadId);
 		R->State.bAlive = false;
@@ -156,7 +157,12 @@ namespace
 		// Spouse INCHANGE : c'est l'historique. Ses evenements futurs s'annuleront tout seuls.
 		R = nullptr;
 		LeaveDailyLife(W, DeadId);                                // libere sa place a la forge, efface son activite
-		R = W.FindNpc(DeadId);
+	}
+
+	// Ce que les autres en apprennent. Appelee par KillNpc (mort connue) ou RevealDeath, une seule fois par mort.
+	void ApplyDeathKnown(FSimWorld& W, const FNpcId DeadId, EChronicleType Cause)
+	{
+		const FNpcRecord* R = W.FindNpc(DeadId);
 
 		// On copie les Id : la suite n'utilise plus R (plus de pointeur garde a travers des appels).
 		const FNpcId SpouseId = R->State.Spouse;
@@ -205,6 +211,7 @@ namespace
 		TalkOnDeath(W, DeadId);                                   // phase 8 : la maison et la famille le savent ; il emporte ses secrets
 		CoupleOnDeath(W, DeadId, SpouseId);                       // phase 8 : fin d'une frequentation, veuvage
 		HealthOnDeath(W, DeadId);
+		InjuryOnDeath(W, DeadId);
 		FamilyOnDeath(W, DeadId, (uint8)Cause);                   // phase 8 : l'heritage, avant que la maison vide aille a la halle
 	}
 
@@ -378,6 +385,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Health = Config.Health;
 	World.Family = Config.Family;
 	World.Talk = Config.Talk;
+	World.Conflict = Config.Conflict;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -474,14 +482,48 @@ void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rn
 	AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 	EmotionOnMarriage(W, SeekerId, PartnerId);
 	TalkOnMarriage(W, SeekerId, PartnerId);
+	ConflictOnMarriage(W, SeekerId, PartnerId);                // phase 9 : celui qui aimait l'un des deux
 }
 
-bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause)
+bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause, bool bKnown)
 {
 	const FNpcRecord* R = World.FindNpc(Id);
 	if (!R || !R->State.bAlive) { return false; }                  // annulation paresseuse : une mort programmee peut arriver trop tard
-	ApplyDeath(World, Id, Cause);
+	ApplyDeath(World, Id);
+	if (bKnown) { ApplyDeathKnown(World, Id, Cause); return true; }
+	HealthOnDeath(World, Id);                                      // un mort n'est plus malade, meme si personne ne le sait
+	InjuryOnDeath(World, Id);
+	FSimHiddenDeath H;
+	H.Npc = Id;
+	H.Day = (int32)(World.Now / SimTime::Day);
+	H.Cause = (uint8)Cause;
+	World.HiddenDeaths.Add(H);
 	return true;
+}
+
+bool IsDeathHidden(const FSimWorld& World, FNpcId Id)
+{
+	return World.HiddenDeaths.ContainsByPredicate([Id](const FSimHiddenDeath& H) { return H.Npc == Id; });   // quelques lignes au plus
+}
+
+bool RevealDeath(FSimWorld& World, FNpcId Id, FNpcId Finder)
+{
+	const int32 At = World.HiddenDeaths.IndexOfByPredicate([Id](const FSimHiddenDeath& H) { return H.Npc == Id; });
+	if (At == INDEX_NONE) { return false; }                        // vivant, ou deja connu
+	const EChronicleType Cause = (EChronicleType)World.HiddenDeaths[At].Cause;
+	World.HiddenDeaths.RemoveAt(At);                               // d'abord : a partir d'ici, plus personne ne le croit vivant
+	if (Finder.IsValid()) { WitnessFact(World, Finder, EFactType::Death, Id, 0); }
+	ApplyDeathKnown(World, Id, Cause);
+	return true;
+}
+
+void RevealLongAbsences(FSimWorld& World)
+{
+	const int32 Today = (int32)(World.Now / SimTime::Day);
+	while (World.HiddenDeaths.Num() > 0 && Today - World.HiddenDeaths[0].Day >= World.Rules.AbsentDeadDays)   // la plus ancienne d'abord
+	{
+		RevealDeath(World, World.HiddenDeaths[0].Npc);
+	}
 }
 
 int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
@@ -512,6 +554,10 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::Shock:           ExecuteShock(World);                       break;
 		case ESimEventType::Encounter:       ExecuteEncounter(World, Event);            break;
 		case ESimEventType::IllnessEnd:      ExecuteIllnessEnd(World, Event.Primary);   break;
+		case ESimEventType::InjuryEnd:       ExecuteInjuryEnd(World, Event.Primary);    break;
+		case ESimEventType::PlotStep:        ExecutePlotStep(World, Event.Primary);     break;
+		case ESimEventType::CorpseFound:     ExecuteCorpseFound(World, Event.Primary, Event.Secondary); break;
+		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
@@ -519,6 +565,8 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 	World.Now = Target;                                            // le temps a passe, meme sans evenement
 	return Executed;
 }
+
+static FArchive& operator<<(FArchive& Ar, FSimHiddenDeath& H) { return Ar << H.Npc << H.Day << H.Cause; }
 
 bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 {
@@ -777,6 +825,38 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Told.Empty();
 	}
 
+	// --- Version 14 : les morts que personne ne connait. Plus ancien : toute mort est connue. ---
+	if (Version >= SimWorldCrime)
+	{
+		Ar << World.HiddenDeaths;
+		Ar << World.Grievances;
+		Ar << World.Injuries;
+		Ar << World.BodyMarks;
+		Ar << World.LastFightNumber;
+		Ar << World.Loot;
+		Ar << World.Missing;
+		Ar << World.Crimes;
+		Ar << World.BurntHouses;
+		Ar << World.Plots;
+		Ar << World.Corpses;
+		Ar << World.Confessions;
+	}
+	else if (Ar.IsLoading())
+	{
+		World.HiddenDeaths.Empty();
+		World.Grievances.Empty();
+		World.Injuries.Empty();
+		World.BodyMarks.Empty();
+		World.LastFightNumber = 0;
+		World.Loot.Empty();
+		World.Missing.Empty();
+		World.Crimes = FSimCrimeBook();
+		World.BurntHouses.Empty();
+		World.Plots.Empty();
+		World.Corpses.Empty();
+		World.Confessions.Empty();
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -865,6 +945,15 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 		}
 		case EChronicleType::Illness:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mort de maladie de %u\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Fire:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u meurt dans un incendie\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Wounds:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u meurt de ses blessures\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Killing:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u est retrouve mort, tue\n"), Year, Day, E.A.Value);
 			break;
 		case EChronicleType::Childbirth:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : mort en couches ou a la naissance de %u\n"), Year, Day, E.A.Value);

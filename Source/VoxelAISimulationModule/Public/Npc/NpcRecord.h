@@ -111,6 +111,7 @@ enum class ENpcActivity : uint8
 	Collapse = 13,           // rupture : effondre a la maison, il ne travaille plus (phase 7)
 	Play = 14,               // un enfant joue chez un camarade (phase 8)
 	Care = 15,               // au chevet d'un malade (phase 8)
+	Steal = 16,              // chez un autre, ou dans son champ (phase 9). Ne jamais l'envoyer tel quel a un client
 	Count
 };
 

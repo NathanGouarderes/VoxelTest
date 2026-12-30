@@ -182,7 +182,7 @@ bool FSimMindSheetTest::RunTest(const FString& Parameters)
 	for (const FActivityOption& O : Options)
 	{
 		TestTrue(TEXT("score borne"), O.Score >= 0 && O.Score <= 2000);
-		TestTrue(TEXT("au plus 5 termes"), O.NumTerms <= 5);
+		TestTrue(TEXT("aucun terme perdu"), O.NumTerms <= FActivityOption::MaxTerms);   // phase 9 : 5 datait d'avant les emotions
 	}
 	return true;
 }

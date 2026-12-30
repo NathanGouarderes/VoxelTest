@@ -267,6 +267,7 @@ namespace
 		FSimRandom Rng = BondRng(World, 4, MyId.Value, (uint64)World.Now);
 		for (const FBondStep& S : Steps)
 		{
+			if (World.Corpses.Num() > 0) { CorpsesOnTrip(World, MyId, S.Cell, S.In); }   // phase 9
 			TArray<FSimTrip>& List = World.TripsByCell.FindOrAdd(S.Cell);
 			BondPruneTrips(World, List);
 			if (bLook && List.Num() > 0)
@@ -708,6 +709,7 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 		BondMeet(World, Event.Primary, Event.Secondary, World.Bond.GainCrossing);
 		HealthOnEncounter(World, Event.Primary, Event.Secondary);
 		TalkOnEncounter(World, Event.Primary, Event.Secondary, FLocationId());   // en chemin : une nouvelle au plus
+		ConflictOnEncounter(World, Event.Primary, Event.Secondary, FLocationId());
 		++World.EncountersMet;
 		++World.CrossingsMet;
 		return;
@@ -720,6 +722,7 @@ void ExecuteEncounter(FSimWorld& World, const FSimEvent& Event)
 	BondMeet(World, Event.Primary, Event.Secondary, Gain);
 	HealthOnEncounter(World, Event.Primary, Event.Secondary);
 	TalkOnEncounter(World, Event.Primary, Event.Secondary, Where);
+	ConflictOnEncounter(World, Event.Primary, Event.Secondary, Where);
 	++World.EncountersMet;
 }
 

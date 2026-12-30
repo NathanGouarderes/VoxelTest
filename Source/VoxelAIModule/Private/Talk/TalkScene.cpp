@@ -14,7 +14,9 @@ namespace
 		{
 		case EFactType::Helped: case EFactType::RefusedHelp: case EFactType::FledFamily: case EFactType::TookLand:
 		case EFactType::HeirQuarrel: case EFactType::DefiedFamily: case EFactType::Affair: case EFactType::UnrecognisedCouple:
-		case EFactType::UnrecognisedChild: case EFactType::Birth: case EFactType::Marriage: case EFactType::Killed: return true;
+		case EFactType::UnrecognisedChild: case EFactType::Birth: case EFactType::Marriage: case EFactType::Killed:
+		case EFactType::Stole: case EFactType::Threatened: case EFactType::Sabotaged: case EFactType::Struck: case EFactType::SetFire:
+		case EFactType::FalseWitness: case EFactType::PaidJudge: case EFactType::HelpsOutlaw: return true;
 		default: return false;      // une maison, une maladie, une cellule, ou rien
 		}
 	}
@@ -78,7 +80,8 @@ bool FTalkScene::IsImportant() const
 		switch ((EFactType)F.Type)
 		{
 		case EFactType::Death: case EFactType::Marriage: case EFactType::Affair: case EFactType::HeirQuarrel:
-		case EFactType::Sick: case EFactType::BroughtSickness: case EFactType::Killed: return true;
+		case EFactType::Sick: case EFactType::BroughtSickness: case EFactType::Killed:
+		case EFactType::SetFire: case EFactType::JudgedGuilty: case EFactType::Outlaw: return true;
 		default: break;
 		}
 	}

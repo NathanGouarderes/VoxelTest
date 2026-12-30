@@ -514,6 +514,7 @@ int32 ChildWorkPerMille(int32 Age)
 int32 FamilyWorkPerMille(const FSimWorld& World, const FNpcRecord& R)
 {
 	int32 Work = HealthOn(World) ? HealthWorkPerMille(World, R.Identity.Id) : 1000;
+	Work = Work * InjuryWorkPerMille(World, R.Identity.Id) / 1000;   // phase 9
 	if (!FamilyOn(World)) { return Work; }
 	const int32 Age = R.GetAgeYears(World.Now);
 	Work = Work * ChildWorkPerMille(Age) / 1000;
@@ -850,6 +851,7 @@ void FamilyOnDeath(FSimWorld& World, FNpcId Dead, uint8 Cause)
 		WitnessHome(World, World.FindNpc(Wants)->State.Home, EFactType::HeirQuarrel, Has, Wants.Value);
 		if (bWins) { MergeOpinion(World, Rival, Heirs[i], EOpinionReason::Inheritance, World.Family.HeirGrudge, FMath::Abs(World.Family.HeirGrudge), Long); LandHeir = i; break; }
 		MergeOpinion(World, Heirs[i], Rival, EOpinionReason::Inheritance, World.Family.HeirGrudge, FMath::Abs(World.Family.HeirGrudge), Long);
+		ConflictOnInheritance(World, Heirs[i], Rival);             // phase 9
 	}
 
 	// 6) Le champ change de maison, avec ses outils, son grain et ses cultures.

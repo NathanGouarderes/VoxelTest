@@ -166,6 +166,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	if (FamilyOn(World)) { Text += FormatFamilySheet(World, Id) + TEXT("\n"); }
 	if (HealthOn(World)) { Text += FormatHealthSheet(World, Id) + TEXT("\n"); }
 	if (TalkOn(World)) { Text += FormatTalkSheet(World, Id) + TEXT("\n"); }
+	if (ConflictOn(World)) { Text += FormatConflictSheet(World, Id) + TEXT("\n") + FormatInjurySheet(World, Id); }   // phase 9
 	SheetAppendHousehold(World, *R, Text);
 	SheetAppendLand(World, *R, Text);
 	SheetAppendOptions(World, *R, Text);

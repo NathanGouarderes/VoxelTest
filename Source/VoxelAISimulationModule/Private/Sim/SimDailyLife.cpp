@@ -38,6 +38,7 @@ namespace
 		case ENpcActivity::Mourn: return Rules.RatesRelax;     // phase 7 : un moment au cimetiere
 		case ENpcActivity::Play:  return Rules.RatesRelax;     // phase 8
 		case ENpcActivity::Care:  return Rules.RatesWork;      // veiller fatigue
+		case ENpcActivity::Steal: return Rules.RatesWork;
 		case ENpcActivity::Binge: return Rules.RatesRelax;     // boire jusqu'a ne plus savoir
 		case ENpcActivity::Quarrel: return Rules.RatesWork;    // une heure de cris use comme un travail
 		default:                  return Rules.RatesIdle;
@@ -81,7 +82,7 @@ namespace
 		A.Location = Choice.Location.IsValid() ? Choice.Location : R.State.CurrentLocation;
 		A.Start = W.Now;
 		// Phase 7 : l'humeur fixe le pas au depart (le chagrin traine, la peur presse). 1000 = le pas de la phase 6, exactement.
-		const int32 Walk = MoodWalkPerMille(W, R);
+		const int32 Walk = MoodWalkPerMille(W, R) * InjuryWalkPerMille(W, R.Identity.Id) / 1000;   // phase 9 : un blesse a la jambe boite
 		auto Walked = [Walk](FSimTime T) { return Walk == 1000 ? T : T * 1000 / FMath::Max(1, Walk); };
 		A.Arrive = W.Now + Walked(TravelTime(W, A.From, A.Location));
 		if (A.Type == ENpcActivity::Carry)
@@ -456,8 +457,15 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		break;
 
 	case ENpcActivity::Care:
-		Detail = HealthCareEnd(World, Event.Primary, FinishedAt) ? 1 : 0;
+		Detail = HealthCareEnd(World, Event.Primary, FinishedAt) || InjuryCareEnd(World, Event.Primary, FinishedAt) ? 1 : 0;
 		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::Steal:
+		Detail = ExecuteStealEnd(World, Event.Primary, FinishedAt, false);
+		R = World.FindNpc(Event.Primary);
+		if (!R || !R->State.bAlive) { World.EmotionHoldNpc = PrevHold; return; }   // surpris, il s'est battu
+		Loc = SimStock::Find(World, FinishedAt);
 		break;
 
 	case ENpcActivity::Play:
@@ -869,7 +877,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
@@ -1041,6 +1049,7 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Collapse: return TEXT("Effondre");
 	case ENpcActivity::Play:     return TEXT("Jouer");
 	case ENpcActivity::Care:     return TEXT("Soigner");
+	case ENpcActivity::Steal:    return TEXT("Voler");
 	default:                  return TEXT("?");
 	}
 }

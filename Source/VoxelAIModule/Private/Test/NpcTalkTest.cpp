@@ -105,7 +105,7 @@ bool FNpcTalkPhrasesTest::RunTest(const FString& Parameters)
 		if (Case == 3) { F.Object = S.Who[1 - F.Speaker].Name; }
 		if ((EFactType)t == EFactType::Death || ((EFactType)t == EFactType::Killed && Case >= 2)) { continue; }     // un mort ne parle pas
 		const FString Text = TEXT(" ") + TalkText::SimpleLine(S, 1, ETalkLanguage::French).Replace(TEXT("Merci à toi"), TEXT("Merci"));
-		for (const TCHAR* Bad : { TEXT(" à moi"), TEXT(" à toi"), TEXT(" moi se "), TEXT(" toi se "), TEXT(" moi a "), TEXT(" toi a "), TEXT(" moi est "), TEXT(" toi est "), TEXT(" moi et "), TEXT(" toi et "), TEXT(" et moi se"), TEXT(" et toi se"), TEXT(" toi n'"), TEXT(" moi n'"), TEXT(" toi s'"), TEXT(" moi s'"), TEXT(" toi raconte") })
+		for (const TCHAR* Bad : { TEXT(" à moi"), TEXT(" à toi"), TEXT(" moi se "), TEXT(" toi se "), TEXT(" moi a "), TEXT(" toi a "), TEXT(" moi est "), TEXT(" toi est "), TEXT(" moi et "), TEXT(" toi et "), TEXT(" et moi se"), TEXT(" et toi se"), TEXT(" toi n'"), TEXT(" moi n'"), TEXT(" toi s'"), TEXT(" moi s'"), TEXT(" toi raconte"), TEXT(" frappé moi"), TEXT(" frappé toi"), TEXT(" menacé moi"), TEXT(" menacé toi"), TEXT(" accusé moi"), TEXT(" accusé toi"), TEXT(" payé moi"), TEXT(" payé toi"), TEXT(" de moi"), TEXT(" de toi.") })
 		{
 			if (Text.Contains(Bad)) { AddError(FString::Printf(TEXT("fait %d cas %d : %s"), t, Case, *Text)); }
 		}

@@ -39,6 +39,13 @@ enum class EFactType : uint8
 	DugHole = 17,             // Object : la cellule (PackFactCell)
 	HelpedVillage = 18,       // inactif : aucun acte de joueur n'est encore vu par la simulation (phase 12)
 	Killed = 19,              // Object : la victime. Inactif avant la phase 9, essaye a la main
+	// Phase 9. Object : la personne visee, sauf mention contraire.
+	Stole = 20, Threatened = 21, Sabotaged = 22, Struck = 23, SetFire = 24,
+	FalseWitness = 25,        // Object : celui qu'il a accuse a tort
+	PaidJudge = 26,           // Object : le prevot paye
+	JudgedGuilty = 27,        // Object : 0
+	Outlaw = 28,              // Object : 0
+	HelpsOutlaw = 29,         // Object : le hors-la-loi
 	Count
 };
 

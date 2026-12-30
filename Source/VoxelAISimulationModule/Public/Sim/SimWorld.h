@@ -21,6 +21,8 @@
 #include "Sim/SimHealth.h"
 #include "Sim/SimFamily.h"
 #include "Sim/SimTalk.h"
+#include "Sim/SimConflict.h"
+#include "Sim/SimCrimeBook.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -35,6 +37,7 @@ struct FSimRules
 	int32 FirstBirthDelayDays = 280;  // pas de naissance avant ce delai apres le mariage
 	// Une maison sans champ vit d'un metier. Pour la comparer a une ferme, on dit qu'elle « vaut » un hectare.
 	int32 LandlessHomeM2 = 10000;
+	int32 AbsentDeadDays = 365;           // phase 9 : sans corps, un absent est declare mort apres ce delai
 };
 
 // Configuration optionnelle passee a CreateSimWorld. Non sauvegardee.
@@ -62,6 +65,7 @@ struct FSimWorldConfig
 	FHealthRules       Health;
 	FFamilyRules       Family;
 	FTalkRules         Talk;
+	FConflictRules     Conflict;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -95,6 +99,16 @@ private:
 	TMap<uint32, int32> Far;
 };
 
+// Phase 9 : une mort que personne ne connait encore. Les proches CROIENT cette personne vivante. 12 octets, rares, dans l'ordre des morts.
+struct FSimHiddenDeath
+{
+	FNpcId Npc;
+	int32  Day = 0;                       // jour de la mort
+	uint8  Cause = 0;                     // EChronicleType
+	uint8  Pad[3] = {};
+};
+static_assert(sizeof(FSimHiddenDeath) == 12, "FSimHiddenDeath : 12 octets");
+
 struct FSimWorld
 {
 	// ---------- Configuration : non sauvegardee, reinjectee avant chaque chargement ----------
@@ -119,6 +133,7 @@ struct FSimWorld
 	FHealthRules         Health;
 	FFamilyRules         Family;
 	FTalkRules           Talk;
+	FConflictRules       Conflict;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -183,6 +198,19 @@ struct FSimWorld
 	TArray<FSimPardon>           Pardons;           // phase 8C : rancunes adoucies, triees par (qui, envers qui)
 	TArray<FSimTold>             Told;              // phase 8C : ce qui a deja ete dit a qui (soixante jours)
 
+	TArray<FSimHiddenDeath>      HiddenDeaths;      // phase 9 : morts pas encore decouvertes
+	TArray<FSimGrievance>        Grievances;        // phase 9 : qui en veut a qui, tries par (Holder, Target)
+	TArray<FSimInjury>           Injuries;          // phase 9 : les plaies ouvertes, triees par PNJ
+	TArray<FSimBodyMarks>        BodyMarks;         // phase 9 : cicatrices et sequelles, triees par PNJ (gardees apres la mort)
+	uint32                       LastFightNumber = 0;   // phase 9 : pour que chaque combat ait ses propres tirages
+	TArray<FSimLoot>             Loot;              // phase 9 : ce que les voleurs gardent chez eux, trie par voleur
+	TArray<FSimMissing>          Missing;           // phase 9 : ce que les foyers constateront au matin. Sans nom
+	TArray<FSimBurntHouse>       BurntHouses;       // phase 9 : maisons inutilisables, triees par maison
+	TArray<FSimPlot>             Plots;             // phase 9 : projets de meurtre, tries par auteur
+	TArray<FSimCorpse>           Corpses;           // phase 9 : corps pas encore trouves
+	TArray<FSimConfession>       Confessions;       // phase 9 : aveux faits de soi-meme
+	FSimCrimeBook                Crimes;            // phase 9 : la verite, fermee (SimCrimeTruth.h)
+
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
 	FSimIdIndex                  IndexById;         // Id -> position dans Population
 	TMap<uint64, TArray<int32>>  OpinionsByPair;    // cle de paire -> positions dans Opinions
@@ -236,6 +264,11 @@ struct FSimWorld
 	FHealthStats                 HealthStats;
 	FFamilyStats                 FamilyStats;
 	FTalkStats                   TalkStats;
+	FConflictStats               ConflictStats;
+	FInjuryStats                 InjuryStats;
+	FTheftStats                  TheftStats;
+	FFireStats                   FireStats;
+	FPlotStats                   PlotStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire
@@ -257,7 +290,16 @@ VOXELAISIMULATIONMODULE_API uint64  ScheduleEvent(FSimWorld& World, FSimTime Tim
 VOXELAISIMULATIONMODULE_API int32   AdvanceSimTo(FSimWorld& World, FSimTime Target);
 /** Les noces elles-memes, pour l'histoire comme pour le present : liens, chronique, maison, naissances prevues, souvenirs. */
 VOXELAISIMULATIONMODULE_API void    MarryCouple(FSimWorld& World, FNpcId A, FNpcId B, FSimRandom& Rng);
-/** Le SEUL chemin vers la mort d'un PNJ : place liberee, chronique, souvenirs des proches. Faux s'il etait deja mort. */
-VOXELAISIMULATIONMODULE_API bool    KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause = EChronicleType::Death);
+/** Le SEUL chemin vers la mort d'un PNJ : place liberee, chronique, souvenirs des proches. Faux s'il etait deja mort.
+ *  bKnown = false : personne n'est prevenu, jusqu'a RevealDeath. */
+VOXELAISIMULATIONMODULE_API bool    KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause = EChronicleType::Death, bool bKnown = true);
+/** La mort est decouverte : souvenirs, chagrin, faits, veuvage, heritage. Une seule fois. Finder (peut etre invalide) l'a vu lui-meme. */
+VOXELAISIMULATIONMODULE_API bool    RevealDeath(FSimWorld& World, FNpcId Id, FNpcId Finder = FNpcId());
+/** Chaque nuit : un absent depuis plus d'un an est declare mort. */
+VOXELAISIMULATIONMODULE_API void    RevealLongAbsences(FSimWorld& World);
+VOXELAISIMULATIONMODULE_API bool    IsDeathHidden(const FSimWorld& World, FNpcId Id);
+/** Ce que les AUTRES croient. Pour ce qui se passe vraiment, lire State.bAlive. */
+inline bool IsBelievedAlive(const FSimWorld& World, const FNpcRecord& R) { return R.State.bAlive || (World.HiddenDeaths.Num() > 0 && IsDeathHidden(World, R.Identity.Id)); }
+inline bool IsBelievedNpc(const FSimWorld& World, const FNpcRecord& R) { return R.Identity.Kind == ENpcKind::Npc && IsBelievedAlive(World, R); }
 VOXELAISIMULATIONMODULE_API bool    SerializeSimWorld(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API FString FormatChronicle(const FSimWorld& World, int32 MaxLines);

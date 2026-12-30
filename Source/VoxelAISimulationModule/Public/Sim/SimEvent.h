@@ -15,6 +15,12 @@ enum class ESimEventType : uint8
 	Shock       = 6,       // phase 7 : emotions d'un trou de joueur, distribuees par paquets (World.PendingShocks). Aucun personnage.
 	Encounter   = 7,       // phase 8 : Primary et Secondary se rencontrent pendant leur activite (SimBond.h)
 	IllnessEnd  = 8,       // phase 8 : la maladie de Primary finit (guerison ou mort). Relit l'etat : perime si elle a change.
+	FightStep   = 9,       // phase 9 : l'echange suivant d'un combat, pres d'un joueur seulement. Reserve.
+	InjuryEnd   = 10,      // phase 9 : une blessure de Primary finit (guerison, sequelle ou mort). Relit l'etat, comme IllnessEnd.
+	PlotStep    = 11,      // phase 9 : l'etape suivante du projet de Primary. Perime si World.Plots dit une autre minute.
+	CaseStep    = 12,      // phase 9B : l'etape suivante d'une affaire. Reserve.
+	CorpseFound = 13,      // phase 9 : Primary passe la ou git Secondary, et le voit
+	Brawl       = 14,      // phase 9 : une dispute tourne aux coups (hors de la decision en cours)
 	Count
 };
 
@@ -50,6 +56,9 @@ enum class EChronicleType : uint8
 	Annulment       = 8,   // phase 8 : A = celui qui etait parti, B = celui qui restait ; leur mariage n'existe plus
 	Illness         = 9,   // phase 8 : A = mort de maladie
 	Childbirth      = 10,  // phase 8 : A = morte en couches, ou nouveau-ne mort dans ses 28 premiers jours
+	Wounds          = 11,  // phase 9 : A = mort de ses blessures
+	Killing         = 12,  // phase 9 : A = trouve mort, tue. Par qui : la chronique ne le sait pas.
+	Fire            = 13,  // phase 9 : A = mort dans l'incendie de sa maison
 	Count
 };
 

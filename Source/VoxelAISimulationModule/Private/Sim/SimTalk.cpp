@@ -40,6 +40,16 @@ namespace
 		{ TEXT("a creuse un trou en"),      -10,    0,  800,  1825, ESimValue::Count,  false, false, true  },
 		{ TEXT("a aide le village"),         25,    0,  800,  1825, ESimValue::Count,  false, false, false },
 		{ TEXT("a tue"),                    -60,  500, 1000, 43800, ESimValue::Count,  false, false, true  },
+		{ TEXT("a vole"),                   -20,  300,  800,  1825, ESimValue::Honour, false, false, false },
+		{ TEXT("a menace"),                 -15,  200,  700,  1095, ESimValue::Count,  false, false, false },
+		{ TEXT("a saccage le bien de"),     -25,  300,  800,  1825, ESimValue::Honour, false, false, false },
+		{ TEXT("a frappe"),                 -20,  200,  800,  1825, ESimValue::Count,  false, false, false },
+		{ TEXT("a mis le feu chez"),        -45,  400, 1000, 14600, ESimValue::Count,  false, false, true  },
+		{ TEXT("a accuse a tort"),          -35,  500,  900,  7300, ESimValue::Honour, false, false, false },
+		{ TEXT("a paye le prevot"),         -25,  700,  800,  3650, ESimValue::Honour, false, false, false },
+		{ TEXT("a ete juge coupable"),      -20,  100,  900,  7300, ESimValue::Honour, false, false, false },
+		{ TEXT("est hors la loi"),          -20,  100,  900,  7300, ESimValue::Count,  false, false, false },
+		{ TEXT("aide le hors-la-loi"),      -15,  700,  800,  3650, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 
@@ -413,6 +423,7 @@ namespace
 			const FSimCourtship* C = FindCourtship(World, Spouse);     // statistique seulement : aucune decision ne lit la verite
 			World.TalkStats.FalseJealousy += C && C->Kind == (uint8)ECourtshipKind::Affair ? 0 : 1;
 			AddFeeling(World, Owner, EEmotion::Jealousy, T.JealousyForce * F.Certainty() / TlkOne, EFeelingCause::Betrayed, Spouse.Value);
+			ConflictOnRival(World, Owner, F.Subject == Spouse ? FNpcId(F.Object) : F.Subject);   // phase 9 : jamais contre le conjoint
 			return;
 		}
 		if (D.Opinion < 0 && D.Value != ESimValue::Count && ValueAt(World, *R, D.Value) >= T.ContemptValue && GetOpinion(World, Owner, F.Subject, World.Now) <= 0)

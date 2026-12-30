@@ -138,6 +138,66 @@ namespace
 				{ TEXT("{S} aurait tué {O}, à ce qu'il paraît."), TEXT("They say {S} killed {O}.") },
 				{ TEXT("J'ai tué {O}. Dieu me pardonne."), TEXT("I killed {O}. God forgive me.") },
 				{ TEXT("On raconte que tu as tué {O}."), TEXT("They say you killed {O}.") } });
+			Add(EFactType::Stole, {
+				{ TEXT("{S} a volé chez {O}, je l'ai vu de mes yeux."), TEXT("{S} stole from {O}, I saw it myself.") },
+				{ TEXT("{S} a volé chez {O}, on me l'a dit."), TEXT("{S} stole from {O}, or so I was told.") },
+				{ TEXT("{S} aurait volé chez {O}, à ce qu'il paraît."), TEXT("They say {S} stole from {O}.") },
+				{ TEXT("J'ai volé chez {O}, et j'en ai honte."), TEXT("I stole from {O}, and I am ashamed of it.") },
+				{ TEXT("On raconte que tu as volé chez {O}."), TEXT("They say you stole from {O}.") } });
+			Add(EFactType::Threatened, {
+				{ TEXT("{S} a menacé {O}, je l'ai vu de mes yeux."), TEXT("{S} threatened {O}, I saw it myself.") },
+				{ TEXT("{S} a menacé {O}, on me l'a dit."), TEXT("{S} threatened {O}, or so I was told.") },
+				{ TEXT("{S} aurait menacé {O}, à ce qu'il paraît."), TEXT("They say {S} threatened {O}.") },
+				{ TEXT("J'ai menacé {O}."), TEXT("I threatened {O}.") },
+				{ TEXT("On raconte que tu as menacé {O}."), TEXT("They say you threatened {O}.") } });
+			Add(EFactType::Sabotaged, {
+				{ TEXT("{S} a saccagé les biens de {O}, je l'ai vu de mes yeux."), TEXT("{S} wrecked the goods of {O}, I saw it myself.") },
+				{ TEXT("{S} a saccagé les biens de {O}, on me l'a dit."), TEXT("{S} wrecked the goods of {O}, or so I was told.") },
+				{ TEXT("{S} aurait saccagé les biens de {O}, à ce qu'il paraît."), TEXT("They say {S} wrecked the goods of {O}.") },
+				{ TEXT("J'ai saccagé les biens de {O}."), TEXT("I wrecked the goods of {O}.") },
+				{ TEXT("On raconte que tu as saccagé les biens de {O}."), TEXT("They say you wrecked the goods of {O}.") } });
+			Add(EFactType::Struck, {
+				{ TEXT("{S} a frappé {O}, je l'ai vu de mes yeux."), TEXT("{S} struck {O}, I saw it myself.") },
+				{ TEXT("{S} a frappé {O}, on me l'a dit."), TEXT("{S} struck {O}, or so I was told.") },
+				{ TEXT("{S} aurait frappé {O}, à ce qu'il paraît."), TEXT("They say {S} struck {O}.") },
+				{ TEXT("J'ai frappé {O}."), TEXT("I struck {O}.") },
+				{ TEXT("On raconte que tu as frappé {O}."), TEXT("They say you struck {O}.") } });
+			Add(EFactType::SetFire, {
+				{ TEXT("{S} a mis le feu chez {O}, je l'ai vu de mes yeux."), TEXT("{S} set fire to the house of {O}, I saw it myself.") },
+				{ TEXT("{S} a mis le feu chez {O}, on me l'a dit."), TEXT("{S} set fire to the house of {O}, or so I was told.") },
+				{ TEXT("{S} aurait mis le feu chez {O}, à ce qu'il paraît."), TEXT("They say {S} set fire to the house of {O}.") },
+				{ TEXT("J'ai mis le feu chez {O}. Dieu me pardonne."), TEXT("I set fire to the house of {O}. God forgive me.") },
+				{ TEXT("On raconte que tu as mis le feu chez {O}."), TEXT("They say you set fire to the house of {O}.") } });
+			Add(EFactType::FalseWitness, {
+				{ TEXT("{S} a accusé {O} à tort, je l'ai vu de mes yeux."), TEXT("{S} accused {O} falsely, I saw it myself.") },
+				{ TEXT("{S} a accusé {O} à tort, on me l'a dit."), TEXT("{S} accused {O} falsely, or so I was told.") },
+				{ TEXT("{S} aurait accusé {O} à tort, à ce qu'il paraît."), TEXT("They say {S} accused {O} falsely.") },
+				{ TEXT("J'ai accusé {O} à tort."), TEXT("I accused {O} falsely.") },
+				{ TEXT("On raconte que tu as accusé {O} à tort."), TEXT("They say you accused {O} falsely.") } });
+			Add(EFactType::PaidJudge, {
+				{ TEXT("{S} a payé {O} pour être jugé avec douceur, je l'ai vu de mes yeux."), TEXT("{S} paid {O} for a kind judgement, I saw it myself.") },
+				{ TEXT("{S} a payé {O} pour être jugé avec douceur, on me l'a dit."), TEXT("{S} paid {O} for a kind judgement, or so I was told.") },
+				{ TEXT("{S} aurait payé {O} pour être jugé avec douceur, à ce qu'il paraît."), TEXT("They say {S} paid {O} for a kind judgement.") },
+				{ TEXT("J'ai payé {O} pour ce jugement."), TEXT("I paid {O} for that judgement.") },
+				{ TEXT("On raconte que tu as payé {O} pour ce jugement."), TEXT("They say you paid {O} for that judgement.") } });
+			Add(EFactType::JudgedGuilty, {
+				{ TEXT("{S} a reçu un jugement : coupable, je l'ai vu de mes yeux."), TEXT("{S} was judged guilty, I saw it myself.") },
+				{ TEXT("{S} a reçu un jugement : coupable, on me l'a dit."), TEXT("{S} was judged guilty, or so I was told.") },
+				{ TEXT("{S} aurait reçu un jugement : coupable, à ce qu'il paraît."), TEXT("They say {S} was judged guilty.") },
+				{ TEXT("On m'a jugé, et le mot était : coupable."), TEXT("I was judged guilty.") },
+				{ TEXT("On t'a jugé, et le mot était : coupable."), TEXT("You were judged guilty.") } });
+			Add(EFactType::Outlaw, {
+				{ TEXT("{S} vit hors la loi, je l'ai vu de mes yeux."), TEXT("{S} lives outside the law, I saw it myself.") },
+				{ TEXT("{S} vit hors la loi, on me l'a dit."), TEXT("{S} lives outside the law, or so I was told.") },
+				{ TEXT("{S} vivrait hors la loi, à ce qu'il paraît."), TEXT("They say {S} lives outside the law.") },
+				{ TEXT("Je vis hors la loi."), TEXT("I live outside the law.") },
+				{ TEXT("Tu vis hors la loi. Ne reste pas ici."), TEXT("You live outside the law. Do not stay here.") } });
+			Add(EFactType::HelpsOutlaw, {
+				{ TEXT("{S} donne asile à {O}, je l'ai vu de mes yeux."), TEXT("{S} gives shelter to {O}, I saw it myself.") },
+				{ TEXT("{S} donne asile à {O}, on me l'a dit."), TEXT("{S} gives shelter to {O}, or so I was told.") },
+				{ TEXT("{S} donnerait asile à {O}, à ce qu'il paraît."), TEXT("They say {S} gives shelter to {O}.") },
+				{ TEXT("Je donne asile à {O}."), TEXT("I give shelter to {O}.") },
+				{ TEXT("On raconte que tu donnes asile à {O}."), TEXT("They say you give shelter to {O}.") } });
 		}
 		const FTalkFactText* Found = Table.Find((uint8)Type);
 		return Found ? *Found : None;
@@ -290,6 +350,52 @@ namespace
 
 	int32 TalkTextWhenIndex(int32 Days) { return Days <= 0 ? 0 : Days == 1 ? 1 : Days < 8 ? 2 : Days < 45 ? 3 : Days < 365 ? 4 : 5; }
 
+	// Phase 9 : la victime est la, elle parle ou elle ecoute. « Jehan m'a frappe », jamais « Jehan a frappe moi ».
+	struct FTalkVictimText { FTalkPhrase OtherMe, OtherYou, MeYou, YouMe; };
+	const FTalkVictimText* TalkTextVictim(EFactType Type)
+	{
+		static TMap<uint8, FTalkVictimText> Table;
+		if (Table.Num() == 0)
+		{
+			Table.Add((uint8)EFactType::Threatened, {
+				{ TEXT("{S} m'a {H}|gender(menacé,menacée)."), TEXT("{S} threatened me.") },
+				{ TEXT("{S} t'a {H}|gender(menacé,menacée), à ce qu'on dit."), TEXT("They say {S} threatened you.") },
+				{ TEXT("Je t'ai {H}|gender(menacé,menacée), je le sais."), TEXT("I threatened you, I know it.") },
+				{ TEXT("Tu m'as {H}|gender(menacé,menacée). Je ne l'oublie pas."), TEXT("You threatened me. I do not forget it.") } });
+			Table.Add((uint8)EFactType::Struck, {
+				{ TEXT("{S} m'a {H}|gender(frappé,frappée)."), TEXT("{S} struck me.") },
+				{ TEXT("{S} t'a {H}|gender(frappé,frappée), à ce qu'on dit."), TEXT("They say {S} struck you.") },
+				{ TEXT("Je t'ai {H}|gender(frappé,frappée), je le sais."), TEXT("I struck you, I know it.") },
+				{ TEXT("Tu m'as {H}|gender(frappé,frappée). Je ne l'oublie pas."), TEXT("You struck me. I do not forget it.") } });
+			Table.Add((uint8)EFactType::Sabotaged, {
+				{ TEXT("{S} a saccagé mes biens."), TEXT("{S} wrecked my goods.") },
+				{ TEXT("{S} a saccagé tes biens, à ce qu'on dit."), TEXT("They say {S} wrecked your goods.") },
+				{ TEXT("J'ai saccagé tes biens, je le sais."), TEXT("I wrecked your goods, I know it.") },
+				{ TEXT("Tu as saccagé mes biens. Je ne l'oublie pas."), TEXT("You wrecked my goods. I do not forget it.") } });
+			Table.Add((uint8)EFactType::SetFire, {
+				{ TEXT("{S} a mis le feu à ma maison."), TEXT("{S} set fire to my house.") },
+				{ TEXT("{S} a mis le feu à ta maison, à ce qu'on dit."), TEXT("They say {S} set fire to your house.") },
+				{ TEXT("J'ai mis le feu à ta maison. Dieu me pardonne."), TEXT("I set fire to your house. God forgive me.") },
+				{ TEXT("Tu as mis le feu à ma maison. Je ne l'oublie pas."), TEXT("You set fire to my house. I do not forget it.") } });
+			Table.Add((uint8)EFactType::FalseWitness, {
+				{ TEXT("{S} m'a {H}|gender(accusé,accusée) à tort."), TEXT("{S} accused me falsely.") },
+				{ TEXT("{S} t'a {H}|gender(accusé,accusée) à tort, à ce qu'on dit."), TEXT("They say {S} accused you falsely.") },
+				{ TEXT("Je t'ai {H}|gender(accusé,accusée) à tort."), TEXT("I accused you falsely.") },
+				{ TEXT("Tu m'as {H}|gender(accusé,accusée) à tort. Je ne l'oublie pas."), TEXT("You accused me falsely. I do not forget it.") } });
+			Table.Add((uint8)EFactType::PaidJudge, {
+				{ TEXT("{S} m'a {H}|gender(payé,payée) pour un jugement plus doux."), TEXT("{S} paid me for a kinder judgement.") },
+				{ TEXT("{S} t'a {H}|gender(payé,payée) pour un jugement plus doux, à ce qu'on dit."), TEXT("They say {S} paid you for a kinder judgement.") },
+				{ TEXT("Je t'ai {H}|gender(payé,payée) pour ce jugement."), TEXT("I paid you for that judgement.") },
+				{ TEXT("Tu m'as {H}|gender(payé,payée) pour ce jugement."), TEXT("You paid me for that judgement.") } });
+			Table.Add((uint8)EFactType::HelpsOutlaw, {
+				{ TEXT("{S} me donne asile."), TEXT("{S} gives me shelter.") },
+				{ TEXT("{S} te donne asile, à ce qu'on dit."), TEXT("They say {S} gives you shelter.") },
+				{ TEXT("Je te donne asile, ne le dis pas."), TEXT("I give you shelter, do not say it.") },
+				{ TEXT("Tu me donnes asile, merci."), TEXT("You give me shelter, thank you.") } });
+		}
+		return Table.Find((uint8)Type);
+	}
+
 	FString TalkTextFactLine(const FTalkScene& Scene, const FTalkFact& Known, ETalkLanguage Language)
 	{
 		if (Known.bDenied) { return TalkTextPick(TalkTextDeny, Language); }
@@ -302,8 +408,14 @@ namespace
 		const uint32 Me = Scene.Who[F.Speaker].Name.Id, You = Scene.Who[1 - F.Speaker].Name.Id;
 		const uint32 Actor = Type == EFactType::Birth ? F.Object.Id : F.Subject.Id;
 		const FTalkPhrase* P = Actor == Me && T.Self.Fr ? &T.Self : Actor == You && T.You.Fr ? &T.You : F.Degree == 0 ? &T.Seen : F.Degree == 1 ? &T.Told : &T.Rumour;
+		bool bWhen = P != &T.You;
+		if (const FTalkVictimText* V = F.Object.Id == Me || F.Object.Id == You ? TalkTextVictim(Type) : nullptr)
+		{
+			P = F.Object.Id == Me ? (Actor == You ? &V->YouMe : &V->OtherMe) : (Actor == Me ? &V->MeYou : &V->OtherYou);
+			bWhen = P == &V->OtherMe;
+		}
 		FString Text = TalkTextFormat(TalkTextPick(*P, Language), Scene, F.Speaker, &F, Language);
-		if (!Text.IsEmpty() && Type != EFactType::Sick && P != &T.You)
+		if (!Text.IsEmpty() && Type != EFactType::Sick && bWhen)
 		{
 			const FString When = TalkTextPick(TalkTextWhen[TalkTextWhenIndex(F.DaysAgo)], Language);
 			if (Text.Len() + 1 + When.Len() <= TalkScene::MaxChars) { Text += TEXT(" ") + When; }

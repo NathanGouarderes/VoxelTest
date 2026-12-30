@@ -26,7 +26,7 @@ namespace
 	bool CplHasLivingSpouse(const FSimWorld& World, const FNpcRecord& R)
 	{
 		const FNpcRecord* S = R.State.Spouse.IsValid() ? World.FindNpc(R.State.Spouse) : nullptr;
-		return S && S->State.bAlive;
+		return S && IsBelievedAlive(World, *S);
 	}
 
 	int32 CplCourtshipIndex(const FSimWorld& World, FNpcId Id)
@@ -374,6 +374,7 @@ namespace
 		const FSimCourtship C = World.Courtships[Index];
 		const FNpcRecord* A = World.FindNpc(C.A);
 		const FNpcRecord* B = World.FindNpc(C.B);
+		if (A && B && World.HiddenDeaths.Num() > 0 && (IsDeathHidden(World, C.A) || IsDeathHidden(World, C.B))) { return; }   // phase 9 : l'autre attend encore
 		if (!A || !B || !IsSimulatedNpc(*A) || !IsSimulatedNpc(*B) || CplHasLivingSpouse(World, *A) || CplHasLivingSpouse(World, *B))
 		{
 			CplEnd(World, Index, 0, 0);
@@ -492,6 +493,7 @@ namespace
 			if (CplStrainIndex(World, S.Npc) == INDEX_NONE) { continue; }
 			const FNpcRecord* R = World.FindNpc(S.Npc);
 			const FNpcRecord* O = World.FindNpc(S.Other);
+			if (O && World.HiddenDeaths.Num() > 0 && IsDeathHidden(World, S.Other)) { continue; }   // phase 9 : il le croit vivant
 			if (!R || !O || !IsSimulatedNpc(*R) || !IsSimulatedNpc(*O) || R->State.Spouse != S.Other) { CplRemoveStrain(World, S.Npc); continue; }
 			if (S.Stage == (uint8)EStrainStage::Strained)
 			{

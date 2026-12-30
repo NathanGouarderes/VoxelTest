@@ -44,7 +44,7 @@ namespace
 		auto AddPerson = [&](FNpcId Id)
 		{
 			const FNpcRecord* O = Id.IsValid() ? World.FindNpc(Id) : nullptr;
-			if (O && IsSimulatedNpc(*O) && O->State.Home.IsValid() && O->State.Home != Mine) { Out.AddUnique(O->State.Home); }
+			if (O && IsBelievedNpc(World, *O) && O->State.Home.IsValid() && O->State.Home != Mine) { Out.AddUnique(O->State.Home); }
 		};
 		AddPerson(Asker.Identity.Father);
 		AddPerson(Asker.Identity.Mother);

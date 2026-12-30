@@ -660,6 +660,7 @@ FRecipeIndex FindHomeRecipe(const FSimWorld& World, const FSimLocation& Home, co
 
 FRecipeIndex FindCooking(const FSimWorld& World, const FNpcRecord& Record, const FHomeFood& Food)
 {
+	if (FindBurntHouse(World, Record.State.Home)) { return FRecipeIndex(); }   // phase 9 : plus de four
 	const FEconomyRules& E = World.Economy;
 	const FSimLocation* Home = FindLocation(World, Record.State.Home);
 	if (!World.Eco.IsReady() || !Home || Home->Occupants > 0) { return FRecipeIndex(); }   // quelqu'un est deja au four
@@ -867,6 +868,8 @@ void EmptyDeadHomes(FSimWorld& World)
 	for (FSimLocation& L : World.Locations)
 	{
 		if (L.Kind != ELocationKind::House || L.Mouths > 0 || (L.Stock.Num() == 0 && L.Money == 0)) { continue; }
+		// Phase 9 : le village croit que quelqu'un y vit encore. Ses heritiers attendent la decouverte.
+		if (World.HiddenDeaths.ContainsByPredicate([&](const FSimHiddenDeath& H) { const FNpcRecord* D = World.FindNpc(H.Npc); return D && D->State.Home == L.Id; })) { continue; }
 		while (L.Stock.Num() > 0)
 		{
 			const FSimStockLine Line = L.Stock[0];

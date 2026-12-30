@@ -60,7 +60,9 @@ enum class ESeedDomain : uint64
 	Couple = 21,             // phase 8 : attirance, recherche, frequentation
 	Health = 22,             // phase 8 : maladies, contagion, soins
 	Family = 23,             // phase 8 : naissances, metiers, heritage
+	Conflict = 25,           // phase 9 : griefs, actes, combats
 	Talk = 24,               // phase 8 : deformations, liaisons vues, coupables
+	Fight = 26,              // phase 9 : echanges d'un combat
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

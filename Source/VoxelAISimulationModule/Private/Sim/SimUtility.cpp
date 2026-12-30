@@ -98,7 +98,9 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	const int32 Able[] = { InvQuadratic(Fatigue), FMath::Max(250, InvQuadratic(Hunger)), FMath::Max(50, Light) };
 	const int32 AbleScore = Combine(Able, UE_ARRAY_COUNT(Able));
 	// Personnalite : un travailleur discipline et ambitieux survalorise le travail.
-	const int32 Zeal = (PersonalityWeight(P[(int32)EPersonalityAxis::Discipline]) + PersonalityWeight(P[(int32)EPersonalityAxis::Ambition])) / 2;
+	// Phase 9 : l'envie d'un voisin qui reussit fait travailler, si son caractere s'y prete.
+	const int32 Zeal = (PersonalityWeight(P[(int32)EPersonalityAxis::Discipline]) + PersonalityWeight(P[(int32)EPersonalityAxis::Ambition])) / 2
+		* EnvyZealPerMille(World, P, EmoView.Levels[(int32)EEmotion::Envy]) / One;
 
 	// --- Son atelier : une recette faisable ET rentable, ou le travail laisse en plan. Sinon l'action n'existe pas ---
 	const FSimJobDef* Job = FindJob(World, R.State.Job);
@@ -299,6 +301,8 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	// --- Phase 8 : garder les petits, jouer, veiller un malade (ou rester au lit) ---
 	AddFamilyOptions(World, R, Options);
 	AddHealthOptions(World, R, Options);
+	AddInjuryOptions(World, R, Options);                       // phase 9 : blesse au lit, ou veiller un blesse
+	if (!IsBedridden(World, R.Identity.Id)) { AddTheftOptions(World, R, Food, Options); }
 
 	// --- Ne rien faire : le plancher ---
 	{
@@ -328,6 +332,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		if (O.Choice.Type == R.State.Activity.Type) { UtilApply(O, EScoreTerm::Inertia, One + Rules.InertiaBonus); }
 		const int32 Habit = HabitBonus(World, Mind, O.Choice.Type, Now);
 		if (Habit > 0) { UtilApply(O, EScoreTerm::Habit, One + Habit); }
+		if (World.Grievances.Num() > 0) { UtilApply(O, EScoreTerm::Avoid, ConflictPlacePerMille(World, R.Identity.Id, O.Choice.Location)); }   // phase 9 : celui qu'il evite y est
 	}
 }
 

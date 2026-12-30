@@ -202,7 +202,7 @@ namespace
 		for (const FNpcId K : Kin)
 		{
 			const FNpcRecord* O = World.FindNpc(K);
-			if (!O || !IsSimulatedNpc(*O) || !O->State.Home.IsValid() || O->State.Home == R.State.Home) { continue; }
+			if (!O || !IsBelievedNpc(World, *O) || !O->State.Home.IsValid() || O->State.Home == R.State.Home) { continue; }
 			const FSimLocation* L = FindLocation(World, O->State.Home);
 			if (!L || L->Kind != ELocationKind::House || L->Id.Value > MAX_uint16) { continue; }
 			const int32 Opinion = GetOpinion(World, R.Identity.Id, K, World.Now);
@@ -259,6 +259,11 @@ namespace
 		case EFeelingCause::Talk:             return World.Talk.PassEmotionDays;
 		case EFeelingCause::Betrayed:         return World.Talk.JealousyDays;
 		case EFeelingCause::Despised:         return World.Talk.ContemptDays;
+		case EFeelingCause::Envied:           return World.Conflict.EnvyDays;
+		case EFeelingCause::Threatened:       return World.Conflict.ThreatFearDays;
+		case EFeelingCause::Wronged:          return World.Conflict.ThreatFearDays;
+		case EFeelingCause::HouseBurnt:       return World.Conflict.Fire.MinDays;
+		case EFeelingCause::TookLife:         return World.Conflict.Plot.GuiltDays;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -447,7 +452,7 @@ namespace
 		{
 		case EBreakdownKind::Quarrel:
 		{
-			// Une heure de cris. Aucune blessure avant la phase 9.
+			// Une heure de cris ; parfois des coups (phase 9), jamais entre conjoints.
 			const FNpcId Other = Form.Partner;
 			AddOpinion(World, Id, Other, EOpinionReason::Quarrel, E.QuarrelOpinion, (FSimTime)E.QuarrelOpinionDays * SimTime::Day);
 			AddOpinion(World, Other, Id, EOpinionReason::Quarrel, E.QuarrelOpinion, (FSimTime)E.QuarrelOpinionDays * SimTime::Day);
@@ -456,6 +461,7 @@ namespace
 			Choice.DurationMinutes = E.QuarrelMinutes;
 			EmoBegin(World, Id, Choice, bInterrupt);
 			Until = Now + E.QuarrelMinutes;
+			QuarrelMayTurnToBlows(World, Id, Other);
 			AddFeeling(World, Other, EEmotion::Anger, E.QuarrelAnger, EFeelingCause::Quarrel, Id.Value);   // peut faire craquer l'autre : le delai borne la chaine
 			break;
 		}
@@ -713,6 +719,7 @@ FLocationId EffectiveHome(const FSimWorld& World, const FNpcRecord& Record)
 		Host.Value = M->HostLocation;
 		if (FindLocation(World, Host)) { return Host; }
 	}
+	if (const FSimBurntHouse* Burnt = FindBurntHouse(World, Record.State.Home); Burnt && Burnt->Host.IsValid()) { return Burnt->Host; }   // phase 9
 	return Record.State.Home;
 }
 
@@ -1119,6 +1126,7 @@ void EmotionOnLandChronicle(FSimWorld& World, EChronicleType Type, FNpcId A, FNp
 	case EChronicleType::LandTaken:       AddFeeling(World, A, EEmotion::Hope, E.LandHope, EFeelingCause::LandGained, 0); break;
 	case EChronicleType::LandArbitration: AddFeelingAndSpread(World, B, EEmotion::Anger, E.LandAnger, EFeelingCause::LandRefused, A.Value);
 		// Phase 8 : les deux maisons savent qui a eu la terre, et qui la voulait.
+		ConflictOnLandLost(World, B, A);                         // phase 9
 		if (const FNpcRecord* Winner = World.FindNpc(A)) { WitnessHome(World, Winner->State.Home, EFactType::TookLand, A, B.Value); }
 		if (const FNpcRecord* Loser = World.FindNpc(B)) { WitnessHome(World, Loser->State.Home, EFactType::TookLand, A, B.Value); }
 		break;
@@ -1355,6 +1363,7 @@ FEmotionView MakeEmotionView(const FSimWorld& World, const FNpcRecord& R)
 		V.PNow[a] = (int8)(M ? FMath::Clamp(Birth + M->AxisDrift[a], -100, 100) : Birth);
 	}
 	V.Home = R.State.Home;
+	if (const FSimBurntHouse* Burnt = FindBurntHouse(World, R.State.Home); Burnt && Burnt->Host.IsValid()) { V.Home = Burnt->Host; }   // phase 9
 	if (M && M->BreakdownUntilMinute != 0 && EmoNowMinute(World) < M->BreakdownUntilMinute)
 	{
 		V.Breakdown = (EBreakdownKind)M->BreakdownKind;
@@ -1847,7 +1856,7 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
 		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse"),
-		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute") };
+		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute"), TEXT("la reussite d'un autre"), TEXT("une menace"), TEXT("on l'a vole ou saccage"), TEXT("sa maison a brule"), TEXT("a tue quelqu'un") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

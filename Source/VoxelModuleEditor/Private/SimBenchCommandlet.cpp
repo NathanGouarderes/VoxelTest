@@ -111,6 +111,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Family.bInheritance = !FParse::Param(*Params, TEXT("noinherit"));
 	if (!Config.Bond.bEnabled) { Config.Health.bEnabled = Config.Family.bEnabled = false; }   // -nobond : toute la phase 8 coupee
 	Config.Talk.bEnabled = !FParse::Param(*Params, TEXT("notalk"));                // -notalk : la phase 8C coupee (doit refaire la 8B)
+	Config.Conflict.bEnabled = !FParse::Param(*Params, TEXT("noconflict"));        // -noconflict : la phase 9A coupee (doit refaire la 8D)
 	Config.Talk.bAffairs = !FParse::Param(*Params, TEXT("noaffair"));
 	Config.Talk.bLies = !FParse::Param(*Params, TEXT("nolie"));
 	Config.Talk.bRecordTalks = FParse::Param(*Params, TEXT("talklog"));
@@ -235,6 +236,11 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHealth(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFamily(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeTalk(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeConflicts(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeInjuries(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeTheft(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFires(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribePlots(World));
 		if (Config.Talk.bRecordTalks) { UE_LOG(LogSimBench, Display, TEXT("%s"), *ListRumours(World, 30)); }
 		int32 Counts[(int32)EChronicleType::Count] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
 		for (const FChronicleEntry& E : World.Chronicle) { if (E.Time > PresentStart && (int32)E.Type < (int32)EChronicleType::Count) { ++Counts[(int32)E.Type]; } }

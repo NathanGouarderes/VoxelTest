@@ -79,6 +79,9 @@ namespace
 		case EOpinionReason::Reputation:    return TEXT("Reputation");
 		case EOpinionReason::Separation:    return TEXT("Separation");
 		case EOpinionReason::FamilyAlliance: return TEXT("FamilyAlliance");
+		case EOpinionReason::Envy:          return TEXT("Envy");
+		case EOpinionReason::Slander:       return TEXT("Slander");
+		case EOpinionReason::Blows:         return TEXT("Blows");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");

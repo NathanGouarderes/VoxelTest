@@ -33,6 +33,7 @@ enum class EActivityOption : uint8
 	Craft, Field, Help, Cook, Carry, Sleep, Eat, Relax, Idle, Visit, Flee,
 	Mourn, Binge, Quarrel, RunAway, Collapse,   // phase 7
 	Play, Care,                                 // phase 8
+	Steal,                                      // phase 9 : seulement avec un motif (SimTheft.h)
 	Count
 };
 
@@ -58,6 +59,8 @@ enum class EScoreTerm : uint8
 	Breakdown,   // phase 7 : en rupture, ou au lendemain d'une beuverie
 	Grief,       // phase 7 : le chagrin d'une mort (cimetiere)
 	Bond,        // phase 8 : des proches a la taverne, un ami dont on aide le champ
+	Avoid,       // phase 9 : quelqu'un qu'il evite y est
+	Moral,       // phase 9 : ce que sa morale et sa peur laissent passer
 	Count
 };
 
@@ -153,7 +156,7 @@ struct FActivityOption
 	FSimActivityChoice Choice;
 	EActivityOption    Option = EActivityOption::Idle;
 	int32              Score = 0;
-	static constexpr int32 MaxTerms = 10;      // phase 7 : 5 ne suffisaient plus (champ : 5 + emotion, phobie, inertie, habitude = 9) ; un terme perdu fausserait la fiche
+	static constexpr int32 MaxTerms = 11;      // phase 7 : 5 ne suffisaient plus (champ : 5 + emotion, phobie, inertie, habitude = 9) ; un terme perdu fausserait la fiche
 	FActivityTermValue Terms[MaxTerms];
 	int32              NumTerms = 0;
 

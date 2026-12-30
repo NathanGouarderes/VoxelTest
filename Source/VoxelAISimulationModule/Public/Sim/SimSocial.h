@@ -33,6 +33,9 @@ enum class EOpinionReason : uint8
 	FamilyAlliance = 15, // phase 8 : nos familles sont liees par un mariage
 	Inheritance   = 16,  // phase 8 : "il a eu ma part"
 	Reputation    = 17,  // phase 8 : CALCULEE sur le carnet de celui qui juge (ReputationValue, SimTalk.h) ; jamais stockee
+	Envy          = 18,  // phase 9 : "il a tout, et moi rien"
+	Slander       = 19,  // phase 9 : "on m'en a dit du mal"
+	Blows         = 20,  // phase 9 : "il m'a frappe"
 	Count
 };
 
