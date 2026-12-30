@@ -9,7 +9,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimDailyLife.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogNpcTrade, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogNpcTradeCommand, Log, All);
 
 namespace
 {
@@ -17,7 +17,7 @@ namespace
 	void NpcTradeRun(UWorld* World, TFunction<void(FSimWorld*)> Do)
 	{
 		UNpcLandSubsystem* Land = World && World->GetNetMode() != NM_Client ? UNpcLandSubsystem::Get(World) : nullptr;
-		if (!Land) { UE_LOG(LogNpcTrade, Display, TEXT("Commande du serveur seulement.")); return; }
+		if (!Land) { UE_LOG(LogNpcTradeCommand, Display, TEXT("Commande du serveur seulement.")); return; }
 		Land->RunWhenReady([Do](UNpcLandSubsystem& Ready) { if (FSimWorld* Village = Ready.GetVillage()) { Do(Village); } });
 	}
 
@@ -25,47 +25,47 @@ namespace
 
 	void NpcTradeMarket(const TArray<FString>&, UWorld* World)
 	{
-		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s\n%s"), *DescribeMarket(*V), *DescribeOrders(*V), *DescribeFraud(*V)); });
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s\n%s"), *DescribeMarket(*V), *DescribeOrders(*V), *DescribeFraud(*V)); });
 	}
 
 	void NpcTradeHaggle(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcTradeRun(World, [Args](FSimWorld* V)
 		{
-			if (Args.Num() < 3) { UE_LOG(LogNpcTrade, Display, TEXT("Usage : VoxelAI.Haggle <id vendeur> <id acheteur> <bien>")); return; }
-			UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeHaggle(*V, NpcTradeId(Args[0]), NpcTradeId(Args[1]), V->Catalog.IsValid() ? V->Catalog->FindGood(FName(*Args[2])) : FGoodIndex()));
+			if (Args.Num() < 3) { UE_LOG(LogNpcTradeCommand, Display, TEXT("Usage : VoxelAI.Haggle <id vendeur> <id acheteur> <bien>")); return; }
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeHaggle(*V, NpcTradeId(Args[0]), NpcTradeId(Args[1]), V->Catalog.IsValid() ? V->Catalog->FindGood(FName(*Args[2])) : FGoodIndex()));
 		});
 	}
 
 	void NpcTradeDebts(const TArray<FString>& Args, UWorld* World)
 	{
-		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), Args.Num() > 0 ? *FormatDebtSheet(*V, NpcTradeId(Args[0])) : *DescribeDebts(*V)); });
+		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), Args.Num() > 0 ? *FormatDebtSheet(*V, NpcTradeId(Args[0])) : *DescribeDebts(*V)); });
 	}
 
 	void NpcTradeMoney(const TArray<FString>&, UWorld* World)
 	{
-		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeMoney(*V)); });
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeMoney(*V)); });
 	}
 
 	void NpcTradeShortage(const TArray<FString>&, UWorld* World)
 	{
-		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s\n%s\n%s"), *DescribeLord(*V), *DescribeCrisis(*V), *DescribeMint(*V), *DescribeSchool(*V)); });
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s\n%s\n%s"), *DescribeLord(*V), *DescribeCrisis(*V), *DescribeMint(*V), *DescribeSchool(*V)); });
 	}
 
 	void NpcTradeTowns(const TArray<FString>&, UWorld* World)
 	{
-		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeTowns(*V)); });
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeTowns(*V)); });
 	}
 
 	void NpcTradeTrips(const TArray<FString>&, UWorld* World)
 	{
 		NpcTradeRun(World, [](FSimWorld* V)
 		{
-			UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeJourneys(*V), *DescribeAdventure(*V));
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s"), *DescribeJourneys(*V), *DescribeAdventure(*V));
 			for (const FSimJourney& J : V->Journeys)
 			{
 				const FIntPoint P = JourneyPosition(*V, J, V->Now);
-				UE_LOG(LogNpcTrade, Display, TEXT("  %u : ville %d, %s, en (%d ; %d) m, arrive le jour %lld"), J.Npc.Value, J.Town,
+				UE_LOG(LogNpcTradeCommand, Display, TEXT("  %u : ville %d, %s, en (%d ; %d) m, arrive le jour %lld"), J.Npc.Value, J.Town,
 					J.State == EJourneyState::Going ? TEXT("aller") : J.State == EJourneyState::Back ? TEXT("retour") : TEXT("rentre, il vend"), P.X, P.Y, (long long)(J.Arrive / SimTime::Day));
 			}
 		});
@@ -73,7 +73,7 @@ namespace
 
 	void NpcTradeJobs(const TArray<FString>&, UWorld* World)
 	{
-		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeTrades(*V), *DescribeHires(*V)); });
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s"), *DescribeTrades(*V), *DescribeHires(*V)); });
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs GNpcMarketCommand(TEXT("VoxelAI.Market"), TEXT("Phase 10B : les prix, les ventes, le troc, les commandes et les tromperies (serveur)."),
