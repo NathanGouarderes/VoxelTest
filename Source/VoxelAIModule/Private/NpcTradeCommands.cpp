@@ -52,6 +52,25 @@ namespace
 		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s\n%s\n%s"), *DescribeLord(*V), *DescribeCrisis(*V), *DescribeMint(*V), *DescribeSchool(*V)); });
 	}
 
+	void NpcTradeTowns(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeTowns(*V)); });
+	}
+
+	void NpcTradeTrips(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V)
+		{
+			UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeJourneys(*V), *DescribeAdventure(*V));
+			for (const FSimJourney& J : V->Journeys)
+			{
+				const FIntPoint P = JourneyPosition(*V, J, V->Now);
+				UE_LOG(LogNpcTrade, Display, TEXT("  %u : ville %d, %s, en (%d ; %d) m, arrive le jour %lld"), J.Npc.Value, J.Town,
+					J.State == EJourneyState::Going ? TEXT("aller") : J.State == EJourneyState::Back ? TEXT("retour") : TEXT("rentre, il vend"), P.X, P.Y, (long long)(J.Arrive / SimTime::Day));
+			}
+		});
+	}
+
 	void NpcTradeJobs(const TArray<FString>&, UWorld* World)
 	{
 		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeTrades(*V), *DescribeHires(*V)); });
@@ -67,6 +86,10 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeMoney));
 	FAutoConsoleCommandWithWorldAndArgs GNpcShortageCommand(TEXT("VoxelAI.Shortage"), TEXT("Phase 10C : le seigneur, les taxes, la peur de manquer, le pays, l'ecole (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeShortage));
+	FAutoConsoleCommandWithWorldAndArgs GNpcTownsCommand(TEXT("VoxelAI.Towns"), TEXT("Phase 10D : les autres villes, leurs habitants, leur caisse et leurs prix (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTowns));
+	FAutoConsoleCommandWithWorldAndArgs GNpcTripsCommand(TEXT("VoxelAI.Trips"), TEXT("Phase 10D : les voyages, les aventuriers, et ou chacun se trouve (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTrips));
 	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeJobs));
 }

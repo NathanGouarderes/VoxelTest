@@ -185,7 +185,7 @@ void PayMoney(FSimLocation& From, FSimLocation& To, int64 Deniers)
 
 int64 TotalMoney(const FSimWorld& World)
 {
-	int64 Total = World.MoneyAway + HoardedMoney(World);       // phase 9C : ceux qui sont partis ont emporte leur part ; 10C : l'argent enterre
+	int64 Total = World.MoneyAway + World.Guild.Money + TownMoney(World) + HoardedMoney(World);       // phase 9C : ceux qui sont partis ont emporte leur part ; 10C : l'argent enterre
 	for (const FNpcRecord& R : World.Population) { Total += R.State.Money; }
 	for (const FSimLocation& L : World.Locations) { Total += L.Money; }
 	return Total;
@@ -687,6 +687,13 @@ void PlaceOffers(const FSimWorld& World, const FSimLocation& L, TArray<FSimQuant
 		Offer(World.Eco.BeastGood[EBeast::Cow], SimStock::Count(L, World.Eco.BeastGood[EBeast::Cow]) - 1);
 		for (const FGoodIndex Good : { World.Eco.Wool, World.Eco.Hide }) { Offer(Good, SimStock::Count(L, Good)); }
 		for (const FGoodIndex Good : { World.Eco.Cheese, World.Eco.Eggs, World.Eco.Meat, World.Eco.SaltMeat }) { Offer(Good, SimStock::Count(L, Good) - 7 * Food.Mouths); }
+		return;
+	}
+	if (L.Kind == ELocationKind::Cart)                          // phase 10D : ce qu'un marchand rapporte. En route, rien
+	{
+		const FSimJourney* J = JourneyOfCart(World, L.Id);
+		if (!J || J->State != EJourneyState::Selling) { return; }
+		for (int32 g = 0; g < World.Catalog->Goods.Num(); ++g) { Offer(FGoodIndex::Make(g), SimStock::Count(L, FGoodIndex::Make(g))); }
 		return;
 	}
 	const bool bHall = L.Id == World.Eco.Hall;

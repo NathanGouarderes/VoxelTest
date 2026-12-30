@@ -237,13 +237,40 @@ void HealthVillageDay(FSimWorld& World)
 		for (FSimIllness& I : World.Illnesses) { I.CareToday = 0; }
 	}
 
+	// Phase 10D : une maladie tiree attend un voyageur rentre cette semaine ; soixante jours au plus.
+	for (int32 i = World.SickWaits.Num() - 1; i >= 0; --i)
+	{
+		const FSimSickWait W = World.SickWaits[i];
+		const FNpcId By = TravellerBack(World, 7);
+		const bool bGood = World.Health.Diseases.IsValidIndex(W.Disease);
+		const bool bBrings = bGood && By.IsValid() && !IsImmune(World, By, W.Disease) && !FindIllness(World, By);
+		if (!bBrings && bGood && Today - W.Day < World.JourneyRules.SickWaitDays) { continue; }
+		World.SickWaits.RemoveAt(i);
+		if (!bBrings) { ++World.JourneyStats.SickLost; continue; }
+		FSimOutbreak O;
+		O.Disease = W.Disease;
+		O.Day = Today;
+		World.HealthStats.Outbreaks.Add(O);
+		++World.JourneyStats.SickBrought;
+		CatchDisease(World, By, W.Disease);
+	}
+
 	// 2) Un voyageur l'apporte : la meme chance chaque jour de sa saison.
 	for (int32 d = 0; d < World.Health.Diseases.Num() && World.Population.Num() > 0; ++d)
 	{
 		const FDiseaseDef& D = World.Health.Diseases[d];
 		if (D.ArrivalEveryDays <= 0 || (D.bPlague && !World.Health.bPlagueArrives) || !HeaInSeason(D, DayOfYear)) { continue; }
 		const int32 Days = (int32)((int64)D.ArrivalEveryDays * HeaSeasonDays(D) / SimCalendar::DaysPerYear);
-		if (HeaDraw(World, 5, (uint64)d, (uint64)Today, FMath::Max(1, Days) - 1) != 0) { continue; }
+		const bool bDrawn = HeaDraw(World, 5, (uint64)d, (uint64)Today, FMath::Max(1, Days) - 1) == 0;
+		if (bDrawn && JourneysOn(World))                           // phase 10D : la date reste celle du tirage, mais il faut quelqu'un pour l'apporter
+		{
+			FSimSickWait W;
+			W.Disease = d;
+			W.Day = Today;
+			World.SickWaits.Add(W);
+			continue;
+		}
+		if (!bDrawn) { continue; }
 		// Le premier malade : un adulte au hasard, vingt essais au plus.
 		for (int32 Try = 0; Try < 20; ++Try)
 		{

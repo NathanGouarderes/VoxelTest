@@ -360,6 +360,7 @@ void StartNextActivity(FSimWorld& World, FNpcId Id, FSimRandom& Rng)
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_ChooseActivity);
 	const FSimActivityChoice Choice = World.Sentences.Num() > 0 && FindHeld(World, Id) ? HeldActivity(World, *R)   // phase 9B : il ne choisit plus
 		: World.Outlaws.Num() > 0 && FindOutlaw(World, Id) ? OutlawActivity(World, *R)   // phase 9C
+		: World.Journeys.Num() > 0 && IsTravelling(World, Id) ? JourneyActivity(World, *R)   // phase 10D
 		: World.DailyLife.bUseUtility
 		? ChooseActivityByUtility(World, *R, Rng)
 		: ChooseActivityDumb(World, *R);
@@ -525,6 +526,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		R = World.FindNpc(Event.Primary);
 		if (!R || !R->State.bAlive) { World.EmotionHoldNpc = PrevHold; return; }   // surpris, il s'est battu
 		Loc = SimStock::Find(World, FinishedAt);
+		break;
+
+	case ENpcActivity::Travel:
+		JourneyTravelEnd(World, Event.Primary);
+		Detail = 1;
 		break;
 
 	case ENpcActivity::Forage:
@@ -710,6 +716,7 @@ void EnableDailyLife(FSimWorld& World)
 	BondOnDailyLifeEnabled(World);                             // phase 8 : liens de depart, AVANT les premieres activites
 	CoupleOnDailyLifeEnabled(World);                           // phase 8 : les recherches de conjoint avancent
 	HealthOnDailyLifeEnabled(World);                           // phase 8 : la variole a deja circule
+	TownOnDailyLifeEnabled(World);                             // phase 10D : les villes de la region
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
 	for (int32 i = 0; i < World.Population.Num(); ++i)
 	{
@@ -937,6 +944,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 			const FGoodIndex Good = World.Catalog->FindGood(G.Good);
 			if (Good.IsValid()) { Totals[Good.Value] += G.Quantity; }
 		}
+		for (const FSimTown& T : World.Towns) { for (int32 g = 0; g < FMath::Min(NumGoods, T.Stock.Num()); ++g) { Totals[g] += T.Stock[g]; } }   // phase 10D
 		for (int32 g = 0; g < NumGoods; ++g)
 		{
 			if (!World.LedgerByGood.IsValidIndex(g) || !World.Ledger.IsValidIndex(World.LedgerByGood[g]))
@@ -964,7 +972,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;

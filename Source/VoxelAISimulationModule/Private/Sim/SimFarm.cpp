@@ -821,6 +821,9 @@ void ExecuteVillageDay(FSimWorld& World)
 	DebtVillageDay(World, Date);                               // phase 10B : rendre, demander, juger
 	CrisisVillageDay(World, Date);                             // phase 10C : la peur, l'impot, l'emeute, les departs
 	MintVillageDay(World, Date);                               // phase 10C : la monnaie, les tresors
+	TownVillageDay(World, Date);                               // phase 10D : les autres villes
+	JourneyVillageDay(World);                                  // phase 10D : qui part, qui rentre
+	AdventureVillageDay(World);                                // apres : les gardes sont rentres avec lui
 	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs

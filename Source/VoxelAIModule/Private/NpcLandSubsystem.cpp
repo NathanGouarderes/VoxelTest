@@ -1,9 +1,12 @@
 #include "NpcLandSubsystem.h"
 #include "VoxelAIModule.h"
 #include "NpcFieldViewActor.h"
+#include "NpcTownRoads.h"
+#include "Components/InstancedStaticMeshComponent.h"   // ChunckManager.h le nomme sans le declarer
 #include "ChunckManager.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "Settlement/FSettlementPlan.h"
+#include "Settlement/SettlementGrowth.h"
 #include "Structs/FTerrainGenerator.h"
 #include "Structs/FTreeScatter.h"
 #include "Sim/SimNpcSheet.h"
@@ -317,6 +320,7 @@ bool UNpcLandSubsystem::TryStartBuild()
 	Config.Town.CemeteryMeters = ChurchMeters;
 
 	const FIntPoint CenterM(Config.Town.OriginMeters.X, Config.Town.OriginMeters.Y);
+	Config.TownSeeds = MakeTownSeeds(*Plan, Site->Id, CenterM, VoxCm, FSettlementGrowthParams().PersonsPerHousehold);   // phase 10D : les autres villes et leurs routes
 	const int32 LandRadiusM = Config.LandRules.MaxParcelDistanceM + SimLand::TileMeters;   // un peu plus : le centre des maisons n'est pas celui du site
 	const int32 ReachM = LandRadiusM + SimLand::TileMeters + FMath::Max(Config.LandRules.FarWaterM, Config.LandRules.FloodReachM);
 	TSharedRef<FNpcVoxelLand, ESPMode::ThreadSafe> Source = MakeShared<FNpcVoxelLand, ESPMode::ThreadSafe>();

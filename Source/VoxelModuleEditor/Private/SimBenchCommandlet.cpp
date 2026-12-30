@@ -180,6 +180,12 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 
 	FSimWorld World;
 	const double CreateStart = FPlatformTime::Seconds();
+	Config.OtherTowns.bEnabled = !FParse::Param(*Params, TEXT("notown"));          // -notown : la phase 10D coupee (doit refaire la 10C)
+	Config.Adventure.bEnabled = !FParse::Param(*Params, TEXT("noadventure"));
+	Config.Journey.bEnabled = !FParse::Param(*Params, TEXT("nojourney"));          // -nojourney : des villes, mais personne ne voyage
+	int32 NumTowns = 8;
+	FParse::Value(*Params, TEXT("towns="), NumTowns);
+	Config.TownSeeds = MakeTestTowns(P.WorldSeed, FIntPoint(Config.Town.OriginMeters.X, Config.Town.OriginMeters.Y), NumTowns);
 	CreateSimWorld(World, P, FSimRules(), (uint32)FMath::Max(1, Households), Config);
 	EnableDailyLife(World);
 	const FSimTime PresentStart = World.Now;
@@ -297,6 +303,9 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeCrisis(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeMint(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeSchool(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeTowns(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeJourneys(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeAdventure(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHires(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));

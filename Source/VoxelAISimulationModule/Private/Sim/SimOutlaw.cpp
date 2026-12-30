@@ -318,6 +318,13 @@ void OutlawSeen(FSimWorld& World, FNpcId Npc)
 	World.Outlaws[At].SeenCount = (uint8)FMath::Min(250, World.Outlaws[At].SeenCount + 1);
 }
 
+void OutlawCaught(FSimWorld& World, FNpcId Npc)
+{
+	if (OutAt(World, Npc) == INDEX_NONE) { return; }
+	++World.OutlawStats.Caught;
+	OutReturn(World, Npc, true);
+}
+
 void OutlawVillageDay(FSimWorld& World)
 {
 	if (World.Outlaws.Num() == 0 || !OutlawsOn(World)) { return; }

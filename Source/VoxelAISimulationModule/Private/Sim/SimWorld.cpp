@@ -43,6 +43,7 @@ namespace
 		SimWorldCraft = 17,                                   // + ce qui s'use dans les maisons
 		SimWorldMarket = 18,                                  // + dettes
 		SimWorldLord = 19,                                    // + le seigneur, la crise, le pays
+		SimWorldTowns = 20,                                   // + les autres villes, les voyages
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -404,6 +405,10 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.CrisisRules = Config.Crisis;
 	World.MintRules = Config.Mint;
 	World.School = Config.School;
+	World.TownRules = Config.OtherTowns;
+	World.JourneyRules = Config.Journey;
+	World.Adventure = Config.Adventure;
+	World.TownSeeds = Config.TownSeeds;
 	World.Countries = Config.Countries;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
@@ -523,8 +528,9 @@ bool FamilyArrives(FSimWorld& W, FLocationId HomeId, int32& OutPeople)
 	// Leur bourse vient de l'argent parti avec d'autres : rien n'est cree.
 	if (FSimLocation* Home = SimStock::Find(W, HomeId))
 	{
-		const int64 Purse = FMath::Clamp<int64>((int64)W.Economy.StartPursePerMouth * OutPeople * W.MarketLevel / 1000, 0, FMath::Max<int64>(0, W.MoneyAway));
-		W.MoneyAway -= Purse;
+		int64& From = TownsOn(W) ? W.Towns[TownNearest(W)].Money : W.MoneyAway;   // phase 10D : ils viennent de quelque part
+		const int64 Purse = FMath::Clamp<int64>((int64)W.Economy.StartPursePerMouth * OutPeople * W.MarketLevel / 1000, 0, FMath::Max<int64>(0, From));
+		From -= Purse;
 		Home->Money += Purse;
 	}
 	for (int32 i = First; W.bDailyLifeEnabled && i < End; ++i)
@@ -638,6 +644,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::InjuryEnd:       ExecuteInjuryEnd(World, Event.Primary);    break;
 		case ESimEventType::PlotStep:        ExecutePlotStep(World, Event.Primary);     break;
 		case ESimEventType::CorpseFound:     ExecuteCorpseFound(World, Event.Primary, Event.Secondary); break;
+		case ESimEventType::TripStep:        ExecuteJourneyStep(World, Event.Primary, Event.Seq); break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
@@ -1024,6 +1031,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 19 : la phase 10C. ---
 	if (Version >= SimWorldLord) { Ar << World.Domain; SerializeCrisisBlock(Ar, World); SerializeCountryBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.Domain = FSimLord(); World.Worry.Empty(); World.Withhold.Empty(); World.Crisis = FSimCrisis(); World.Country = FName(); World.Mint = FSimMint(); World.Hoards.Empty(); World.Pupils.Empty(); World.bSchoolSeeded = false; }
+
+	// --- Version 20 : la phase 10D. ---
+	if (Version >= SimWorldTowns) { SerializeTownBlock(Ar, World); SerializeJourneyBlock(Ar, World); SerializeAdventureBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.Towns.Empty(); World.Journeys.Empty(); World.PriceBeliefs.Empty(); World.SickWaits.Empty(); World.Adventurers.Empty(); World.Contracts.Empty(); World.Guild = FSimGuild(); }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

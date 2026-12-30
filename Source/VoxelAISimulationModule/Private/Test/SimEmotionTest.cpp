@@ -9,6 +9,9 @@
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimEconomy.h"
+#include "Sim/SimAdventure.h"
+#include "Sim/SimJourney.h"
+#include "Sim/SimTown.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -701,6 +704,9 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		Writer << P6.Domain;                                      // et la 10C
 		SerializeCrisisBlock(Writer, P6);
 		SerializeCountryBlock(Writer, P6);
+		SerializeTownBlock(Writer, P6);                           // la 10D
+		SerializeJourneyBlock(Writer, P6);
+		SerializeAdventureBlock(Writer, P6);
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

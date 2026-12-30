@@ -32,6 +32,9 @@
 #include "Sim/SimMarket.h"
 #include "Sim/SimHire.h"
 #include "Sim/SimLord.h"
+#include "Sim/SimTown.h"
+#include "Sim/SimJourney.h"
+#include "Sim/SimAdventure.h"
 #include "Sim/SimCrisis.h"
 #include "Sim/SimCountry.h"
 
@@ -89,6 +92,10 @@ struct FSimWorldConfig
 	FCrisisRules       Crisis;
 	FMintRules         Mint;
 	FSchoolRules       School;
+	FTownRules         OtherTowns;
+	FJourneyRules      Journey;
+	FAdventureRules    Adventure;
+	TArray<FTownSeed>  TownSeeds;               // phase 10D : les autres villes. Vide : aucune, et personne ne voyage
 	TSharedPtr<const FCountryBook> Countries;   // nul : le fichier livre
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
@@ -170,6 +177,10 @@ struct FSimWorld
 	FCrisisRules         CrisisRules;
 	FMintRules           MintRules;
 	FSchoolRules         School;
+	FTownRules           TownRules;
+	FJourneyRules        JourneyRules;
+	FAdventureRules      Adventure;
+	TArray<FTownSeed>    TownSeeds;                 // configuration, jamais sauvegarde : ne sert qu'une fois
 	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
@@ -287,6 +298,16 @@ struct FSimWorld
 	TArray<FSimPupil>            Pupils;            // phase 10C : ce que chacun sait lire, trie par PNJ
 	FSchoolStats                 SchoolStats;       // jamais sauvegarde
 	bool                         bSchoolSeeded = false;
+	TArray<FSimTown>             Towns;             // phase 10D : les autres villes, resumees
+	FTownStats                   TownStats;         // jamais sauvegarde
+	TArray<FSimJourney>          Journeys;          // phase 10D : tries par PNJ
+	TArray<FSimPriceBelief>      PriceBeliefs;      // phase 10D : tries par (qui, ville, bien)
+	TArray<FSimSickWait>         SickWaits;         // phase 10D : une maladie qui attend un voyageur
+	FJourneyStats                JourneyStats;      // jamais sauvegarde
+	TArray<FSimAdventurer>       Adventurers;       // phase 10D : tries par PNJ
+	TArray<FSimContract>         Contracts;         // phase 10D : par ordre d'arrivee
+	FSimGuild                    Guild;             // phase 10D : sa caisse compte dans TotalMoney
+	FAdventureStats              AdventureStats;    // jamais sauvegarde
 	int32                        MarketLevel = 1000;// l'argent du village par bouche, pour mille du depart
 	TMap<uint32, int32>          HerdWinterKg;      // DERIVE : ration d'un mois d'hiver, par maison. Recherche seulement
 	TArray<FSimHomeNeeds>        HomeNeeds;         // phase 10A : ce qui s'use et manque, trie par maison

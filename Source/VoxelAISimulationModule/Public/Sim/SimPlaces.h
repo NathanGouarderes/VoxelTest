@@ -19,6 +19,7 @@ enum class ELocationKind : uint8
 	Workplace = 1,                                  // lieu de travail d'un metier
 	Cemetery  = 2,                                  // phase 7 : le cimetiere (lieu simule, sans decor pour l'instant)
 	Camp      = 3,                                  // phase 9C : le camp des hors-la-loi
+	Cart      = 4,                                  // phase 10D : une charrette, ou un sac. Sa position en route est un calcul
 	Count
 };
 

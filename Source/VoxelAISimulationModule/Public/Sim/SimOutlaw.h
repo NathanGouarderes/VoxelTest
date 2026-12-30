@@ -53,6 +53,7 @@ VOXELAISIMULATIONMODULE_API bool BanishNpc(FSimWorld& World, FNpcId Npc, bool bK
 VOXELAISIMULATIONMODULE_API FSimActivityChoice OutlawActivity(const FSimWorld& World, const FNpcRecord& R);
 VOXELAISIMULATIONMODULE_API int32 OutlawForageEnd(FSimWorld& World, FNpcId Npc);
 VOXELAISIMULATIONMODULE_API void OutlawSeen(FSimWorld& World, FNpcId Npc);      // quelqu'un l'a reconnu
+VOXELAISIMULATIONMODULE_API void OutlawCaught(FSimWorld& World, FNpcId Npc);    // phase 10D : des aventuriers le ramenent, au cachot
 VOXELAISIMULATIONMODULE_API void OutlawVillageDay(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool ValidateOutlaws(const FSimWorld& World, FString& OutError);
 VOXELAISIMULATIONMODULE_API FString DescribeOutlaws(const FSimWorld& World);

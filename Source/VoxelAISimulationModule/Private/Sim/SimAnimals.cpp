@@ -604,7 +604,7 @@ void AnimalVillageDay(FSimWorld& World, const FSimDate& Date)
 	RebuildHerds(World);
 
 	// Le sel : personne n'en fait au village. PROVISOIRE, voir FAnimalRules::SaltCarried.
-	if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall))
+	if (FSimLocation* Hall = JourneysOn(World) ? nullptr : SimStock::Find(World, World.Eco.Hall))   // phase 10D : les marchands l'apportent
 	{
 		SimStock::Produce(World, *Hall, World.Eco.Salt, World.MouthsTotal * World.Beasts.SaltCarried / 100 + 1 - SimStock::Count(*Hall, World.Eco.Salt));
 	}

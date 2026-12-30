@@ -26,6 +26,7 @@ namespace
 		const FSimLocation* L = FindLocation(World, Place);
 		if (!L || L->Id == World.Eco.Hall) { return nullptr; }
 		if (L->Kind == ELocationKind::House) { return World.FindNpc(HouseholdHead(World, Place)); }
+		if (L->Kind == ELocationKind::Cart) { const FSimJourney* J = JourneyOfCart(World, Place); return J ? World.FindNpc(J->Npc) : nullptr; }
 		const FSimShop* Shop = World.Shops.FindByPredicate([Place](const FSimShop& S) { return S.Place == Place; });
 		return Shop && Shop->Owner.IsValid() ? World.FindNpc(Shop->Owner) : nullptr;
 	}
@@ -761,7 +762,7 @@ void MarketVillageDay(FSimWorld& World)
 	{
 		const FEconomyRules& E = World.Economy;
 		const int64 Normal = FMath::Max<int64>(1, (int64)(E.StartPursePerMouth + E.StartHallPerMouth) * World.MouthsTotal);
-		const int32 Level = (int32)FMath::Clamp<int64>((TotalMoney(World) - World.MoneyAway - HoardedMoney(World)) * MktOne / Normal, Rules.LevelMin, Rules.LevelMax);
+		const int32 Level = (int32)FMath::Clamp<int64>((TotalMoney(World) - World.MoneyAway - TownMoney(World) - HoardedMoney(World)) * MktOne / Normal, Rules.LevelMin, Rules.LevelMax);
 		// Phase 10C : les gens mettent du temps a s'y faire. Une fois l'an, et de peu.
 		if (!LordOn(World) || bFirst) { World.MarketLevel = Level; }
 		else if (Today % SimCalendar::DaysPerYear < 7)
@@ -912,7 +913,7 @@ void MarketVillageDay(FSimWorld& World)
 	}
 
 	// Le colporteur : une fois par mois, l'outil que plus personne ne vend. PROVISOIRE, comme le sel : les marchands de la phase 10D le remplacent.
-	if (SimCalendar::ToDate(World.Now).DayOfMonth == 1)
+	if (!JourneysOn(World) && SimCalendar::ToDate(World.Now).DayOfMonth == 1)
 	{
 		FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall);
 		for (int32 g = 0; Hall && g < NumGoods; ++g)
@@ -1010,7 +1011,7 @@ FString DescribeMoney(const FSimWorld& World)
 	for (int32 i = 0; i < Purses.Num(); ++i) { All += Purses[i].Key; if (i < FMath::Max(1, Purses.Num() / 10)) { Top += Purses[i].Key; } }
 	const int64 Total = TotalMoney(World);
 	FString T = FString::Printf(TEXT("Argent : %lld deniers en tout, dont %lld hors du village. Foyers %lld, ateliers %lld, domaine %lld, autres lieux %lld, sur les gens %lld. Le dixieme le plus riche tient %lld pour mille des bourses.\nLes plus riches :"),
-		(long long)Total, (long long)World.MoneyAway, (long long)Homes, (long long)Shops, (long long)Domain, (long long)Other, (long long)People, (long long)(Top * MktOne / FMath::Max<int64>(1, All)));
+		(long long)Total, (long long)(World.MoneyAway + TownMoney(World)), (long long)Homes, (long long)Shops, (long long)Domain, (long long)Other, (long long)People, (long long)(Top * MktOne / FMath::Max<int64>(1, All)));
 	for (int32 i = 0; i < FMath::Min(5, Purses.Num()); ++i) { T += FString::Printf(TEXT(" maison %u %lld ;"), Purses[i].Value, (long long)Purses[i].Key); }
 	return T;
 }
@@ -1068,7 +1069,7 @@ FString DescribeMarket(const FSimWorld& World)
 	{
 		int64 Top = 0;
 		for (int32 i = Purses.Num() - FMath::Max(1, Purses.Num() / 10); i < Purses.Num(); ++i) { Top += Purses[i]; }
-		const int64 Village = FMath::Max<int64>(1, TotalMoney(World) - World.MoneyAway);
+		const int64 Village = FMath::Max<int64>(1, TotalMoney(World) - World.MoneyAway - TownMoney(World));
 		T += FString::Printf(TEXT("\nBourses : la plus pauvre %lld, un quart %lld, mediane %lld, trois quarts %lld, la plus riche %lld (%lld pour mille du village) ; le dixieme le plus riche a %lld pour mille de l'argent des foyers ; domaine %lld pour mille ; %d foyers trop pauvres pour l'habit qui leur manque"),
 			Purses[0], Purses[Purses.Num() / 4], Purses[Purses.Num() / 2], Purses[Purses.Num() * 3 / 4], Purses.Last(), Purses.Last() * 1000 / Village, Top * 1000 / FMath::Max<int64>(1, All), FindLocation(World, World.Eco.Hall)->Money * 1000 / Village, Poor);
 	}

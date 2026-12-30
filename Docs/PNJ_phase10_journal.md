@@ -1,6 +1,6 @@
 # Phase 10 — journal
 
-État : **10A à 10C faites ; 10D et 10E à faire**.
+État : **10A à 10D faites ; 10E à faire**.
 
 ## 10A : biens, métiers, qualité, bêtes, besoins
 
@@ -79,7 +79,7 @@ frappe, usure et trésors enterrés ; école selon le pays, lettres, maître qui
 
 **Temps de calcul** : +9,3 % par rapport à la phase 9 (30,10 s contre 27,54 s pour 2000 jours, médianes de six paires alternées ; limite pour A à D : +15 %)
 
-**Les vols, trop nombreux au départ.** Un village en a compté 4 605 en vingt ans, dont 98 % surpris : voler ne coûtait presque rien. Un voleur a maintenant plus peur des dormeurs, et un voleur surpris se tient tranquille trois mois. On est entre 237 et 561 tentatives sur vingt ans.
+**Les vols, trop nombreux au départ.** Un village en a compté 4 605 en vingt ans, dont 98 % surpris : voler ne coûtait presque rien. Un voleur a maintenant plus peur des dormeurs, et un voleur surpris se tient tranquille trois mois. On est entre 237 et 558 tentatives sur vingt ans.
 La cupidité domine la faim dans sept villages sur neuf, ce que l'utilisateur accepte.
 
 **Défauts trouvés et corrigés**
@@ -97,4 +97,42 @@ La cupidité domine la faim dans sept villages sur neuf, ce que l'utilisateur ac
 - des chantiers du seigneur ont été ajoutés pour que l'argent ressorte de sa caisse.
 
 **Un défaut de texte connu** : « 262212, le maître, dit à sa classe que 262212 a épousé ». Il parle de lui-même, et le nom du conjoint manque.
+
+## 10D : villes voisines, voyages, aventuriers
+
+**Fait** : villes résumées avec population, caisse, stock et prix ; prix crus et oubliés ; voyages réels sur les routes du monde, péages, pluie, camps au bord du chemin ; aventuriers, contrats, guilde.
+Sauvegarde version 20. Interrupteurs : `-notown` (tout), `-nojourney`, `-noadventure`. Commandes `VoxelAI.Towns` et `VoxelAI.Trips`.
+
+**Vérifié** : 185 essais, 184 au premier passage. `Emotion.SaveLoad` échouait : il fabrique à la main une vieille sauvegarde et ne connaissait pas les nouveaux blocs. Complété, relancé seul : il passe.
+- **identité** : sans villes, les neuf villages de vingt ans sont identiques à la 10C, 70 colonnes sur 70 ;
+- 2 267 à 3 170 voyages par village en vingt ans, tous rentrés ; 337 à 602 t emportées, 284 à 370 t rapportées ;
+- 1 à 8 aventuriers à la fin, 267 à 951 escortes ;
+- **dans le vrai jeu** : 24 villes lues dans le plan du monde ; en deux mois, 13 départs. « Jour 367022 : 2359299 arrive à la ville 8 après 13 km et vend 22 Charrue pour 86658 deniers. »
+
+**Soixante ans, vingt villages**
+- population entre 1,36 et 1,73 fois le départ (20 sur 20) ;
+- 0 mort de faim ;
+- blé entre 0,55 et 0,95 fois son prix normal (0,40 à 0,83 en 10C) ;
+- 7 émeutes en tout, soit 0,6 par siècle et par village ;
+- **un meunier a manqué 25 mois** dans un village (limite : 12), comme en 10C : un métier vide n'est repourvu qu'une fois par an. À corriger avec les guildes, en 11C ;
+- **les prix paraissent baisser** de 3 à 30 % quand on les compare à la richesse du village, et dix villages dépassent les 15 % que je m'étais fixés. En deniers, ils ne baissent pas : −4 à +26 %. La cause : l'exportation fait entrer de l'argent (jusqu'à 1,7 fois le départ), et les marchandises des villes empêchent les prix de suivre.
+
+**Trois vies tirées des données** (la somme est celle de tout le foyer)
+- **enrichi** : 2622050, marchand, passe de 36 000 à 179 192 deniers en deux ans et demi et vingt-sept voyages ;
+- **ruiné** : 2621987 possède 411 979 deniers au bout de deux ans et demi. Trois ans plus tard, après 58 voyages, il n'a plus rien. Il prend un sac et devient colporteur. À la fin des dix ans, il est remonté à 138 060 ;
+- **un groupe** : 2621641 se fait aventurier à 24 ans, au 153e jour. 2622756, 22 ans, le rejoint un an et demi plus tard. En dix ans, le premier tient 594 contrats sans en manquer un.
+
+**Temps de calcul** : +10,8 % par rapport à la phase 9 (30,60 s contre 27,61 s pour 2000 jours, médianes de six paires alternées ; limite pour A à D : +15 %)
+
+**Le camp au bord de la route.** Aucun des neuf villages n'a de banni, donc aucun camp : l'embuscade n'y arrive jamais. Un essai à part en installe un : 389 passages, 50 laissés tranquilles, 291 paient, 48 se battent.
+
+**Une référence fausse.** Ma première comparaison donnait quatre villages identiques sur neuf. L'ancienne référence 10C datait d'avant la dernière correction de cette partie (un malade qui quitte le village). Refaite avec les sources exactes de la 10C : neuf sur neuf.
+
+**Écarts avec le document**
+- l'étape de voyage porte le numéro 15 dans la liste des événements, pas 13 ;
+- `FSimTrip` existait déjà : la structure s'appelle `FSimJourney` ;
+- pas de détour pour éviter un péage ; on ne se fait pas voler un objet que l'on recherche : seule une personne disparue se cherche ;
+- les colporteurs ne portent pas de nouvelles, et un charretier ne travaille pas pour un autre ;
+- pas de bâtiment de guilde au village : elle est dans la plus grande ville du pays ;
+- en rentrant, le voyageur passe de sa charrette à sa maison sans marcher.
 

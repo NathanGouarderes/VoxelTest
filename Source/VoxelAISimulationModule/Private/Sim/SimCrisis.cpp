@@ -1,6 +1,7 @@
 #include "Sim/SimCrisis.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimHealth.h"
+#include "Sim/SimJourney.h"
 #include "Sim/SimCalendar.h"
 #include "Sim/SimCraft.h"
 #include "Sim/SimDailyLife.h"
@@ -360,7 +361,7 @@ bool FamilyLeaves(FSimWorld& World, FLocationId HomeId)
 		if (!IsSimulatedNpc(R) || R.State.Home != HomeId) { continue; }
 		for (const FSimOffice& O : World.Offices) { if (O.Npc == R.Identity.Id) { return false; } }   // le prevot ne deserte pas
 		for (const FSimSentence& S : World.Sentences) { if (S.Npc == R.Identity.Id) { return false; } }
-		if (FindOutlaw(World, R.Identity.Id)) { return false; }
+		if (FindOutlaw(World, R.Identity.Id) || FindJourney(World, R.Identity.Id)) { return false; }   // on attend celui qui est sur la route
 		Who.Add(R.Identity.Id);
 	}
 	FSimLocation* Home = SimStock::Find(World, HomeId);
