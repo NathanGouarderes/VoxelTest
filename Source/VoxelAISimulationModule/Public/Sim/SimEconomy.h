@@ -24,7 +24,7 @@ struct FSimGoodLedger;
 //  PROVISOIRE, jusqu'a la phase 10 : une seule halle, qui prete et fait l'aumone ; pas de marchandage, pas de dette entre personnes.
 // =====================================================================
 
-struct FHallTarget { FName Good; int32 PerHundredMouths = 0; };   // ce que la halle aime avoir en reserve
+struct FHallTarget { FName Good; int32 PerHundredMouths = 0; int32 ValuePerMille = 1000; };   // ce que la halle aime avoir en reserve
 
 // Reglages. Configuration : non sauvegardee. L'argent est en DENIERS : 100 deniers = 1 de ReferenceValue du catalogue.
 struct FEconomyRules
@@ -92,10 +92,16 @@ struct FSimEconomyIndex
 	FGoodIndex   Team;                   // la bete de trait
 	TArray<FGoodIndex>   Foods;          // ce qui se mange tel quel, dans l'ordre de preference
 	TArray<FRecipeIndex> HomeRecipes;    // ce qu'on cuisine chez soi (metier « Foyer » du catalogue)
+	FRecipeIndex Faggots;                // phase 10A : le bois mort pour se chauffer
 	FRecipeIndex DeadWood;               // ramasser du bois mort : pour qui a du grain mais pas de quoi acheter une buche
 	TArray<FGoodIndex>   FarmTools;      // outils que le travail des champs use
 	FRecipeIndex FarmRecipe[(int32)EFarmStep::Count];
 	TArray<int32> HallTarget;            // par marchandise : reserve voulue pour 100 bouches
+	TArray<int32> HallValue;             // par marchandise : valeur, en pour mille de la reference du catalogue
+	FGoodIndex   LackGood[5];            // phase 10A : dans l'ordre des bits de HomeLack
+	FGoodIndex   Bread, Meat, SaltMeat, Cheese, Eggs, Soup, Salt, Hay, Straw, Wool, Hide;
+	TArray<int8> FoodRole;               // par marchandise : 0 rien, 1 a 4 un grain (ECrop), 10 un plat pret. Un seul parcours du stock suffit
+	TArray<FGoodIndex> BeastGood;        // phase 10A : la marchandise de chaque espece (invalide : une petite bete). Vide : phase coupee
 	int32        TeamBit = INDEX_NONE;   // bit d'outil « attelage »
 	FLocationId  Hall;
 
@@ -113,6 +119,8 @@ namespace SimStock
 	VOXELAISIMULATIONMODULE_API void  Add(FSimWorld& World, FSimLocation& Location, FGoodIndex Good, int32 Quantity);
 	/** Pareil, a l'usure donnee. Les outils de meme usure partagent une ligne. */
 	VOXELAISIMULATIONMODULE_API void  AddWorn(FSimWorld& World, FSimLocation& Location, FGoodIndex Good, int32 Quantity, int32 Durability);
+	/** Une piece faite ici : sa qualite change sa duree de vie. Compte comme Produce. Quality : EQuality. */
+	VOXELAISIMULATIONMODULE_API void  ProduceMade(FSimWorld& World, FSimLocation& Location, FGoodIndex Good, int32 Quantity, uint8 Quality);
 	/** Retire jusqu'a Quantity, sans compteur ; renvoie ce qui a vraiment ete retire. */
 	VOXELAISIMULATIONMODULE_API int32 Take(FSimLocation& Location, FGoodIndex Good, int32 Quantity);
 	VOXELAISIMULATIONMODULE_API void  Produce(FSimWorld& World, FSimLocation& Location, FGoodIndex Good, int32 Quantity);

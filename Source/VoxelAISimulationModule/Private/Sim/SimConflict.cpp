@@ -92,7 +92,7 @@ namespace
 		FCflWealth W;
 		const int32 Mouths = FMath::Max(1, (int32)Home.Mouths);
 		if (const FSimParcel* P = FindParcel(World, Home.Id)) { W.Harvest = P->LastHarvest / Mouths; W.Land = P->AreaM2() / Mouths; }
-		if (World.Eco.Team.IsValid()) { W.Beasts = SimStock::Count(Home, World.Eco.Team); }
+		if (World.Eco.Team.IsValid()) { W.Beasts = AnimalsOn(World) ? ManureBeasts(World, Home) : SimStock::Count(Home, World.Eco.Team); }
 		return W;
 	}
 

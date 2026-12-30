@@ -184,6 +184,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	Text += FormatEmotionSheet(World, Id);                     // phase 7 : emotions, valeurs, ecarts de caractere, phobies, ruptures
 	if (World.Bond.bEnabled) { Text += FormatBondSheet(World, Id) + TEXT("\n") + FormatCoupleSheet(World, Id) + TEXT("\n"); }   // phase 8
 	if (FamilyOn(World)) { Text += FormatFamilySheet(World, Id) + TEXT("\n"); }
+	Text += FormatTradeSheet(World, Id);                       // phase 10A ; vide si elle est coupee
 	if (HealthOn(World)) { Text += FormatHealthSheet(World, Id) + TEXT("\n"); }
 	if (TalkOn(World)) { Text += FormatTalkSheet(World, Id) + TEXT("\n"); }
 	if (ConflictOn(World)) { Text += FormatConflictSheet(World, Id) + TEXT("\n") + FormatInjurySheet(World, Id) + SheetRecord(World, Id); }   // phase 9

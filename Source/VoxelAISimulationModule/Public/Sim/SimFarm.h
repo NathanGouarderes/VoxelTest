@@ -49,6 +49,7 @@ enum class EFarmStep : uint8
 	Thresh,
 	Rest,          // aucun geste : la jachere passe l'hiver. Sans cette attente, une sole glanee tot serait fumee le meme ete.
 	Clear,         // preparer une terre neuve : retourner la prairie, defricher, batir les terrasses (SimTenure.h). Hors calendrier.
+	Hay,           // phase 10A : la fenaison, sur les communaux. Hors des soles : le foyer fauche ce que ses betes mangeront.
 	Count
 };
 
@@ -131,6 +132,7 @@ struct FFarmRules
 		{ TEXT("Battre"),      480,  250 },    // 100 kg de grain par journee de fleau
 		{ NAME_None,             0,    0 },    // le repos : aucun geste
 		{ TEXT("Defricher"),     0,  600 },    // la duree vient de la parcelle (PrepMinutesLeft) ; urgence fixe : sans lui, pas de recolte
+		{ TEXT("Faner"),         0,  550 },    // FAnimalRules
 	};
 	// La suite des etapes. Les fins de dates sont croissantes dans chaque culture : une etape fermee ne revient pas avant trois ans.
 	FFarmStageRule Year[NumStages] = {

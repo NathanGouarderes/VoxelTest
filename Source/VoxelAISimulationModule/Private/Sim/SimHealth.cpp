@@ -79,7 +79,8 @@ namespace
 		const int32 Disease = I->Disease;
 		const FDiseaseDef& D = World.Health.Diseases[Disease];
 		if (!HeaInSeason(D, SimCalendar::ToDate(World.Now).DayOfYear)) { return; }   // la dysenterie s'arrete avec l'ete, la grippe avec l'hiver
-		const int32 Chance = (bHome ? D.HomePerMille : D.MeetPerMille) * Scale / 1000;
+		int32 Chance = (bHome ? D.HomePerMille : D.MeetPerMille) * Scale / 1000;
+		if (Disease == 0) { Chance = Chance * CraftFluPerMille(World, *World.FindNpc(Healthy)) / 1000; }   // phase 10A : la grippe aime ceux qui n'ont pas d'habits
 		if (HeaDraw(World, Use, SimSeed::Combine(Healthy.Value, Sick.Value), (uint64)HeaToday(World)) < Chance) { CatchDisease(World, Healthy, Disease, Sick); }
 	}
 }
@@ -284,7 +285,8 @@ void ExecuteIllnessEnd(FSimWorld& World, FNpcId Id)
 	if (At == INDEX_NONE || !R || !IsSimulatedNpc(*R) || World.Illnesses[At].EndMinute != HeaMinute(World)) { return; }   // elle a change : ce n'est plus la bonne fin
 	const FSimIllness I = World.Illnesses[At];
 	const FDiseaseDef& D = World.Health.Diseases[I.Disease];
-	const int32 L = IllnessLethality(World.Health, D, R->GetAgeYears(World.Now), R->State.HungryDays > 0, I.CareHours, D.DurationDays * World.Health.CareHoursPerDay);
+	const int32 L = FMath::Min(World.Health.LethalMaxPerMille, CraftFrailPerMille(World, *R)   // phase 10A : le froid, une nourriture pauvre
+		* IllnessLethality(World.Health, D, R->GetAgeYears(World.Now), R->State.HungryDays > 0, I.CareHours, D.DurationDays * World.Health.CareHoursPerDay) / 1000);
 	if (HeaDraw(World, 31, Id.Value, (uint64)I.StartMinute) < L)
 	{
 		for (int32 k = World.HealthStats.Outbreaks.Num() - 1; k >= 0; --k)
@@ -321,7 +323,8 @@ void AddHealthOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOpti
 	}
 	if (R.GetAgeYears(World.Now) < 12) { return; }
 	const FSimLocation* Home = FindLocation(World, R.State.Home);
-	if (!Home) { return; }
+	if (!Home || !HealerCanVisit(World, R)) { return; }          // phase 10A : six malades par jour, pas plus
+	const bool bHealer = IsHealer(World, R);
 	const int32 N = World.Illnesses.Num();
 	const int32 Start = (int32)(SimSeed::Combine(R.Identity.Id.Value, (uint64)HeaToday(World)) % (uint64)N);
 	int32 BestPull = 0;
@@ -331,14 +334,14 @@ void AddHealthOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOpti
 		const FSimIllness& I = World.Illnesses[(Start + k) % N];
 		const FNpcRecord* S = World.FindNpc(I.Npc);
 		if (!S || I.Npc == R.Identity.Id || I.CareToday >= H.CareHoursPerDay || !HeaVisible(World, I) || I.Severity == (uint8)EIllnessSeverity::Light) { continue; }
-		if (TalkOn(World) && S->State.Home != R.State.Home && !KnowsSick(World, R.Identity.Id, I.Npc)) { continue; }   // phase 8C : on ne soigne que ce que l'on sait
+		if (!bHealer && TalkOn(World) && S->State.Home != R.State.Home && !KnowsSick(World, R.Identity.Id, I.Npc)) { continue; }   // phase 8C : on ne soigne que ce que l'on sait
 		const FSimLocation* At = FindLocation(World, S->State.Home);
 		const int32 Opinion = GetOpinion(World, R.Identity.Id, I.Npc, World.Now);
-		if (!At || Opinion <= 0) { continue; }
+		if (!At || (Opinion <= 0 && !bHealer)) { continue; }          // le guerisseur, on vient le chercher
 		// Aucun ordre « famille, puis voisins » : l'opinion et la distance suffisent.
 		const FIntVector D = At->PositionMeters - Home->PositionMeters;
 		const int32 Meters = FMath::Abs(D.X) + FMath::Abs(D.Y);
-		int64 Pull = FMath::Min(One, Opinion * H.CarePerOpinion);
+		int64 Pull = bHealer ? One : FMath::Min(One, Opinion * H.CarePerOpinion);
 		if (I.Severity == (uint8)EIllnessSeverity::Strong) { Pull = Pull * 700 / 1000; }
 		Pull = Pull * H.CareDistanceMeters / (H.CareDistanceMeters + Meters);
 		if (Pull > BestPull) { BestPull = (int32)Pull; Where = S->State.Home; }
@@ -405,7 +408,9 @@ bool HealthCareEnd(FSimWorld& World, FNpcId Carer, FLocationId Where)
 			bFed = true;
 		}
 	}
-	{ World.Illnesses[Best].CareHours = (uint8)FMath::Min(255, World.Illnesses[Best].CareHours + (bFed ? Hours : Hours / 2)); }
+	{ World.Illnesses[Best].CareHours = (uint8)FMath::Min(255, World.Illnesses[Best].CareHours + (bFed ? Hours : Hours / 2) * (IsHealer(World, *C) ? World.Trade.HealerCarePerMille : 1000) / 1000); }
+	const bool bHealer = IsHealer(World, *C);
+	NoteHealerVisit(World, *C, S->State.Home);
 
 	++World.HealthStats.CareGiven;
 	World.HealthStats.CareByKin += HeaIsKin(*C, *S) ? 1 : 0;
@@ -415,7 +420,7 @@ bool HealthCareEnd(FSimWorld& World, FNpcId Carer, FLocationId Where)
 	AddService(World, Patient, Carer, EServiceKind::Care, 10);
 	// Une visite de deux heures est une rencontre. Au taux « meme maison », les parents qui soignent portaient la peste de maison
 	// en maison : 32 % de morts dans un cas sur dix, meme avec 6 pour mille par rencontre. Ceux de la maison sont deja exposes la nuit.
-	if (bGuest) { HeaExpose(World, Carer, Patient, 32, false, 1000); }
+	if (bGuest) { HeaExpose(World, Carer, Patient, 32, false, bHealer ? World.Trade.HealerExposePerMille : 1000); }
 	return true;
 }
 

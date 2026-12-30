@@ -285,7 +285,7 @@ namespace
 		{
 			int32 Job = INDEX_NONE, BestTaste = Now;
 			FNpcId Master;
-			for (int32 J = 0; J < World.Jobs.Num(); ++J)
+			for (int32 J = 0; J < NumOpenJobs(World); ++J)
 			{
 				const int32 Taste = TradeTaste(World, R, J) * (J == Passion ? 3 : 1);
 				if (J == A.Job - 1 || Taste <= BestTaste || (Passion != INDEX_NONE && J != Passion)) { continue; }
@@ -400,6 +400,7 @@ void FamilyAfterBirth(FSimWorld& World, FNpcId IdChild)
 	int32 Risk = World.Family.MotherDeathPerMille * 1000;       // en millioniemes
 	if (FamHungry(*M)) { Risk = Risk / 1000 * World.Family.MotherHungryPerMille; }
 	if (FamMidwife(World, *M)) { Risk = Risk / 1000 * World.Family.MidwifePerMille; }
+	if (HasHealer(World)) { Risk = Risk / 1000 * World.Trade.HealerBirthPerMille; }   // phase 10A
 	if (FamDraw(World.WorldSeed, 2, IdM.Value, IdChild.Value, 999999) < Risk)
 	{
 		++World.FamilyStats.MothersDead;
@@ -639,8 +640,8 @@ int32 TradeTaste(const FSimWorld& World, const FNpcRecord& R, int32 J)
 
 int32 PassionJob(const FSimWorld& World, const FNpcRecord& R)
 {
-	if (World.Jobs.Num() == 0 || FamDraw(R.Identity.Seed, 5, 0, 0) >= World.Family.PassionPerMille) { return INDEX_NONE; }
-	return FamDraw(R.Identity.Seed, 6, 0, 0, World.Jobs.Num() - 1);
+	if (NumOpenJobs(World) == 0 || FamDraw(R.Identity.Seed, 5, 0, 0) >= World.Family.PassionPerMille) { return INDEX_NONE; }
+	return FamDraw(R.Identity.Seed, 6, 0, 0, NumOpenJobs(World) - 1);
 }
 
 const FSimApprentice* FindApprentice(const FSimWorld& World, FNpcId Id)

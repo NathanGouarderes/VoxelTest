@@ -101,7 +101,7 @@ bool UpdateFieldView(const FSimWorld& World, FSimFieldView& View)
 		if (!FindFarmStep(World, A.RecipeIndex, Step)) { continue; }
 		const FSimParcel* P = ::FindParcel(World, A.Location);
 		if (!P) { continue; }
-		const int32 Sole = Step == EFarmStep::Clear ? 0 : FarmSoleFor(World, *P, Step, Day);
+		const int32 Sole = Step == EFarmStep::Clear || Step == EFarmStep::Hay ? 0 : FarmSoleFor(World, *P, Step, Day);
 		if (Sole == INDEX_NONE) { continue; }               // plus rien a faire la-bas : la seance finira sans rien changer
 		FSimFieldWorkerView& W = New.Workers.AddDefaulted_GetRef();
 		W.Arrive = A.Arrive;
@@ -109,7 +109,8 @@ bool UpdateFieldView(const FSimWorld& World, FSimFieldView& View)
 		W.Npc = R.Identity.Id.Value;
 		W.Place = P->Place.Value;
 		W.Look = R.Identity.AppearanceSeed;
-		W.Rate = FarmWorkRatePerMinute(World, R, A.RecipeIndex, *P, Sole, Step);
+		W.Rate = (int32)((int64)FarmWorkRatePerMinute(World, R, A.RecipeIndex, *P, Sole, Step) * FieldSkillPerMille(World, R) / 1000);   // un vieux paysan va plus vite
+		if (Step == EFarmStep::Hay) { W.Rate = 0; }            // phase 10A : il fauche le pre commun. Sans cela, son ble paraissait moissonne en juin
 		W.Step = Step;
 		W.Sole = (uint8)Sole;
 		W.Sex = R.Identity.Sex;

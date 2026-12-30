@@ -28,7 +28,7 @@ namespace
 		}
 	};
 
-	void FarmTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, bool bMild, TSharedPtr<FSimLandMap> Land = nullptr, int32 FloodExposedDm = -1)
+	void FarmTestMakeWorld(FSimWorld& World, uint64 Seed, uint32 Households, bool bMild, TSharedPtr<FSimLandMap> Land = nullptr, int32 FloodExposedDm = -1, bool bCraft = true)
 	{
 		FPopulationGenParams P;
 		P.WorldSeed = Seed;
@@ -45,6 +45,7 @@ namespace
 			Config.Belief.InitialFloodLineDm = FloodExposedDm;     // tous croient que l'eau monte jusque-la, ni plus ni moins
 			Config.Belief.InitialFloodSpreadPerMille = 0;
 		}
+		Config.Craft.bEnabled = bCraft;
 		CreateSimWorld(World, P, FSimRules(), Households, Config);
 		EnableDailyLife(World);
 	}
@@ -127,10 +128,8 @@ bool FSimFarmSeedsEatenTest::RunTest(const FString& Parameters)
 	// Quatre villages jumeaux, meteo douce. Dans B, C et D, un seul foyer perd tout sauf ses semences, et n'a plus ni argent ni credit.
 	// B est seul au monde : ni aumone de la halle, ni don des voisins (phase 8). La halle de C fait l'aumone. D n'a que ses voisins.
 	FSimWorld A, B, C, D;
-	FarmTestMakeWorld(A, 2026, 20, true);
-	FarmTestMakeWorld(B, 2026, 20, true);
-	FarmTestMakeWorld(C, 2026, 20, true);
-	FarmTestMakeWorld(D, 2026, 20, true);
+	// Sans la phase 10A : l'essai compare deux moissons a 10 % pres, et ses betes, son foin et ses metiers font bouger les bras d'un village a l'autre.
+	for (FSimWorld* W : { &A, &B, &C, &D }) { FarmTestMakeWorld(*W, 2026, 20, true, nullptr, -1, false); }
 	B.Economy.AlmsFromPerMille = MAX_int32;
 	D.Economy.AlmsFromPerMille = MAX_int32;
 	B.Bond.bServices = false;

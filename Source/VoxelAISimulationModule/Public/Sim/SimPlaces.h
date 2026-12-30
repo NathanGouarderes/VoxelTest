@@ -36,6 +36,7 @@ struct FSimStockLine
 	int32      Quantity = 0;
 	int32      Durability = 0;
 	FGoodIndex GoodIndex;          // derive, non sauvegarde
+	uint8      Quality = 0;        // phase 10A : EQuality (SimTrade.h). 0 = ordinaire. Fait partie de la cle de regroupement
 };
 
 struct FSimLocation
@@ -64,11 +65,18 @@ struct FSimJobDef
 {
 	FJobId  Id;                                     // = position dans World.Jobs + 1
 	FString Name;
-	int32   WorkersPerHundred = 0;                  // postes pour 100 habitants vivants
+	int32   WorkersPerHundred = 0;                  // postes pour 100 habitants vivants : l'ancien tirage, si la phase 10A est coupee
+	int32   WorkersPerThousand = 0;                 // phase 10A : postes pour 1000 habitants vivants
 	int32   MinAgeYears = 16;
 	int32   MaxAgeYears = 60;                       // au-dela : retraite au menage annuel suivant
 	FName   CatalogJob;                             // ligne de la table Jobs du catalogue (recettes). None = pas de recette.
 	FName   PlaceType;                              // type du lieu de travail cree pour ce metier
+	bool    bTownPaid = false;                      // ne fabrique rien : la halle le paie a la semaine
+	bool    bEssential = false;                     // phase 10A : au moins un des 300 habitants
+	bool    bLabourer = false;                      // phase 10A : celui qui n'a pas de place ailleurs
+	int32   Prestige = 400;                         // phase 10A : ce que le village en pense, 0 a 1000
+	int32   Risk = 50;                              // phase 10A : ce que tout le monde sait du danger, 0 a 1000
+	bool    bHard = false;                          // phase 10A : un metier de force
 	bool    bWorksLand = false;                     // paysan : pas d'atelier commun, chaque FOYER a son champ (SimLand.h)
 	// PAS d'heures de debut et de fin : l'heure de travail est un CALCUL (tuto Phase 0, "definition / etat / calcul").
 	// En phase 0, la regle bete fait travailler quand c'est possible ; en phase B, l'utilite decide.
@@ -108,6 +116,8 @@ VOXELAISIMULATIONMODULE_API void BuildPlaces(FSimWorld& World);
 /** LE seul endroit ou un habitant change de maison, une fois le village bati. */
 VOXELAISIMULATIONMODULE_API void SetHome(FSimWorld& World, FNpcRecord& Record, FLocationId Home);
 /** Les jeunes maries : chez lui, chez elle, ou dans une maison vide. La ou il y aura le plus de terre par bouche. */
+/** Phase 10A : une vieille sauvegarde n'a pas les ateliers des metiers nouveaux. Leur caisse vient de la halle. */
+VOXELAISIMULATIONMODULE_API void AddMissingWorkplaces(FSimWorld& World);
 /** Une maison sans champ ni metier (vieillards, orphelins) : ses habitants rejoignent un proche qui a de quoi vivre. Mouths doit etre a jour. */
 VOXELAISIMULATIONMODULE_API void JoinKin(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void SettleCouple(FSimWorld& World, FNpcRecord& Husband, FNpcRecord& Wife);

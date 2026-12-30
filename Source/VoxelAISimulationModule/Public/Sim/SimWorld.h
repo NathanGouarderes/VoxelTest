@@ -26,6 +26,9 @@
 #include "Sim/SimOutlaw.h"
 #include "Sim/SimPlayerCrime.h"
 #include "Sim/SimCrimeBook.h"
+#include "Sim/SimCraft.h"
+#include "Sim/SimAnimals.h"
+#include "Sim/SimTrade.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -72,6 +75,9 @@ struct FSimWorldConfig
 	FJusticeRules      Justice;
 	FOutlawRules       Outlaw;
 	FPlayerRules       Players;
+	FCraftRules        Craft;
+	FAnimalRules       Beasts;
+	FTradeRules        Trade;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -143,6 +149,9 @@ struct FSimWorld
 	FJusticeRules        Justice;
 	FOutlawRules         Outlaw;
 	FPlayerRules         Players;
+	FCraftRules          Craft;
+	FAnimalRules         Beasts;
+	FTradeRules          Trade;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -227,6 +236,16 @@ struct FSimWorld
 	TArray<FSimOutlaw>           Outlaws;           // phase 9C : au camp, ou partis
 	TArray<FSimPlayerLaw>        PlayerLaw;         // phase 9C : joueurs sommes, au cachot ou hors-la-loi
 	TArray<FSimPlayerGood>       PlayerGoods;       // phase 9C : ce que les joueurs portent
+	TArray<FSimAnimal>           Animals;           // phase 10A : les grosses betes, triees par numero
+	TArray<FSimFlock>            Flocks;            // phase 10A : les petites, par maison et par espece
+	FSimCommons                  Commons;
+	uint32                       NextAnimalId = 0;
+	TArray<FSimHousePlan>        HousePlans;        // phase 10A : la bourse et le projet de chaque foyer, tries par maison
+	TArray<FSimShop>             Shops;             // phase 10A : les ateliers ouverts chez soi
+	TArray<FSimTownDuty>         TownDuties;        // phase 10A : fossoyeur, bourreau, crieur, visites du guerisseur
+	bool                         bTradesSeeded = false;
+	TMap<uint32, int32>          HerdWinterKg;      // DERIVE : ration d'un mois d'hiver, par maison. Recherche seulement
+	TArray<FSimHomeNeeds>        HomeNeeds;         // phase 10A : ce qui s'use et manque, trie par maison
 	int64                        MoneyAway = 0;     // phase 9C : l'argent emporte par ceux qui sont partis
 	FSimCrimeBook                Crimes;            // phase 9 : la verite, fermee (SimCrimeTruth.h)
 
@@ -291,6 +310,9 @@ struct FSimWorld
 	FSightStats                  SightStats;
 	FJusticeStats                JusticeStats;
 	FOutlawStats                 OutlawStats;
+	FCraftStats                  CraftStats;
+	FAnimalStats                 AnimalStats;
+	FTradeStats                  TradeStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire
@@ -323,5 +345,7 @@ VOXELAISIMULATIONMODULE_API bool    IsDeathHidden(const FSimWorld& World, FNpcId
 /** Ce que les AUTRES croient. Pour ce qui se passe vraiment, lire State.bAlive. */
 inline bool IsBelievedAlive(const FSimWorld& World, const FNpcRecord& R) { return R.State.bAlive || (World.HiddenDeaths.Num() > 0 && IsDeathHidden(World, R.Identity.Id)); }
 inline bool IsBelievedNpc(const FSimWorld& World, const FNpcRecord& R) { return R.Identity.Kind == ENpcKind::Npc && IsBelievedAlive(World, R); }
+/** Le bloc de la version 17, le dernier du fichier. A part : un essai fabrique de vieilles sauvegardes en le retirant. */
+VOXELAISIMULATIONMODULE_API void SerializeCraftBlock(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool    SerializeSimWorld(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API FString FormatChronicle(const FSimWorld& World, int32 MaxLines);

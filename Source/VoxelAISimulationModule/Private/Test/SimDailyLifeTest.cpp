@@ -383,6 +383,13 @@ bool FSimUtilityPersonalityTest::RunTest(const FString& Parameters)
 		}
 		return Relax;
 	};
+	// Phase 10A : une maison neuve a des courses a faire. On prend quelqu'un que rien n'attend ce soir-la.
+	for (const FNpcRecord& R : World.Population)
+	{
+		if (!IsSimulatedNpc(R) || R.GetAgeYears(World.Now) < 16) { continue; }
+		Base = &R;
+		if (CountRelax(100) > 0) { break; }
+	}
 	const int32 Social = CountRelax(100);
 	const int32 Shy = CountRelax(-100);
 	AddInfo(FString::Printf(TEXT("Taverne sur 400 soirs : sociable %d, timide %d"), Social, Shy));

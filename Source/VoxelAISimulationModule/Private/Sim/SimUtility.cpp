@@ -129,7 +129,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 				O.Choice.Location = Workplace;
 				O.Choice.Recipe = Recipe;
 				// Phase 8 : malade, apprenti ou de garde, il met plus longtemps a faire la meme chose.
-				O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes * One / FMath::Max(200, FamilyWorkPerMille(World, R));
+				O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes * One / FMath::Max(200, FamilyWorkPerMille(World, R) * TradeSpeedOf(World, R) / One);   // phase 10A : et la main
 			}
 		}
 		if (O.Choice.Type == ENpcActivity::Work)
@@ -180,7 +180,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 			O.Choice.Type = ENpcActivity::Work;
 			O.Choice.Location = R.State.Home;
 			O.Choice.Recipe = Recipe;
-			O.Choice.DurationMinutes = World.Catalog->Recipe(Recipe).DurationMinutes;
+			O.Choice.DurationMinutes = (int32)((int64)World.Catalog->Recipe(Recipe).DurationMinutes * CraftCookPerMille(World, R.State.Home) / One);
 			O.Score = Combine(C, UE_ARRAY_COUNT(C));
 			O.AddTerm(EScoreTerm::Food, C[0]);
 			O.AddTerm(EScoreTerm::Fatigue, C[1]);

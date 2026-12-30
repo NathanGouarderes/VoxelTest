@@ -69,6 +69,7 @@ enum class EFeelingCause : uint8
 	Wronged = 36,        // phase 9 : on l'a vole ou saccage. Sans CauseId : il ne sait pas qui
 	HouseBurnt = 37,     // phase 9 : sa maison a brule
 	TookLife = 38,       // phase 9 : il a tue CauseId
+	Lacking = 39,        // phase 10A : froid, haillons ou toujours le meme pain
 	Count
 };
 

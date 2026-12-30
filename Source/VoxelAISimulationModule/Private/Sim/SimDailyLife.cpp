@@ -2,6 +2,7 @@
 #include "Sim/SimEmotion.h"
 #include "Sim/SimBond.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimCraft.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimMind.h"
 #include "Sim/SimArchive.h"
@@ -391,6 +392,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				// Le lendemain d'une beuverie, les minutes comptent moitie (phase 7).
 				int32 Minutes = EmotionWorkMinutes(World, *R, A.Start, (int32)((A.End - A.Arrive) / DLMinute));
 				Minutes = (int32)((int64)Minutes * FamilyWorkPerMille(World, *R) / 1000);   // phase 8 : age, garde des petits, maladie
+				Minutes = (int32)((int64)Minutes * FieldSkillPerMille(World, *R) / 1000);   // phase 10A : un vieux paysan va plus vite
+				if (const FSimJobDef* Trade = FindJob(World, R->State.Job); Trade && Trade->bWorksLand)
+				{
+					TradePractice(World, *R, (int32)((A.End - A.Arrive) / DLMinute));
+				}
 				const FSimParcel* Field = FindParcel(World, A.Location);
 				const FLocationId FieldHome = Field ? Field->Home : FLocationId();
 				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, Minutes) ? 1 : 0;
@@ -405,7 +411,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			}
 			const bool bShop = Loc->Kind == ELocationKind::Workplace && World.Eco.IsReady();
 			const int64 Gain = bShop ? RecipeGain(World, *Loc, Recipe) : 0;   // avant de poser les sorties : elles pesent sur le prix
-			for (const FSimQuantity& Out : Recipe.Outputs) { SimStock::Produce(World, *Loc, Out.Good, Out.Quantity); }
+			for (const FSimQuantity& Out : Recipe.Outputs)
+			{
+				SimStock::ProduceMade(World, *Loc, Out.Good, Out.Quantity, bShop ? (uint8)CraftQuality(World, *Loc, *R, Recipe, Out.Good) : 0);
+			}
+			if (bShop) { TradePractice(World, *R, Recipe.DurationMinutes); TradeShopGain(World, Loc->Id); }
 			for (const FSimToolNeed& Tool : Recipe.Tools)      // outils uses, PAS consommes. L'outil a pu casser entre-temps : rien a user.
 			{
 				const int32 Line = SimStock::FindTool(World, *Loc, Tool.TagBit);
@@ -422,7 +432,12 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		break;
 
 	case ENpcActivity::Eat:
-		for (const FGoodIndex Food : World.Eco.Foods)          // du pain, sinon du potage
+	{
+		// Phase 10A : on varie quand on peut. Le reste de la liste sert si le premier choix manque.
+		TArray<FGoodIndex, TInlineAllocator<8>> Menu;
+		if (const FGoodIndex First = Loc && Loc->Kind == ELocationKind::House ? CraftChooseFood(World, *Loc) : FGoodIndex(); First.IsValid()) { Menu.Add(First); }
+		Menu.Append(World.Eco.Foods);
+		for (const FGoodIndex Food : Menu)                     // du pain, sinon du potage
 		{
 			if (!Loc || SimStock::Consume(World, *Loc, Food, 1) == 0) { continue; }
 			FNpcNeed& Hunger = R->Needs[(int32)ENeed::Hunger];
@@ -430,9 +445,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			// Un repas vaut un jour de moins a mourir de faim : une demi-ration ne tue qu'au bout de six mois, rien du tout en deux.
 			R->State.HungryDays = R->State.HungryDays > 0 ? R->State.HungryDays - 1 : 0;
 			Detail = 1;                                        // 0 = rien a manger : la faim reste
+			CraftNoteFood(World, R->State.Home, FoodGroupOf(World, Food));
 			break;
 		}
 		break;
+	}
 
 	case ENpcActivity::Relax:
 		// A la taverne, on parle : de la terre, des crues, des voisins qui recoltent bien. Avec ou sans biere.
@@ -444,6 +461,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			if (!Home || Home->Money < Price) { break; }       // bourse vide : il regarde les autres boire
 			PayMoney(*Home, *Loc, Price);
 			SimStock::Consume(World, *Loc, World.DrinkGood, 1);
+			CraftNoteFood(World, R->State.Home, FoodGroup::Drink);
 			FNpcNeed& Stress = R->Needs[(int32)ENeed::Stress];
 			Stress.SetValue(Stress.ValueAt(World.Now) - World.DailyLife.StressAfterBeer, World.Now);
 			Detail = 1;
@@ -636,6 +654,10 @@ void EnableDailyLife(FSimWorld& World)
 			// « L'histoire » a fait passer des annees sans que personne mange ni seme. Les stocks de depart etaient ceux d'une autre saison
 			// et les foyers ont change : on recommence, a la date d'aujourd'hui.
 			for (FSimLocation& L : World.Locations) { L.Stock.Empty(); L.Money = 0; }
+			World.Animals.Empty();
+			World.Flocks.Empty();
+			World.Commons = FSimCommons();
+			World.bTradesSeeded = false;
 			for (FSimGoodLedger& L : World.Ledger) { L.Initial = L.Produced = L.Consumed = L.Destroyed = 0; }
 			for (FSimParcel& P : World.Parcels) { InitParcelSoles(World, P, true); }
 			World.SoilWaterTenthMm = ReplaySoilWater(World);
@@ -737,6 +759,9 @@ void SeedInitialStocks(FSimWorld& World)
 		}
 		for (int32 c = 1; c < (int32)ECrop::Count; ++c) { Give(Loc, World.Eco.Crop[c], SeedReserveKg(World, *Parcel, (ECrop)c)); }
 	}
+
+	SeedAnimals(World);                                        // phase 10A
+	SeedTrades(World);
 
 	// 3) La halle : de quoi mener les foyers sans terre jusqu'a la moisson, et de tout un peu.
 	if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall))
@@ -894,7 +919,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;

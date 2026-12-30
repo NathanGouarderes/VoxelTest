@@ -6,5 +6,18 @@
 	{ "Name": "Market",   "Capacity": 20, "Equipment": [],                                                "Activities": ["Activite.Commercer"] },
 	{ "Name": "Mine",     "Capacity": 8,  "Equipment": ["Equipement.Filon"],                              "Activities": ["Activite.Travailler"] },
 	{ "Name": "Tavern",   "Capacity": 12, "Equipment": ["Equipement.Cuve"],                               "Activities": ["Activite.Travailler", "Activite.Detente"] },
-	{ "Name": "WoodCamp", "Capacity": 8,  "Equipment": ["Equipement.Foret", "Equipement.Charbonniere"],   "Activities": ["Activite.Travailler"] }
+	{ "Name": "WoodCamp", "Capacity": 8,  "Equipment": ["Equipement.Foret", "Equipement.Charbonniere"],   "Activities": ["Activite.Travailler"] },
+	{ "Name": "Mill", "Capacity": 3, "Equipment": ["Equipement.Meule"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Bakery", "Capacity": 4, "Equipment": ["Equipement.GrandFour"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Butchery", "Capacity": 3, "Equipment": ["Equipement.Etal"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Barn", "Capacity": 10, "Equipment": ["Equipement.Etable"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Brewery", "Capacity": 4, "Equipment": ["Equipement.Brassin"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Carpentry", "Capacity": 6, "Equipment": ["Equipement.Etabli"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Weavery", "Capacity": 10, "Equipment": ["Equipement.Metier"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Tannery", "Capacity": 3, "Equipment": ["Equipement.Fosse"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Cobblery", "Capacity": 4, "Equipment": ["Equipement.Forme"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Pottery", "Capacity": 3, "Equipment": ["Equipement.Tour"], "Activities": ["Activite.Travailler"] },
+	{ "Name": "Infirmary", "Capacity": 6, "Equipment": [], "Activities": ["Activite.Soigner"] },
+	{ "Name": "School", "Capacity": 30, "Equipment": [], "Activities": ["Activite.Apprendre"] },
+	{ "Name": "Stable", "Capacity": 8, "Equipment": [], "Activities": ["Activite.Travailler"] }
 ]

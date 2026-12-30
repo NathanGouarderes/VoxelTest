@@ -285,6 +285,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoxelSimLifePlacesTest, "VoxelSim.Places.Valid
 	// Chaque lieu de travail se retrouve depuis son metier.
 	for (const FSimJobDef& Job : World.Jobs)
 	{
+		// Phase 10A : le colporteur, le soldat, le journalier et l'aventurier n'ont pas d'atelier, par choix.
+		if (Job.PlaceType.IsNone())
+		{
+			TestFalse(*FString::Printf(TEXT("%s : pas de lieu a lui"), *Job.Name), FindWorkplace(World, Job.Id).IsValid());
+			continue;
+		}
 		const FSimLocation* Workplace = FindLocation(World, FindWorkplace(World, Job.Id));
 		TestTrue(*FString::Printf(TEXT("Lieu de travail de %s"), *Job.Name),
 			Workplace != nullptr && Workplace->Kind == ELocationKind::Workplace);

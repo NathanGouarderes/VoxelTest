@@ -65,6 +65,10 @@ enum class ESeedDomain : uint64
 	Fight = 26,              // phase 9 : echanges d'un combat
 	Justice = 27,            // phase 9B : temoins, enquete, peines
 	Outlaw = 28,             // phase 9C : bannis
+	CraftNeeds = 29,         // phase 10A : usure de depart des affaires d'une maison
+	CraftWork = 30,          // phase 10A : qualite d'une piece
+	Animals = 31,            // phase 10A : betes
+	Trade = 32,              // phase 10A : choix du metier
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

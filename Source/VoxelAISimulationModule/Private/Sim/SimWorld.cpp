@@ -40,6 +40,7 @@ namespace
 		SimWorldCrime = 14,                                   // + morts pas encore decouvertes, griefs
 		SimWorldJustice = 15,                                 // + indices, prevot, affaires, peines
 		SimWorldOutlaw = 16,                                  // + hors-la-loi, argent parti
+		SimWorldCraft = 17,                                   // + ce qui s'use dans les maisons
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -391,6 +392,9 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Justice = Config.Justice;
 	World.Outlaw = Config.Outlaw;
 	World.Players = Config.Players;
+	World.Craft = Config.Craft;
+	World.Beasts = Config.Beasts;
+	World.Trade = Config.Trade;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -572,6 +576,14 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 }
 
 static FArchive& operator<<(FArchive& Ar, FSimHiddenDeath& H) { return Ar << H.Npc << H.Day << H.Cause; }
+
+void SerializeCraftBlock(FArchive& Ar, FSimWorld& World)
+{
+	Ar << World.HomeNeeds << World.Animals << World.Flocks << World.Commons << World.NextAnimalId;
+	Ar << World.HousePlans << World.Shops << World.TownDuties << World.bTradesSeeded;
+	// La qualite, a part : le format des lignes de stock n'a pas change depuis la version 3.
+	for (FSimLocation& L : World.Locations) { for (FSimStockLine& Line : L.Stock) { Ar << Line.Quality; } }
+}
 
 bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 {
@@ -878,6 +890,13 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	if (Version >= SimWorldOutlaw) { Ar << World.Outlaws; Ar << World.MoneyAway; Ar << World.PlayerLaw; Ar << World.PlayerGoods; }
 	else if (Ar.IsLoading()) { World.Outlaws.Empty(); World.MoneyAway = 0; World.PlayerLaw.Empty(); World.PlayerGoods.Empty(); }
 
+	// --- Version 17 : la phase 10A. Plus ancien : chacun a de bons habits, ils s'useront. ---
+	if (Version >= SimWorldCraft)
+	{
+		SerializeCraftBlock(Ar, World);
+	}
+	else if (Ar.IsLoading()) { World.HomeNeeds.Empty(); World.Animals.Empty(); World.Flocks.Empty(); World.Commons = FSimCommons(); World.NextAnimalId = 0; World.HousePlans.Empty(); World.Shops.Empty(); World.TownDuties.Empty(); World.bTradesSeeded = false; }
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -902,6 +921,11 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		if (!World.Weather.IsValid()) { World.Weather = MakeShared<FSimSimpleWeather>(World.WorldSeed); }
 		RebuildLandDerived(World);
 		RebuildDailyLifeDerived(World);
+		if (Version < SimWorldCraft && World.bStocksSeeded && World.Eco.IsReady())   // tout de suite : un boeuf vendu avant la premiere nuit n'aurait pas de fiche
+		{
+			if (AnimalsOn(World)) { SeedAnimals(World); }
+			if (TradeOn(World)) { AddMissingWorkplaces(World); SeedTrades(World); }
+		}
 		if (World.Emotion.bEnabled && !World.Cemetery.IsValid()) { EnsureCemetery(World); }   // ancienne sauvegarde : le village se donne un cimetiere
 		if (Version < SimWorldFarm)
 		{

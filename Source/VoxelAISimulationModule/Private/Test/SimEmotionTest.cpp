@@ -693,6 +693,12 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		FMemoryWriter Writer(Bytes, true);
 		TestTrue(TEXT("sauvegarde phase 6"), SerializeSimWorld(Writer, P6));
 	}
+	{
+		TArray<uint8> Tail;                                       // d'abord la phase 10A : sa taille depend du nombre de lignes de stock
+		FMemoryWriter Writer(Tail, true);
+		SerializeCraftBlock(Writer, P6);
+		Bytes.SetNum(Bytes.Num() - Tail.Num());
+	}
 	bool bZeros = Bytes.Num() > 204;
 	for (int32 i = Bytes.Num() - 204; i < Bytes.Num() && bZeros; ++i) { bZeros &= Bytes[i] == 0; }
 	if (!TestTrue(TEXT("les blocs des phases 7 et 8 sont vides et a la fin"), bZeros)) { return false; }

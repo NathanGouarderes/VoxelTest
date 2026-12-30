@@ -107,12 +107,14 @@ bool FSimCrimeSaveTest::RunTest(const FString&)
 	OutTestWorld(World, 1110);
 	World.Conflict.Plot.TavernBlowsPerMillion = 20000;
 	AdvanceSimTo(World, World.Now + 90 * SimTime::Day);
-	const TArray<FNpcId> P = OutTestAdults(World, 12);
+	TArray<FNpcId> P = OutTestAdults(World, 12);
 	if (!TestTrue(TEXT("douze adultes"), P.Num() == 12)) { return false; }
+	// La cible doit etre permise : ni un proche, ni son conjoint. On prend la premiere qui l'est.
+	for (int32 k = 1; k < P.Num(); ++k) { if (IsAllowedTarget(World, P[0], P[k], EViolenceKind::Kill)) { P.Swap(1, k); break; } }
 	const FNpcId Player = OutTestPlayer(World, 1);
 	const int32 Today = (int32)(World.Now / SimTime::Day);
 	AddGrievance(World, P[0], P[1], EGrievanceCause::KinKilled, 1000);
-	StartPlot(World, P[0], P[1], (uint8)EGrievanceCause::KinKilled);
+	TestTrue(TEXT("le projet commence"), StartPlot(World, P[0], P[1], (uint8)EGrievanceCause::KinKilled));
 	AddInjury(World, P[2], EFightPart::Leg, EWoundSeverity::Grave, EFightWeapon::Knife);
 	const uint32 Case = OpenCase(World, EFactType::Struck, P[2], P[2], FLocationId(), FIntPoint(100000, 100000), Today, 0, false);
 	HoldNpc(World, P[3], ESentence::Jail, 60, 0);

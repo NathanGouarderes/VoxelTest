@@ -558,8 +558,11 @@ bool CompileSimCatalog(const FSimCatalogSource& InSource, FSimCatalog& Out, TArr
 			}
 		}
 	}
+	// Lus directement par le code, sans recette : les betes et leurs produits (SimAnimals), l'argent de la mine (le seigneur, phase 10C).
+	static const FName ReadByCode[] = { TEXT("Cheval"), TEXT("Oeufs"), TEXT("Paille"), TEXT("MineraiArgent") };
 	for (const FSimGoodDef& G : Out.Goods)
 	{
+		if (MakeArrayView(ReadByCode).Contains(G.Id)) { continue; }
 		if (G.ProducedBy.Num() == 0 && G.ConsumedBy.Num() == 0 && G.ToolMask == 0)
 		{
 			OutWarnings.Add(FString::Printf(TEXT("[Goods] ligne '%s' : ni produite, ni consommee, ni outil d'une recette"), *G.Id.ToString()));

@@ -1,6 +1,8 @@
 #include "Sim/SimFarm.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimTenure.h"
+#include "Sim/SimCraft.h"
+#include "Sim/SimAnimals.h"
 #include "Sim/SimBond.h"
 #include "Sim/SimArchive.h"
 #include "Sim/SimCalendar.h"
@@ -106,7 +108,8 @@ namespace
 		case EFarmStep::Manure:
 		{
 			// Fin de la jachere : la terre s'est reposee, et le fumier des betes du foyer s'y ajoute.
-			const int32 Animals = FMath::Min(FarmTeams(World, FindLocation(World, P.Home)), Rules.MaxManureAnimals);
+			const FSimLocation* ManureHome = FindLocation(World, P.Home);
+			const int32 Animals = FMath::Min(ManureHome && AnimalsOn(World) ? ManureBeasts(World, *ManureHome) : FarmTeams(World, ManureHome), Rules.MaxManureAnimals);
 			const int32 Manure = (Rules.ManureGain + Animals * Rules.ManureGainPerAnimal) * S.Done / FarmOne;
 			S.Soil = (uint16)FMath::Min(FarmOne, S.Soil + (FarmOne - S.Soil) * Rules.RestPerMille / FarmOne + Manure);
 			break;
@@ -168,6 +171,7 @@ namespace
 	{
 		const FGoodIndex Team = World.Eco.Team;
 		if (!Team.IsValid()) { return; }
+		if (AnimalsOn(World)) { AnimalVillageDay(World, Date); return; }   // phase 10A : des fiches, du foin
 		const FFarmRules& Rules = World.Farm;
 		const bool bFeed = Date.DayOfMonth == 1 && (Date.Month >= 10 || Date.Month <= 2);
 		const bool bBirths = Date.Month == 3 && Date.DayOfMonth == 1;
@@ -254,6 +258,24 @@ namespace
 			// Une terre neuve : rien d'autre tant qu'elle n'est pas prete. Seul le foyer qui la tient y travaille.
 			if (bOwner) { Consider(0, EFarmStep::Clear, 1, Rules.Steps[(int32)EFarmStep::Clear].StakePerMille); }
 			return;
+		}
+		if (bOwner && !bLight && AnimalsOn(World) && Day >= World.Beasts.HayFirstDay && Day <= World.Beasts.HayLastDay && World.Commons.HayLeftKg > 0)
+		{
+			// La fenaison. Ce qui manque pour l'hiver, au plus ce qui reste sur pied.
+			const FRecipeIndex Recipe = World.Eco.FarmRecipe[(int32)EFarmStep::Hay];
+			const int32 Kg = Recipe.IsValid() ? FMath::Min(HayMissingKg(World, *Owner), World.Commons.HayLeftKg) : 0;
+			const int32 Session = Kg > 0 ? World.Catalog->Recipe(Recipe).DurationMinutes : 0;
+			const int32 Left = Kg > 0 ? (int32)((int64)Kg * World.Beasts.HayMinutesPerHa / World.Beasts.HayPerHa * FarmOne / FMath::Max(1, FarmSpeed(World, Recipe, Where))) : 0;
+			if (Left > Place->Occupants * Session && World.Beasts.HayUrgency > Best.Urgency)
+			{
+				Best.Place = P.Place;
+				Best.Step = EFarmStep::Hay;
+				Best.Recipe = Recipe;
+				Best.Minutes = FMath::Clamp(Left, 60, Session);
+				Best.Urgency = World.Beasts.HayUrgency;
+				Best.bHelp = false;
+				Best.Owner = P.Home;
+			}
 		}
 		for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
 		{
@@ -369,7 +391,7 @@ int32 SeedReserveKg(const FSimWorld& World, const FSimParcel& Parcel, ECrop Crop
 
 int32 FeedReserveKg(const FSimWorld& World, const FSimLocation& Home)
 {
-	const int32 Animals = FarmTeams(World, &Home);
+	const int32 Animals = AnimalsOn(World) ? 0 : FarmTeams(World, &Home);   // phase 10A : du foin et de la paille
 	if (Animals == 0) { return 0; }
 	// Repas d'hiver encore a venir : le 1er de novembre, decembre, janvier, fevrier, mars. Reserve constituee des la moisson.
 	const int32 Month = SimCalendar::ToDate(World.Now).Month;
@@ -517,6 +539,19 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		return true;
 	}
 
+	if (Step == EFarmStep::Hay)
+	{
+		if (!bOwner || !AnimalsOn(World)) { return false; }
+		const int64 Useful = (int64)Minutes * FarmSpeed(World, Recipe, Look) / FarmOne;
+		const int32 Kg = (int32)FMath::Min<int64>(World.Commons.HayLeftKg, Useful * World.Beasts.HayPerHa / FMath::Max(1, World.Beasts.HayMinutesPerHa));
+		if (Kg <= 0) { return false; }
+		World.Commons.HayLeftKg -= Kg;
+		World.AnimalStats.HayCutKg += Kg;
+		SimStock::Produce(World, *Owner, World.Eco.Hay, Kg);
+		WearTools();
+		return true;
+	}
+
 	const int32 Sole = FarmSoleFor(World, P, Step, Day);
 	if (Sole == INDEX_NONE) { return false; }                  // fini par un autre pendant ce temps
 	FSimSole& S = P.Soles[Sole];
@@ -528,6 +563,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		const int32 Kg = (int32)FMath::Min<int64>(S.SheafKg, FMath::Max<int64>(1, Useful * 100 / Rules.Steps[(int32)Step].MinutesPerHectare));
 		S.SheafKg = (uint16)(S.SheafKg - Kg);
 		SimStock::Produce(World, *Place, World.Eco.Crop[(int32)S.SheafCrop], Kg);
+		if (AnimalsOn(World)) { SimStock::Produce(World, *Owner, World.Eco.Straw, Kg * World.Beasts.StrawPerMilleGrain / FarmOne); }
 	}
 	else
 	{
@@ -723,6 +759,8 @@ void ExecuteVillageDay(FSimWorld& World)
 	JusticeVillageDay(World);                                  // phase 9B : plaintes, enquetes, peines
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
+	TradeVillageDay(World, Date);                              // phase 10A : metiers, ateliers, projets
+	CraftVillageDay(World);                                    // phase 10A : ce qui s'use, le feu, le manque
 	EmptyDeadHomes(World);
 
 	// La terre : chaque foyer y repense au debut de chaque saison (a son jour, dans les premieres semaines), et apres un choc.
@@ -767,6 +805,7 @@ const TCHAR* FarmStepName(EFarmStep Step)
 	case EFarmStep::Thresh:  return TEXT("battage");
 	case EFarmStep::Rest:    return TEXT("repos");
 	case EFarmStep::Clear:   return TEXT("defrichage");
+	case EFarmStep::Hay:     return TEXT("fenaison");
 	default:                 return TEXT("?");
 	}
 }

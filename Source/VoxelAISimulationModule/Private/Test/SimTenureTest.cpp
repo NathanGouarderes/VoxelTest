@@ -102,7 +102,14 @@ bool FSimTenureCharacterTest::RunTest(const FString& Parameters)
 	Built.Uses.Add({ FIntRect(-100000, -100000, 100000, 100000), ELandUse::Building });
 	FSimWorld Probe;
 	TenureTestMakeWorld(Probe, 31, 30, TenureTestMap(Built), FTenureRules(), false);
-	const FLocationId Home = TenureTestPeasantHome(Probe);
+	// Le foyer paysan le plus a l'ouest : la riviere passe a l'ouest de chez lui, donc hors du village. Au centre, le limon serait sous les maisons.
+	const FSimJobDef* LandJob = Probe.Jobs.FindByPredicate([](const FSimJobDef& J) { return J.bWorksLand; });
+	FLocationId Home;
+	for (const FNpcRecord& R : Probe.Population)
+	{
+		const FSimLocation* L = LandJob && IsSimulatedNpc(R) && R.State.Job == LandJob->Id ? FindLocation(Probe, R.State.Home) : nullptr;
+		if (L && (!Home.IsValid() || L->PositionMeters.X < FindLocation(Probe, Home)->PositionMeters.X)) { Home = L->Id; }
+	}
 	if (!TestTrue(TEXT("Un foyer paysan"), Home.IsValid())) { return false; }
 	const FIntVector HomeM = FindLocation(Probe, Home)->PositionMeters;
 

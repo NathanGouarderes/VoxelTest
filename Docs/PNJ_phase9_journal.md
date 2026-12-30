@@ -72,4 +72,9 @@ Part de chacune, une mesure chacune : 9A +2,1 %, 9B +3,3 %, 9C +0,7 %. Aucune op
 
 
 **Vérifications finales** : 151 tests sur 151 sur le code final. Interrupteurs : 27 villages identiques sur 27. La 9D redonne la 9C, neuf sur neuf.
-Un banc de 200 villages de vingt ans tourne après cet envoi : son résultat viendra dans le prochain.
+
+**Banc de 200 villages de vingt ans** (2 540 900 années de vie), fait après l'envoi :
+- 290 morts violentes, soit **11,4 pour 100 000 par an** (intervalle à 95 % : 10,1 à 12,7). La cible de 10 à 20 est atteinte ; les neuf villages de la 9A étaient trop peu pour le dire. 44 villages n'en ont aucune ;
+- 18 588 bagarres de 1,5 échange, 54 bannis, 19 innocents condamnés, 3 morts de faim ;
+- 370 369 vols : 251 461 par faim, 118 908 par cupidité ;
+- toujours aucun meurtre prémédité spontané.

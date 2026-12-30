@@ -1,6 +1,7 @@
 #include "Sim/SimPlaces.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimOutlaw.h"
+#include "Sim/SimCraft.h"
 #include "Sim/SimArchive.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimPlaces, Log, All);
@@ -106,12 +107,13 @@ TArray<FSimJobDef> MakeDefaultJobs()
 	TArray<FSimJobDef> Jobs;
 	// CatalogJob : la ligne du catalogue (Content/SimCatalog/Jobs.json) qui donne les recettes.
 	// NAME_None : metier sans recette pour l'instant (le marchand attend la phase C, le garde la phase F).
-	auto AddJob = [&Jobs](const TCHAR* Name, int32 WorkersPerHundred, FName CatalogJob, FName PlaceType)
+	auto AddJob = [&Jobs](const TCHAR* Name, int32 WorkersPerHundred, int32 WorkersPerThousand, FName CatalogJob, FName PlaceType)
 		{
 			FSimJobDef Job;
 			Job.Id = PlacesJobIdFromIndex(Jobs.Num());   // Id = position + 1
 			Job.Name = Name;
 			Job.WorkersPerHundred = WorkersPerHundred;
+			Job.WorkersPerThousand = WorkersPerThousand;
 			Job.CatalogJob = CatalogJob;
 			Job.PlaceType = PlaceType;
 			Jobs.Add(Job);
@@ -119,15 +121,55 @@ TArray<FSimJobDef> MakeDefaultJobs()
 	// Les PARTS, elles, peuvent changer : on ne licencie personne, la ville y vient au fil des menages annuels.
 	// Presque tout le monde cultive. Les autres sont ce que la ville peut occuper : une faux dure neuf ans, un forgeron en nourrit beaucoup.
 	// ORDRE FIGE : les Id sont sauvegardes dans les dossiers. Ajouter a la FIN uniquement.
-	AddJob(TEXT("Farmer"), 45, TEXT("Farmer"), TEXT("Farm"));
+	AddJob(TEXT("Farmer"), 45, 450, TEXT("Farmer"), TEXT("Farm"));
 	Jobs.Last().bWorksLand = true;
-	AddJob(TEXT("Woodcutter"), 4, TEXT("Woodcutter"), TEXT("WoodCamp"));
-	AddJob(TEXT("Smith"), 2, TEXT("Smith"), TEXT("Forge"));
-	AddJob(TEXT("Merchant"), 3, NAME_None, TEXT("Market"));
-	AddJob(TEXT("Guard"), 3, NAME_None, TEXT("Barracks"));
+	AddJob(TEXT("Woodcutter"), 4, 30, TEXT("Woodcutter"), TEXT("WoodCamp"));
+	AddJob(TEXT("Smith"), 2, 12, TEXT("Smith"), TEXT("Forge"));
+	Jobs.Last().bEssential = true;
+	AddJob(TEXT("Merchant"), 3, 8, NAME_None, TEXT("Market"));
+	Jobs.Last().bTownPaid = true;
+	AddJob(TEXT("Guard"), 3, 20, NAME_None, TEXT("Barracks"));
+	Jobs.Last().bTownPaid = true;
 	// Ajoutes pour le catalogue de la phase 0 (a la FIN : les Id 1 a 5 ne bougent pas).
-	AddJob(TEXT("Miner"), 2, TEXT("Miner"), TEXT("Mine"));
-	AddJob(TEXT("Innkeeper"), 2, TEXT("Innkeeper"), TEXT("Tavern"));
+	AddJob(TEXT("Miner"), 2, 15, TEXT("Miner"), TEXT("Mine"));
+	AddJob(TEXT("Innkeeper"), 2, 8, TEXT("Innkeeper"), TEXT("Tavern"));
+	// Phase 10A : les metiers qui font vivre un village. 0 pour cent : ils n'existent pas si la phase est coupee.
+	auto AddCraft = [&AddJob](const TCHAR* Name, int32 PerThousand, FName PlaceType) { AddJob(Name, 0, PerThousand, Name, PlaceType); };
+	AddCraft(TEXT("Miller"), 3, TEXT("Mill"));
+	Jobs.Last().bEssential = true;
+	AddCraft(TEXT("Baker"), 4, TEXT("Bakery"));
+	AddCraft(TEXT("Butcher"), 2, TEXT("Butchery"));
+	AddCraft(TEXT("Breeder"), 8, TEXT("Barn"));
+	AddCraft(TEXT("Brewer"), 3, TEXT("Brewery"));
+	AddCraft(TEXT("Carpenter"), 6, TEXT("Carpentry"));
+	AddCraft(TEXT("Weaver"), 10, TEXT("Weavery"));
+	AddCraft(TEXT("Tanner"), 2, TEXT("Tannery"));
+	AddCraft(TEXT("Cobbler"), 3, TEXT("Cobblery"));
+	AddCraft(TEXT("Potter"), 2, TEXT("Pottery"));
+	auto AddPaid = [&AddJob, &Jobs](const TCHAR* Name, int32 PerThousand, FName PlaceType) { AddJob(Name, 0, PerThousand, NAME_None, PlaceType); Jobs.Last().bTownPaid = true; };
+	AddPaid(TEXT("Healer"), 2, TEXT("Infirmary"));
+	Jobs.Last().bEssential = true;
+	AddPaid(TEXT("Teacher"), 1, TEXT("School"));
+	AddPaid(TEXT("Carter"), 5, TEXT("Stable"));
+	AddPaid(TEXT("Peddler"), 2, NAME_None);
+	AddPaid(TEXT("Soldier"), 3, NAME_None);
+	AddJob(TEXT("Labourer"), 0, 11, NAME_None, NAME_None);         // il travaille aux champs des autres
+	Jobs.Last().bLabourer = true;
+	AddJob(TEXT("Adventurer"), 0, 0, NAME_None, NAME_None);        // zero place : on le devient (phase 10D). TOUJOURS le dernier a zero place
+	// Ce que l'on pense d'un metier, ce que l'on en craint, et s'il faut des bras.
+	struct FView { const TCHAR* Name; int32 Prestige; int32 Risk; bool bHard; };
+	static const FView Views[] = {
+		{ TEXT("Farmer"), 450, 60, true }, { TEXT("Woodcutter"), 300, 250, true }, { TEXT("Smith"), 700, 150, true }, { TEXT("Merchant"), 700, 100, false },
+		{ TEXT("Guard"), 550, 350, true }, { TEXT("Miner"), 250, 450, true }, { TEXT("Innkeeper"), 550, 80, false }, { TEXT("Miller"), 600, 100, true },
+		{ TEXT("Baker"), 600, 40, false }, { TEXT("Butcher"), 500, 80, true }, { TEXT("Breeder"), 450, 80, true }, { TEXT("Brewer"), 550, 40, false },
+		{ TEXT("Carpenter"), 600, 150, true }, { TEXT("Weaver"), 450, 20, false }, { TEXT("Tanner"), 250, 100, true }, { TEXT("Cobbler"), 450, 20, false },
+		{ TEXT("Potter"), 400, 30, false }, { TEXT("Healer"), 800, 200, false }, { TEXT("Teacher"), 800, 10, false }, { TEXT("Carter"), 400, 200, true },
+		{ TEXT("Peddler"), 300, 250, false }, { TEXT("Soldier"), 500, 500, true }, { TEXT("Labourer"), 150, 100, true }, { TEXT("Adventurer"), 500, 700, true },
+	};
+	for (FSimJobDef& J : Jobs)
+	{
+		for (const FView& V : Views) { if (J.Name == V.Name) { J.Prestige = V.Prestige; J.Risk = V.Risk; J.bHard = V.bHard; } }
+	}
 	return Jobs;
 }
 
@@ -175,7 +217,11 @@ FLocationId FindWorkplaceOf(const FSimWorld& World, const FNpcRecord& Record)
 {
 	const FSimJobDef* Job = FindJob(World, Record.State.Job);
 	if (Job == nullptr) { return FLocationId(); }
-	if (!Job->bWorksLand) { return FindWorkplace(World, Job->Id); }
+	if (!Job->bWorksLand)
+	{
+		if (const FSimShop* Mine = World.Shops.Num() > 0 ? FindShopOf(World, Record) : nullptr) { return Mine->Place; }   // phase 10A : l'atelier de la maison
+		return FindWorkplace(World, Job->Id);
+	}
 	const FSimParcel* Parcel = FindParcel(World, Record.State.Home);
 	return Parcel ? Parcel->Place : FLocationId();
 }
@@ -196,9 +242,11 @@ void BuildPlaces(FSimWorld& World)
 	//    Crees AVANT les maisons : leurs Id ne dependent donc pas de la taille de la population.
 	for (int32 JobIndex = 0; JobIndex < World.Jobs.Num(); ++JobIndex)
 	{
-		if (World.Jobs[JobIndex].bWorksLand) { continue; }
-		const FIntVector Position = Town.OriginMeters
-			+ FIntVector(JobIndex * Town.WorkplaceSpacingMeters, Town.WorkplaceRowOffsetMeters, 0);
+		if (World.Jobs[JobIndex].bWorksLand || !IsJobOpen(World, JobIndex)) { continue; }
+		if (JobIndex >= CraftOldJobs && World.Jobs[JobIndex].PlaceType.IsNone()) { continue; }   // colporteur, soldat, journalier : pas de lieu a eux
+		// Sept lieux par rangee : a la suite, le dernier serait a un kilometre du premier.
+		const FIntVector Position = Town.OriginMeters + FIntVector((JobIndex % CraftOldJobs) * Town.WorkplaceSpacingMeters,
+			Town.WorkplaceRowOffsetMeters - (JobIndex / CraftOldJobs) * Town.WorkplaceSpacingMeters, 0);
 		const FLocationId Workplace = PlacesAddLocation(World, ELocationKind::Workplace, Position, World.Jobs[JobIndex].Id);
 		World.Locations[(int32)Workplace.Value - 1].PlaceType = World.Jobs[JobIndex].PlaceType;
 	}
@@ -223,6 +271,23 @@ void BuildPlaces(FSimWorld& World)
 		}
 		Record.State.Home = Home;
 		Record.State.CurrentLocation = Home;          // au depart, tout le monde est chez soi
+	}
+}
+
+void AddMissingWorkplaces(FSimWorld& World)
+{
+	const FSimTownLayout& Town = World.Town;
+	for (int32 J = CraftOldJobs; J < World.Jobs.Num(); ++J)
+	{
+		const FSimJobDef& Job = World.Jobs[J];
+		if (!IsJobOpen(World, J) || Job.bWorksLand || Job.PlaceType.IsNone() || FindWorkplace(World, Job.Id).IsValid()) { continue; }
+		const FIntVector Position = Town.OriginMeters + FIntVector((J % CraftOldJobs) * Town.WorkplaceSpacingMeters,
+			Town.WorkplaceRowOffsetMeters - (J / CraftOldJobs) * Town.WorkplaceSpacingMeters, 0);
+		const FLocationId Id = PlacesAddLocation(World, ELocationKind::Workplace, Position, Job.Id);
+		FSimLocation& L = World.Locations[(int32)Id.Value - 1];
+		L.PlaceType = Job.PlaceType;
+		L.PlaceTypeIndex = World.Catalog.IsValid() ? World.Catalog->FindPlaceType(Job.PlaceType) : FPlaceTypeIndex();
+		if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall)) { PayMoney(*Hall, L, FMath::Clamp<int64>(World.Economy.StartShopBox, 0, FMath::Max<int64>(0, Hall->Money) / 20)); }
 	}
 }
 
@@ -304,6 +369,7 @@ void SettleCouple(FSimWorld& World, FNpcRecord& Husband, FNpcRecord& Wife)
 void JoinKin(FSimWorld& World)
 {
 	const int32 N = World.Locations.Num();
+	const int32 Labourer = LabourerJob(World);                 // un journalier seul ne fait pas vivre une maison
 	TArray<uint8> Living;                                      // 1 : cette maison a une terre ou quelqu'un qui a un metier
 	Living.SetNumZeroed(N);
 	for (const FSimParcel& P : World.Parcels)
@@ -313,7 +379,7 @@ void JoinKin(FSimWorld& World)
 	for (const FNpcRecord& R : World.Population)
 	{
 		const int32 Index = (int32)R.State.Home.Value - 1;
-		if (IsSimulatedNpc(R) && R.State.Job.IsValid() && Living.IsValidIndex(Index)) { Living[Index] = 1; }
+		if (IsSimulatedNpc(R) && R.State.Job.IsValid() && (int32)R.State.Job.Value - 1 != Labourer && Living.IsValidIndex(Index)) { Living[Index] = 1; }
 	}
 
 	// Pour chaque maison demunie, le proche chez qui il y aura le plus de terre par bouche. Toute la maison part ensemble.
@@ -374,12 +440,9 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	}
 	TArray<int32> Capacity;
 	TArray<int32> Workers;
-	Capacity.SetNumZeroed(NumJobs);
+	CountJobPlaces(World, Inhabitants, Capacity);
 	Workers.SetNumZeroed(NumJobs);
-	for (int32 JobIndex = 0; JobIndex < NumJobs; ++JobIndex)
-	{
-		Capacity[JobIndex] = Inhabitants * FMath::Max(0, World.Jobs[JobIndex].WorkersPerHundred) / 100;
-	}
+	const int32 Labourer = LabourerJob(World);
 
 	// 1) Retraites et decompte des postes occupes.
 	//    Un poste au-dela de la capacite (la ville a retreci) est garde : on ne licencie pas.
@@ -390,7 +453,8 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 			continue;
 		}
 		const FSimJobDef* Job = FindJob(World, Record.State.Job);
-		if (Job == nullptr || !PlacesIsEligible(*Job, Record.GetAgeYears(Now)))
+		// Un journalier se represente chaque annee : une vraie place a pu se liberer.
+		if (Job == nullptr || !PlacesIsEligible(*Job, Record.GetAgeYears(Now)) || (int32)Job->Id.Value - 1 == Labourer)
 		{
 			Record.State.Job = FJobId();              // retraite (ou metier inconnu)
 			continue;
@@ -432,6 +496,8 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 		}
 		if (Open.Num() == 0)
 		{
+			// Phase 10A : sans place, il se loue a la journee.
+			if (Labourer != INDEX_NONE && PlacesIsEligible(World.Jobs[Labourer], Age)) { Record.State.Job = World.Jobs[Labourer].Id; ++Workers[Labourer]; }
 			continue;
 		}
 		FSimRandom PersonRng(SimSeed::Combine(HiringSeed, Record.Identity.Id.Value));
@@ -534,6 +600,8 @@ FString DescribePlaces(const FSimWorld& World)
 		}
 	}
 
+	TArray<int32> Places;
+	CountJobPlaces(World, Alive, Places);
 	int32 Houses = 0;
 	int32 MaxOccupants = 0;
 	for (int32 Index = 0; Index < World.Locations.Num(); ++Index)
@@ -549,9 +617,10 @@ FString DescribePlaces(const FSimWorld& World)
 		World.Locations.Num(), Houses, Alive, Houses > 0 ? (double)Alive / Houses : 0.0, MaxOccupants);
 	for (int32 JobIndex = 0; JobIndex < World.Jobs.Num(); ++JobIndex)
 	{
+		if (!IsJobOpen(World, JobIndex)) { continue; }
 		const FSimJobDef& Job = World.Jobs[JobIndex];
 		Text += FString::Printf(TEXT("  %-12s %4d (capacite %d)\n"),
-			*Job.Name, Workers[JobIndex], Alive * FMath::Max(0, Job.WorkersPerHundred) / 100);
+			*Job.Name, Workers[JobIndex], Places[JobIndex]);
 	}
 	Text += FString::Printf(TEXT("  Adultes sans metier (16-60 ans) : %d\n"), JoblessAdults);
 	return Text;

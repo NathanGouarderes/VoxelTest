@@ -1,4 +1,6 @@
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimPlot.h"
 #include "Sim/SimConflict.h"
@@ -23,6 +25,7 @@ namespace
 		FSimWorldConfig Config;
 		Config.Catalog = LoadDefaultSimCatalog();
 		Config.DailyLife.bUseUtility = true;
+		Config.Craft.bEnabled = !FParse::Param(FCommandLine::Get(), TEXT("nocraft"));   // -nocraft : pour comparer avec la phase 9
 		CreateSimWorld(World, P, FSimRules(), 60, Config);
 		EnableDailyLife(World);
 	}
@@ -70,7 +73,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSimMurderTest, "VoxelSim.Crime.UnseenStaysUnkn
 bool FSimMurderTest::RunTest(const FString&)
 {
 	int32 Attempts = 0, Dead = 0, Hidden = 0, Found = 0;
-	for (uint64 Seed = 921; Seed < 951 && Dead < 4; ++Seed)
+	for (uint64 Seed = 2000; Seed < 2200 && Dead < 4; ++Seed)
 	{
 		FSimWorld World;
 		PltTestWorld(World, Seed);

@@ -1,8 +1,18 @@
 [
-	{ "Name": "Farmer",     "DisplayName": "Paysan",    "Recipes": ["Fumer", "Labourer", "Herser", "Semer", "Desherber", "Moissonner", "Glaner", "Battre", "Defricher"], "PlaceTypes": ["Farm"], "MainSkill": "Agriculture" },
-	{ "Name": "Foyer",      "DisplayName": "Tenir le foyer", "Recipes": ["CuirePain", "CuirePainDeSeigle", "CuirePotage", "CuireBouillie", "RamasserBois"], "PlaceTypes": ["House"], "MainSkill": "Boulangerie" },
+	{ "Name": "Farmer",     "DisplayName": "Paysan",    "Recipes": ["Fumer", "Labourer", "Herser", "Semer", "Desherber", "Moissonner", "Glaner", "Battre", "Defricher", "Faner"], "PlaceTypes": ["Farm"], "MainSkill": "Agriculture" },
+	{ "Name": "Foyer",      "DisplayName": "Tenir le foyer", "Recipes": ["CuirePain", "CuirePainDeSeigle", "CuirePotage", "CuireBouillie", "RamasserBois", "RamasserFagots"], "PlaceTypes": ["House"], "MainSkill": "Boulangerie" },
 	{ "Name": "Innkeeper",  "DisplayName": "Aubergiste","Recipes": ["Brasser"],                               "PlaceTypes": ["Tavern"],   "MainSkill": "Brasserie" },
 	{ "Name": "Miner",      "DisplayName": "Mineur",    "Recipes": ["ExtraireMinerai"],                       "PlaceTypes": ["Mine"],     "MainSkill": "Minage" },
 	{ "Name": "Smith",      "DisplayName": "Forgeron",  "Recipes": ["FondreFer", "FondreEpee", "ForgerEpee", "ForgerArmure", "ForgerMarteau", "ForgerPince", "ForgerPioche", "ForgerHache", "ForgerFaux", "ForgerCharrue"], "PlaceTypes": ["Forge"], "MainSkill": "Forge" },
-	{ "Name": "Woodcutter", "DisplayName": "Bûcheron",  "Recipes": ["CouperBois", "FaireCharbon"],            "PlaceTypes": ["WoodCamp"], "MainSkill": "Bucheronnage" }
+	{ "Name": "Woodcutter", "DisplayName": "Bûcheron",  "Recipes": ["CouperBois", "FaireCharbon"],            "PlaceTypes": ["WoodCamp"], "MainSkill": "Bucheronnage" },
+	{ "Name": "Miller", "DisplayName": "Meunier", "Recipes": ["Moudre", "MoudreSeigle"], "PlaceTypes": ["Mill"], "MainSkill": "Meunerie" },
+	{ "Name": "Baker", "DisplayName": "Boulanger", "Recipes": ["CuireFournee"], "PlaceTypes": ["Bakery"], "MainSkill": "Boulangerie" },
+	{ "Name": "Butcher", "DisplayName": "Boucher", "Recipes": ["AbattreVache", "SalerViande"], "PlaceTypes": ["Butchery"], "MainSkill": "Boucherie" },
+	{ "Name": "Breeder", "DisplayName": "Éleveur", "Recipes": ["FaireFromage"], "PlaceTypes": ["Barn"], "MainSkill": "Elevage" },
+	{ "Name": "Brewer", "DisplayName": "Brasseur", "Recipes": ["BrasserEnCuve"], "PlaceTypes": ["Brewery"], "MainSkill": "Brasserie" },
+	{ "Name": "Carpenter", "DisplayName": "Charpentier", "Recipes": ["ScierPlanches", "FaireTonneau", "FaireMeuble", "FaireCharrette"], "PlaceTypes": ["Carpentry"], "MainSkill": "Charpente" },
+	{ "Name": "Weaver", "DisplayName": "Tisserand", "Recipes": ["Tisser", "Coudre"], "PlaceTypes": ["Weavery"], "MainSkill": "Tissage" },
+	{ "Name": "Tanner", "DisplayName": "Tanneur", "Recipes": ["Tanner"], "PlaceTypes": ["Tannery"], "MainSkill": "Tannerie" },
+	{ "Name": "Cobbler", "DisplayName": "Cordonnier", "Recipes": ["FaireChaussures"], "PlaceTypes": ["Cobblery"], "MainSkill": "Cordonnerie" },
+	{ "Name": "Potter", "DisplayName": "Potier", "Recipes": ["ExtraireArgile", "CuirePots"], "PlaceTypes": ["Pottery"], "MainSkill": "Poterie" }
 ]
