@@ -489,6 +489,13 @@ void UNpcLandSubsystem::AccuseDigger(FIntPoint HoleMeters)
 		const FNpcId Id = NpcOfPlayer(*PC);
 		if (Id.IsValid()) { Players.Add({ Id, Meters }); }
 	}
+	// Phase 10C : un tresor oublie est a celui qui creuse. Le serveur seul sait ou il est.
+	const FSimSeenPlayer* Digger = nullptr;
+	for (const FSimSeenPlayer& P : Players) { if (!Digger || (P.Meters - HoleMeters).SizeSquared() < (Digger->Meters - HoleMeters).SizeSquared()) { Digger = &P; } }
+	if (const int64 Found = Digger ? DigUpHoards(*Village, Digger->Npc, HoleMeters, 2) : 0; Found > 0)
+	{
+		UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | tresor deterre par %u : %lld deniers"), Digger->Npc.Value, (long long)Found);
+	}
 	const int32 Accusers = Players.Num() > 0 ? TalkOnHole(*Village, HoleMeters, Players) : 0;
 	if (Accusers > 0) { UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | trou en (%d m, %d m) : %d habitants ont vu un joueur"), HoleMeters.X, HoleMeters.Y, Accusers); }
 }

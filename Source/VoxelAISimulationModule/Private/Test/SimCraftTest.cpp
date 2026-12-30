@@ -119,14 +119,14 @@ bool FSimCraftYearTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	CrfTestWorld(World, 1003, 60);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	FString Error;
 	for (int32 m = 0; m < 14; ++m)
 	{
 		AdvanceSimTo(World, World.Now + 30 * SimTime::Day);
 		if (!CheckSimInvariants(World, Error)) { AddError(FString::Printf(TEXT("mois %d : %s"), m, *Error)); return false; }
 	}
-	TestEqual(TEXT("l'argent ne bouge pas"), TotalMoney(World), Money);
+	TestEqual(TEXT("l'argent ne bouge pas"), MoneyWithoutMint(World), Money);
 	TestTrue(TEXT("les maisons usent des choses"), World.HomeNeeds.Num() > 0);
 	TestTrue(TEXT("il y a des betes"), CrfTestBeasts(World) > 0 && World.Animals.Num() > 0);
 	TestTrue(TEXT("chaque foyer a sa bourse en memoire"), World.HousePlans.Num() > 30);
@@ -155,7 +155,7 @@ bool FSimCraftOldSaveTest::RunTest(const FString&)
 	FSimWorld Before;
 	CrfTestWorld(Before, 1004, 60, false);
 	AdvanceSimTo(Before, Before.Now + 40 * SimTime::Day);
-	const int64 Money = TotalMoney(Before);
+	const int64 Money = MoneyWithoutMint(Before);
 	TArray<uint8> Bytes, Tail;
 	CrfTestSave(Before, Bytes);
 	{ FMemoryWriter Ar(Tail, true); SerializeCraftBlock(Ar, Before); }
@@ -166,11 +166,11 @@ bool FSimCraftOldSaveTest::RunTest(const FString&)
 	FSimWorld World;
 	CrfTestWorld(World, 1004, 60);
 	{ FMemoryReader Ar(Bytes, true); if (!TestTrue(TEXT("version 16 relue"), SerializeSimWorld(Ar, World))) { return false; } }
-	TestEqual(TEXT("le meme argent"), TotalMoney(World), Money);
+	TestEqual(TEXT("le meme argent"), MoneyWithoutMint(World), Money);
 	FString Error;
 	AdvanceSimTo(World, World.Now + 60 * SimTime::Day);
 	if (!CheckSimInvariants(World, Error)) { AddError(Error); }
-	TestEqual(TEXT("les ateliers neufs ne creent pas d'argent"), TotalMoney(World), Money);
+	TestEqual(TEXT("les ateliers neufs ne creent pas d'argent"), MoneyWithoutMint(World), Money);
 	int32 Missing = 0;
 	for (int32 J = 0; J < World.Jobs.Num(); ++J)
 	{
@@ -180,7 +180,7 @@ bool FSimCraftOldSaveTest::RunTest(const FString&)
 	TestTrue(TEXT("les betes ont une fiche"), World.Animals.Num() > 0);
 	TestTrue(TEXT("les savoir-faire viennent de l'age"), World.bTradesSeeded);
 	AdvanceSimTo(World, World.Now + 380 * SimTime::Day);
-	TestEqual(TEXT("un an apres : le meme argent"), TotalMoney(World), Money);
+	TestEqual(TEXT("un an apres : le meme argent"), MoneyWithoutMint(World), Money);
 	int32 Fresh = 0;
 	for (const FNpcRecord& R : World.Population) { Fresh += IsSimulatedNpc(R) && (int32)R.State.Job.Value > CraftOldJobs ? 1 : 0; }
 	TestTrue(TEXT("les metiers nouveaux trouvent preneur"), Fresh > 0);
@@ -204,10 +204,10 @@ bool FSimCraftChangeTest::RunTest(const FString&)
 			World.Trade.MustBeat = 700;
 			for (FSimJobDef& J : World.Jobs) { if (J.Name == TEXT("Weaver") || J.Name == TEXT("Miller")) { J.WorkersPerThousand = 200; } }   // des places libres
 		}
-		const int64 Money = TotalMoney(World);
+		const int64 Money = MoneyWithoutMint(World);
 		AdvanceSimTo(World, World.Now + 200 * SimTime::Day);
 		Changes[k] = World.TradeStats.Changes;
-		TestEqual(TEXT("l'argent ne bouge pas"), TotalMoney(World), Money);
+		TestEqual(TEXT("l'argent ne bouge pas"), MoneyWithoutMint(World), Money);
 		if (k == 0) { continue; }
 		int32 Kept = 0, Late = 0;
 		for (const FSimTradeChange& C : World.TradeStats.Log)
@@ -240,14 +240,14 @@ bool FSimCraftHealerTest::RunTest(const FString&)
 	for (const FSimJobDef& J : World.Jobs) { if (J.Name == TEXT("Healer")) { Healer->State.Job = J.Id; } }
 	const FNpcRecord* Patient = nullptr;
 	for (const FNpcRecord& R : World.Population) { if (IsSimulatedNpc(R) && R.State.Home != Healer->State.Home) { Patient = &R; break; } }
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	for (int32 k = 0; k < World.Trade.HealerVisits; ++k)
 	{
 		TestTrue(TEXT("encore une visite"), HealerCanVisit(World, *Healer));
 		NoteHealerVisit(World, *Healer, Patient->State.Home);
 	}
 	TestFalse(TEXT("six, pas sept"), HealerCanVisit(World, *Healer));
-	TestEqual(TEXT("payee ou nourrie, sans creer d'argent"), TotalMoney(World), Money);
+	TestEqual(TEXT("payee ou nourrie, sans creer d'argent"), MoneyWithoutMint(World), Money);
 	World.Now += SimTime::Day;
 	TestTrue(TEXT("demain, il recommence"), HealerCanVisit(World, *Healer));
 	return true;

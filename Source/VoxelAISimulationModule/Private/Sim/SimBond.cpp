@@ -122,12 +122,19 @@ namespace
 		return World.OccupantsOfLocation.IsValidIndex(L) ? &World.OccupantsOfLocation[L] : nullptr;
 	}
 
+	// Inscrit dans la liste d'un lieu ? LA MEME regle a l'inscription, au nettoyage et au chargement : la liste ne depend
+	// que de l'instant present. (Phase 10C : le chargement ajoutait ceux qui travaillent chez eux, et le monde relu divergeait.)
+	bool BondIsListed(const FNpcRecord& R, FLocationId Location, FSimTime Now)
+	{
+		return BondIsThere(R, Location, Now) && BondShareable(R.State.Activity.Type) && !(R.State.Activity.Type == ENpcActivity::Work && Location == R.State.Home);
+	}
+
 	void BondPrune(FSimWorld& World, TArray<FSimOccupant>& List, FLocationId Location)
 	{
 		const FSimTime Now = World.Now;
 		List.RemoveAll([&World, Location, Now](const FSimOccupant& O)
 			{
-				return !World.Population.IsValidIndex(O.Index) || !BondIsThere(World.Population[O.Index], Location, Now);
+				return !World.Population.IsValidIndex(O.Index) || !BondIsListed(World.Population[O.Index], Location, Now);
 			});
 	}
 
@@ -512,7 +519,12 @@ void FriendsOf(const FSimWorld& World, FNpcId Id, TArray<FNpcId>& Out)
 // =====================================================================
 //  Branchements
 // =====================================================================
-bool IsSharingPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now) { return BondIsThere(R, Location, Now); }
+bool IsSharingPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now) { return BondIsListed(R, Location, Now); }
+bool IsInPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now)
+{
+	const FNpcActivity& A = R.State.Activity;
+	return IsSimulatedNpc(R) && A.Type != ENpcActivity::None && A.Location == Location && A.Arrive <= Now;
+}
 
 void RebuildBondLinks(FSimWorld& World)
 {
@@ -543,7 +555,7 @@ void RebuildBondDerived(FSimWorld& World)
 		const FNpcRecord& R = World.Population[i];
 		const FNpcActivity& A = R.State.Activity;
 		const int32 L = (int32)A.Location.Value - 1;
-		if (World.OccupantsOfLocation.IsValidIndex(L) && BondIsThere(R, A.Location, World.Now)) { World.OccupantsOfLocation[L].Add({ R.Identity.Id, i }); }
+		if (World.OccupantsOfLocation.IsValidIndex(L) && World.Bond.MaxScan > 0 && BondOn(World) && BondIsListed(R, A.Location, World.Now)) { World.OccupantsOfLocation[L].Add({ R.Identity.Id, i }); }
 		if (A.Type == ENpcActivity::Relax && A.Location == World.RelaxLocation) { World.RelaxUntil[i] = A.End; World.RelaxMaxEnd = FMath::Max(World.RelaxMaxEnd, A.End); }
 	}
 	for (TArray<FSimOccupant>& List : World.OccupantsOfLocation) { List.Sort([](const FSimOccupant& A, const FSimOccupant& B) { return A.Id.Value < B.Id.Value; }); }

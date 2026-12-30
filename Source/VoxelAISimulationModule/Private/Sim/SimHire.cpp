@@ -318,7 +318,7 @@ void HireVillageDay(FSimWorld& World)
 		const FSimLocation* Home = FindLocation(World, R.State.Home);
 		if (!Home || Home->Money > Wage * Rules.SeekBelowDays) { continue; }
 		const FSimJobDef* Job = FindJob(World, R.State.Job);
-		if ((Job && Job->bTownPaid) || FindHire(World, R.Identity.Id) || FindHeld(World, R.Identity.Id) || FindOutlaw(World, R.Identity.Id) || IsBedridden(World, R.Identity.Id)) { continue; }
+		if ((Job && Job->bTownPaid) || IsNoble(World, R) || FindHire(World, R.Identity.Id) || FindHeld(World, R.Identity.Id) || FindOutlaw(World, R.Identity.Id) || IsBedridden(World, R.Identity.Id)) { continue; }
 		int64 Otherwise = Wage * Rules.IdlePerMille / HirOne;
 		const bool bCraft = Job && !Job->bWorksLand && !Job->bLabourer;
 		const bool bFree = !R.State.Spouse.IsValid() && !bCraft && (Age <= Rules.ServantMaxAge || !FindParcel(World, R.State.Home));

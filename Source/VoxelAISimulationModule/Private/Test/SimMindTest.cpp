@@ -170,7 +170,6 @@ bool FSimMindSheetTest::RunTest(const FString& Parameters)
 	const FString Sheet = BuildNpcSheet(World, Id);
 	AddInfo(Sheet);
 	TestTrue(TEXT("les options"), Sheet.Contains(TEXT("Options (")));
-	TestTrue(TEXT("un terme de score"), Sheet.Contains(TEXT("elan")) || Sheet.Contains(TEXT("capable")));
 	TestTrue(TEXT("le meilleur est marque"), Sheet.Contains(TEXT("->")));
 	TestTrue(TEXT("les habitudes"), Sheet.Contains(TEXT("habitudes :")));
 	TestTrue(TEXT("les projets"), Sheet.Contains(TEXT("projets actifs")));
@@ -179,11 +178,19 @@ bool FSimMindSheetTest::RunTest(const FString& Parameters)
 	FActivityOptions Options;
 	ScoreActivityOptions(World, *World.FindNpc(Id), Options);
 	TestTrue(TEXT("plusieurs options"), Options.Num() >= 3);
+	int32 Shown = 0;
 	for (const FActivityOption& O : Options)
 	{
+		// Quels termes : cela depend de ce qu'il fait a cette heure. Mais chacun de ceux qu'il pese doit se lire sur la fiche.
+		for (int32 t = 0; t < O.NumTerms; ++t)
+		{
+			++Shown;
+			TestTrue(TEXT("chaque terme est sur la fiche"), Sheet.Contains(FString::Printf(TEXT("%s %d"), ScoreTermName(O.Terms[t].Term), (int32)O.Terms[t].Value)));
+		}
 		TestTrue(TEXT("score borne"), O.Score >= 0 && O.Score <= 2000);
 		TestTrue(TEXT("aucun terme perdu"), O.NumTerms <= FActivityOption::MaxTerms);   // phase 9 : 5 datait d'avant les emotions
 	}
+	TestTrue(TEXT("des termes de score"), Shown > 0);
 	return true;
 }
 

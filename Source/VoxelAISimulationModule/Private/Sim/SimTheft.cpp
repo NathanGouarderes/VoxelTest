@@ -61,14 +61,11 @@ namespace
 	FNpcId ThfSomeoneHome(const FSimWorld& World, FLocationId Where, FNpcId Thief, int32& OutSleepers)
 	{
 		OutSleepers = 0;
-		const int32 L = (int32)Where.Value - 1;
 		FNpcId Awake;
-		if (!World.OccupantsOfLocation.IsValidIndex(L)) { return Awake; }
-		for (const FSimOccupant& O : World.OccupantsOfLocation[L])
+		// Tout le monde, dormeurs compris. La liste des rencontres ne les contient pas : avant la phase 10C, toute maison endormie paraissait vide.
+		for (const FNpcRecord& X : World.Population)
 		{
-			if (O.Id == Thief || !World.Population.IsValidIndex(O.Index)) { continue; }
-			const FNpcRecord& X = World.Population[O.Index];
-			if (!IsSimulatedNpc(X) || !IsSharingPlace(X, Where, World.Now) || X.State.Activity.Arrive > World.Now || X.GetAgeYears(World.Now) < 7) { continue; }
+			if (X.Identity.Id == Thief || !IsInPlace(X, Where, World.Now) || X.GetAgeYears(World.Now) < 7) { continue; }
 			if (X.State.Activity.Type == ENpcActivity::Sleep) { ++OutSleepers; continue; }
 			if (!Awake.IsValid() || X.Identity.Id.Value < Awake.Value) { Awake = X.Identity.Id; }
 		}
@@ -182,9 +179,10 @@ void AddTheftOptions(const FSimWorld& World, const FNpcRecord& R, const FHomeFoo
 		}
 		else { Worth = Ramp((int32)FMath::Clamp<int64>(Home.Money, 0, 100000), 0, 400); }
 		int32 Sleepers = 0;
-		const bool bSomeone = ThfSomeoneHome(World, Home.Id, R.Identity.Id, Sleepers).IsValid() || Sleepers > 0;
-		const bool bWrong = ThfDraw(World, 2, SimSeed::Combine(R.Identity.Id.Value, Home.Id.Value), (uint64)ThfToday(World)) < 200;
-		if (bSomeone != bWrong) { Worth = Worth * 150 / ThfOne; }
+		const bool bAwake = ThfSomeoneHome(World, Home.Id, R.Identity.Id, Sleepers).IsValid();
+		const bool bWrong = ThfDraw(World, 2, SimSeed::Combine(R.Identity.Id.Value, Home.Id.Value), (uint64)ThfToday(World)) < T.WrongPerMille;
+		if (bAwake != bWrong) { return; }                        // on y veille, croit-il : pas celle-la
+		if (!bAwake) { Worth = Worth * FMath::Max(100, ThfOne - T.WakePerMille * Sleepers) / ThfOne; }   // des dormeurs : a pas de loup
 		if (Worth > BestPull) { BestPull = Worth; Where = Home.Id; }
 	};
 	if (World.CloseOfIndex.IsValidIndex(Me))
@@ -262,6 +260,7 @@ int32 ExecuteStealEnd(FSimWorld& World, FNpcId Thief, FLocationId Where, bool)
 	if (Seen.IsValid() || (Sleepers > 0 && ThfDraw(World, 3, Thief.Value, (uint64)(World.Now / 60)) < T.WakePerMille * Sleepers))
 	{
 		++S.Surprised;
+		FCrimeTruth::ThiefScared(World, Thief, ThfToday(World) + (bHungry ? T.ScaredHungryDays : T.ScaredDays) - T.WaitDays);
 		if (Seen.IsValid())
 		{
 			WitnessFact(World, Seen, EFactType::Stole, Thief, Seen.Value);

@@ -50,7 +50,9 @@ struct FTheftRules
 	int32 Minutes = 30;
 	int32 WaitDays = 3;                // [P] il ne recommence pas le lendemain
 	int32 FieldMinKg = 20, FieldMaxKg = 60;
-	int32 WakePerMille = 150;          // [P] un dormeur se reveille
+	int32 WakePerMille = 80;           // [P] un dormeur se reveille. 150 avant la 10C, mais les dormeurs n'etaient alors jamais comptes
+	int32 WrongPerMille = 60;          // il se trompe sur qui veille dans la maison
+	int32 ScaredHungryDays = 12, ScaredDays = 90;   // surpris, il se tient tranquille
 	int32 CaughtFightPerMille = 200;   // [P] surpris, il se bat
 	int32 GreedMoneyPerMille = 100;    // [P] la part de la bourse qu'il ose prendre
 	int32 LootDays = 60;               // apres, le butin est mange, vendu ou confondu avec le reste

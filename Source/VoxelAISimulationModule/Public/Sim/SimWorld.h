@@ -31,6 +31,9 @@
 #include "Sim/SimTrade.h"
 #include "Sim/SimMarket.h"
 #include "Sim/SimHire.h"
+#include "Sim/SimLord.h"
+#include "Sim/SimCrisis.h"
+#include "Sim/SimCountry.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -82,6 +85,11 @@ struct FSimWorldConfig
 	FTradeRules        Trade;
 	FMarketRules       Market;
 	FHireRules         Hire;
+	FLordRules         Lord;
+	FCrisisRules       Crisis;
+	FMintRules         Mint;
+	FSchoolRules       School;
+	TSharedPtr<const FCountryBook> Countries;   // nul : le fichier livre
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -158,6 +166,11 @@ struct FSimWorld
 	FTradeRules          Trade;
 	FMarketRules         Market;
 	FHireRules           Hire;
+	FLordRules           Lord;
+	FCrisisRules         CrisisRules;
+	FMintRules           MintRules;
+	FSchoolRules         School;
+	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -261,6 +274,19 @@ struct FSimWorld
 	TArray<FSimWanted>           Wanted;            // et qui veut des bras
 	TArray<FSimStall>            Stalls;            // les biens en route vers le marche, ou sur la place
 	TArray<int32>                Going;             // le prix ordinaire de chaque bien, refait chaque semaine
+	FSimLord                     Domain;            // phase 10C : le seigneur, sa grange, sa derniere decision
+	FLordStats                   LordStats;         // jamais sauvegarde
+	TArray<uint16>               Worry;             // phase 10C : la peur de manquer, PARALLELE a Locations (peut etre plus court)
+	TArray<uint8>                Withhold;          // phase 10C : foyers qui gardent leur grain, idem
+	FSimCrisis                   Crisis;
+	FCrisisStats                 CrisisStats;       // jamais sauvegarde
+	FName                        Country;           // phase 10C : le nom du pays
+	FSimMint                     Mint;
+	FMintStats                   MintStats;         // jamais sauvegarde
+	TArray<FSimHoard>            Hoards;            // phase 10C : l'argent enterre. Compte dans TotalMoney
+	TArray<FSimPupil>            Pupils;            // phase 10C : ce que chacun sait lire, trie par PNJ
+	FSchoolStats                 SchoolStats;       // jamais sauvegarde
+	bool                         bSchoolSeeded = false;
 	int32                        MarketLevel = 1000;// l'argent du village par bouche, pour mille du depart
 	TMap<uint32, int32>          HerdWinterKg;      // DERIVE : ration d'un mois d'hiver, par maison. Recherche seulement
 	TArray<FSimHomeNeeds>        HomeNeeds;         // phase 10A : ce qui s'use et manque, trie par maison

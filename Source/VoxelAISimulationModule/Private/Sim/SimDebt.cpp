@@ -414,6 +414,7 @@ int64 CreditLeft(const FSimWorld& World, const FSimLocation& Place, int32 Mouths
 	const bool bHouse = Place.Kind == ELocationKind::House;
 	const int64 Full = bHouse ? HomeCredit(World, Mouths) : World.Economy.ShopCredit;
 	if (!DebtsOn(World)) { return Full; }
+	if (bHouse && LordOn(World) && World.Domain.Choice == (uint8)EAlmsChoice::Refuse) { return 0; }   // phase 10C : il a ferme sa porte
 	const FSimLocation* Hall = FindLocation(World, World.Eco.Hall);
 	if (!Hall || Hall->Money <= 0) { return 0; }
 	int64 Owed = 0;

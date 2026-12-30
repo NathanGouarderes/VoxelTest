@@ -16,6 +16,7 @@ struct VOXELAISIMULATIONMODULE_API FCrimeTruth
 	static TArray<FSimCrime>& MutableRows(FSimWorld& World);          // essais seulement : echanger un coupable en secret
 	static int32 ThiefCount(const FSimWorld& World, FNpcId Npc);
 	static int32 ThiefLastDay(const FSimWorld& World, FNpcId Npc);    // tres ancien s'il n'a jamais vole
+	static void  ThiefScared(FSimWorld& World, FNpcId Npc, int32 UntilDay);   // surpris : il se tient tranquille
 	static void  ThiefSucceeded(FSimWorld& World, FNpcId Npc);
 	static void  Serialize(FArchive& Ar, FSimCrimeBook& Book);
 	static FString Describe(const FSimWorld& World, int32 MaxLines);

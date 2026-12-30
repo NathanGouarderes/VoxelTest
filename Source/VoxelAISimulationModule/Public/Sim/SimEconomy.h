@@ -171,8 +171,11 @@ struct FHomeFood
 	int32 TotalFreeKg = 0;
 	int32 ReservedKg = 0;                // semences et fourrage vraiment en stock
 	int32 DaysLeft = 0;                  // portions et grain libre, en jours
+	int32 Worry = 0;                     // phase 10C : la peur de manquer de ce foyer, 0 a 1000
 };
 VOXELAISIMULATIONMODULE_API FHomeFood CountHomeFood(const FSimWorld& World, const FSimLocation& Home);
+/** Ce que ce foyer peut vendre. bEvenWithheld : compte aussi ce qu'il garde pour le vendre plus cher. */
+VOXELAISIMULATIONMODULE_API int32 HomeGrainSurplus(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, bool bEvenWithheld = false);
 /** Grain que la halle donne a ce foyer s'il vient le demander : il n'a plus ni vivres, ni argent, ni credit. 0 sinon, et 0 en disette. */
 VOXELAISIMULATIONMODULE_API int32 AlmsKg(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food);
 /** Le grain va manquer en ville et ce foyer n'ira pas seul jusqu'a la moisson : il ne mange plus qu'une fois par jour, le soir. */

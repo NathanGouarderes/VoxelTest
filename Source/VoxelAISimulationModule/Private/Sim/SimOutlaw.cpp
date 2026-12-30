@@ -1,5 +1,6 @@
 #include "Sim/SimOutlaw.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimHealth.h"
 #include "Sim/SimCalendar.h"
 #include "Sim/SimConflict.h"
 #include "Sim/SimDailyLife.h"
@@ -103,6 +104,7 @@ namespace
 		InterruptActivity(World, Npc);
 		R = World.FindNpc(Npc);
 		if (FSimLocation* Home = SimStock::Find(World, R->State.Home)) { Home->Mouths = Home->Mouths > 0 ? Home->Mouths - 1 : 0; }
+		HealthOnLeave(World, R->Identity.Id);
 		R->State.bPresent = false;
 		R->State.Job = FJobId();
 	}

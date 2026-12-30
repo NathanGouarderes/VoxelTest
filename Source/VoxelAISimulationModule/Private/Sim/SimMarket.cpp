@@ -53,11 +53,14 @@ namespace
 		{
 			Abundance = (int64)Stock * MktOne / MktHorizon(World, P);
 			// L'inquiet voit la penurie, l'optimiste non.
-			const int32 Bias = FMath::Clamp(MktTrait(World, MktHead(World, P.Place), EPersonalityAxis::Courage) * Rules.CharacterBias / 100, -Rules.CharacterBias, Rules.CharacterBias);
+			const FNpcRecord* Head = MktHead(World, P.Place);
+			int32 Bias = FMath::Clamp(MktTrait(World, Head, EPersonalityAxis::Courage) * Rules.CharacterBias / 100, -Rules.CharacterBias, Rules.CharacterBias);
+			if (Head && LordOn(World)) { Bias = Bias * (1000 - 6 * LettersOf(World, Head->Identity.Id)) / 1000; }   // phase 10C : qui sait compter se trompe moins
 			Abundance = Abundance * (MktOne + Bias) / MktOne;
 		}
 		Abundance = FMath::Clamp<int64>(Abundance, Rules.AbundanceMin, Rules.AbundanceMax);
 		P.Price = (int32)FMath::Max<int64>(1, MktBase(World, P.Good) * (1000000 / Abundance) / MktOne * P.Adjust / MktOne);
+		if (World.Domain.Choice == (uint8)EAlmsChoice::Cheap && P.Place == World.Eco.Hall && World.Eco.CropOf(P.Good) != ECrop::None) { P.Price = FMath::Max(1, P.Price * World.Lord.CheapPerMille / MktOne); }   // phase 10C
 	}
 
 	// Ce qu'il lui faut de CET acheteur : l'ami paie moins, l'ennemi plus.
@@ -71,7 +74,8 @@ namespace
 	int32 MktYield(const FSimWorld& World, const FNpcRecord* R, int32 Need)
 	{
 		// Le patient et le colerique cedent peu, le presse beaucoup.
-		return FMath::Clamp(330 + Need * 3 / 10 - MktTrait(World, R, EPersonalityAxis::Discipline) - FMath::Max(0, MktTrait(World, R, EPersonalityAxis::Aggressiveness)) / 2, 250, 600);
+		const int32 Letters = R && LordOn(World) ? LettersOf(World, R->Identity.Id) / 2 : 0;   // phase 10C : il marchande mieux
+		return FMath::Clamp(330 - Letters + Need * 3 / 10 - MktTrait(World, R, EPersonalityAxis::Discipline) - FMath::Max(0, MktTrait(World, R, EPersonalityAxis::Aggressiveness)) / 2, 250, 600);
 	}
 
 	int32 MktCount(const TArray<FSimStockLine>& Stock, FGoodIndex Good)
@@ -322,6 +326,7 @@ namespace
 			: MktMove(World, Spot.Stall != INDEX_NONE ? World.Stalls[Spot.Stall].Stock : From->Stock, Basket ? *Basket : To.Stock, Good, Q - Short);
 		Q += Q > 0 ? Short : 0;
 		PayMoney(To, *From, Q * Unit);
+		if (Spot.Stall != INDEX_NONE) { LordTax(World, *From, ETaxKind::Market, Q * Unit); }   // phase 10C : la place est au seigneur
 		P.Sold = (uint16)FMath::Min<int32>(MAX_uint16, P.Sold + Q);
 		if (Spot.Stall == INDEX_NONE) { P.Offer = FMath::Max(0, P.Offer - Q); ++Stats.AtDoor; } else { ++Stats.AtMarket; }
 		++Stats.Sales;
@@ -756,7 +761,14 @@ void MarketVillageDay(FSimWorld& World)
 	{
 		const FEconomyRules& E = World.Economy;
 		const int64 Normal = FMath::Max<int64>(1, (int64)(E.StartPursePerMouth + E.StartHallPerMouth) * World.MouthsTotal);
-		World.MarketLevel = (int32)FMath::Clamp<int64>((TotalMoney(World) - World.MoneyAway) * MktOne / Normal, Rules.LevelMin, Rules.LevelMax);
+		const int32 Level = (int32)FMath::Clamp<int64>((TotalMoney(World) - World.MoneyAway - HoardedMoney(World)) * MktOne / Normal, Rules.LevelMin, Rules.LevelMax);
+		// Phase 10C : les gens mettent du temps a s'y faire. Une fois l'an, et de peu.
+		if (!LordOn(World) || bFirst) { World.MarketLevel = Level; }
+		else if (Today % SimCalendar::DaysPerYear < 7)
+		{
+			const int32 Step = FMath::Max(1, World.MarketLevel * World.MintRules.LevelStepYear / MktOne);
+			World.MarketLevel = FMath::Clamp(Level, World.MarketLevel - Step, World.MarketLevel + Step);
+		}
 	}
 
 	// L'atelier a bien vendu : au-dela d'une caisse et demie, la moitie revient a ceux qui y travaillent.

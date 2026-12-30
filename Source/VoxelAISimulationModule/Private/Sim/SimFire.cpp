@@ -85,7 +85,7 @@ namespace
 			TArray<FNpcId, TInlineAllocator<12>> Inside;
 			for (const FNpcRecord& R : World.Population)
 			{
-				if (IsSimulatedNpc(R) && IsSharingPlace(R, Home, World.Now) && R.State.Activity.Arrive <= World.Now) { Inside.Add(R.Identity.Id); }
+				if (IsInPlace(R, Home, World.Now)) { Inside.Add(R.Identity.Id); }
 			}
 			for (const FNpcId Id : Inside)
 			{
@@ -143,7 +143,7 @@ const FSimBurntHouse* FindBurntHouse(const FSimWorld& World, FLocationId Home)
 
 bool IsHouseEmpty(const FSimWorld& World, FLocationId Home)
 {
-	for (const FNpcRecord& R : World.Population) { if (IsSimulatedNpc(R) && IsSharingPlace(R, Home, World.Now) && R.State.Activity.Arrive <= World.Now) { return false; } }
+	for (const FNpcRecord& R : World.Population) { if (IsInPlace(R, Home, World.Now)) { return false; } }
 	return true;
 }
 

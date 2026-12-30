@@ -300,10 +300,15 @@ void ExecuteIllnessEnd(FSimWorld& World, FNpcId Id)
 	HeaImmunise(World, Id, I.Disease, D.ImmunityDays);
 }
 
-void HealthOnDeath(FSimWorld& World, FNpcId Id)
+void HealthOnLeave(FSimWorld& World, FNpcId Id)
 {
 	const int32 At = HeaIndex(World, Id);
 	if (At != INDEX_NONE) { World.Illnesses.RemoveAt(At); }
+}
+
+void HealthOnDeath(FSimWorld& World, FNpcId Id)
+{
+	HealthOnLeave(World, Id);
 	World.Immunities.RemoveAll([Id](const FSimImmunity& I) { return I.Npc == Id; });
 }
 

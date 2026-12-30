@@ -79,10 +79,11 @@ bool FSimMurderTest::RunTest(const FString&)
 		PltTestWorld(World, Seed);
 		FNpcId A, B;
 		if (!TestTrue(TEXT("deux adultes"), PltTestPair(World, A, B))) { return false; }
-		const int64 Money = TotalMoney(World);
+		const int64 Money = MoneyWithoutMint(World);
 		World.Conflict.Plot.ConfessPerMille = 0;                 // sans aveu, personne ne peut savoir
 		World.Conflict.Plot.AskFriendPerMille = 0;
-		World.Justice.Sight.RangeDark = World.Justice.Sight.RangeDay = 0;   // sans temoin : c'est le sujet de cet essai
+		World.Justice.Sight.RangeDark = -1;                      // sans temoin : c'est le sujet de cet essai. A 0, celui qui est au metre pres voit encore
+		World.Justice.Sight.RangeDay = 0;
 		if (!TestTrue(TEXT("le projet commence"), PltTestMurder(World, A, B))) { return false; }
 		Attempts += (int32)World.PlotStats.Attempts;
 		if (const FSimGrievance* G = FindGrievance(World, A, B))
@@ -90,7 +91,7 @@ bool FSimMurderTest::RunTest(const FString&)
 			const FSimConflictChoice W = WeighConflict(World, *G);
 			AddInfo(FString::Printf(TEXT("PLOT %llu : acte %d essaye %d attrait %d morale %d peur %d siens %d calme %d ; mediateur %d eviter %d rien %d ; %s"), (unsigned long long)Seed, (int32)W.Act, (int32)W.Tried, W.Attraction, W.Morale, W.Fear, W.Dependants, W.Calm, W.Mediate, W.Avoid, W.Nothing, *DescribePlots(World)));
 		}
-		TestEqual(TEXT("l'argent ne bouge pas"), TotalMoney(World), Money);
+		TestEqual(TEXT("l'argent ne bouge pas"), MoneyWithoutMint(World), Money);
 		FString Error;
 		if (!CheckSimInvariants(World, Error)) { AddError(Error); return false; }
 		const bool bCorpse = World.PlotStats.Murders > 0;

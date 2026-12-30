@@ -19,5 +19,7 @@
 	{ "Name": "Pottery", "Capacity": 3, "Equipment": ["Equipement.Tour"], "Activities": ["Activite.Travailler"] },
 	{ "Name": "Infirmary", "Capacity": 6, "Equipment": [], "Activities": ["Activite.Soigner"] },
 	{ "Name": "School", "Capacity": 30, "Equipment": [], "Activities": ["Activite.Apprendre"] },
-	{ "Name": "Stable", "Capacity": 8, "Equipment": [], "Activities": ["Activite.Travailler"] }
+	{ "Name": "Stable", "Capacity": 8, "Equipment": [], "Activities": ["Activite.Travailler"] },
+	{ "Name": "LordBarn", "Capacity": 6, "Equipment": [], "Activities": ["Activite.Garde"] },
+	{ "Name": "LordCart", "Capacity": 2, "Equipment": [], "Activities": [] }
 ]

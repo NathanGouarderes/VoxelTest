@@ -91,7 +91,7 @@ bool FSimFarmTwentyYearsTest::RunTest(const FString& Parameters)
 	FSimWorld World;
 	FarmTestMakeWorld(World, 4, 40, /*bMild*/ false);             // la vraie meteo simulee, accidents compris
 	const int32 Start = FarmTestAlive(World);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	if (!FarmTestRun(*this, World, 20 * SimCalendar::DaysPerYear, 10)) { return false; }
 
 	const int32 End = FarmTestAlive(World);
@@ -108,7 +108,7 @@ bool FSimFarmTwentyYearsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("La ville est toujours la"), End >= Start * 3 / 4);
 	TestTrue(TEXT("La faim reste l'exception : moins d'un habitant sur cinq en vingt ans"), HungerDeaths < Start / 5);
 	TestTrue(TEXT("Il y a eu de vrais accidents"), Accidents >= 5);
-	TestEqual(TEXT("Argent total inchange"), TotalMoney(World), Money);
+	TestEqual(TEXT("Argent total inchange"), MoneyWithoutMint(World), Money);
 
 	// La jachere et le fumier tiennent la terre : elle n'est ni morte ni neuve.
 	int64 Soil = 0;
@@ -331,7 +331,7 @@ bool FSimFarmHouseholdsTest::RunTest(const FString& Parameters)
 {
 	FSimWorld World;
 	FarmTestMakeWorld(World, 7, 60, true);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 
 	// Tout un village sans maison vide : on vide la derniere en envoyant ses habitants chez un voisin.
 	const FLocationId Host = World.Parcels[0].Home;
@@ -358,7 +358,7 @@ bool FSimFarmHouseholdsTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Ils etaient %d dans la maison %u ; le couple vit en %u"), Crowd, Host.Value, Man->State.Home.Value));
 	TestTrue(TEXT("Le couple a pris une ferme vide"), Man->State.Home != Host && Man->State.Home == Woman->State.Home);
 	TestTrue(TEXT("Avec sa part du grenier"), CountHomeFood(World, *FindLocation(World, Man->State.Home)).TotalFreeKg > 0);
-	TestEqual(TEXT("Argent inchange"), TotalMoney(World), Money);
+	TestEqual(TEXT("Argent inchange"), MoneyWithoutMint(World), Money);
 
 	// Plus personne ne vit dans une maison sans terre ni metier s'il a un proche qui a de quoi.
 	CountMouths(World);

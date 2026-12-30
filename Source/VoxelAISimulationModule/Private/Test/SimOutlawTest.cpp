@@ -74,7 +74,7 @@ bool FSimBanishTest::RunTest(const FString&)
 		FSimWorld World;
 		OutTestWorld(World, Seed);
 		AdvanceSimTo(World, World.Now + 3 * SimTime::Day);
-		const int64 Money = TotalMoney(World);
+		const int64 Money = MoneyWithoutMint(World);
 		const TArray<FNpcId> P = OutTestAdults(World, 10);
 		for (const FNpcId Id : P) { TestTrue(TEXT("banni"), BanishNpc(World, Id, false)); TestFalse(TEXT("une seule fois"), BanishNpc(World, Id, false)); }
 		OutTestCoherent(*this, World, TEXT("juste apres"));
@@ -88,7 +88,7 @@ bool FSimBanishTest::RunTest(const FString&)
 			TestTrue(TEXT("le camp est entre 300 et 1500 m"), D2 >= 300 * 300 && D2 <= 1500 * 1500);
 		}
 		for (int32 m = 0; m < 6; ++m) { AdvanceSimTo(World, World.Now + 30 * SimTime::Day); OutTestCoherent(*this, World, TEXT("chaque mois")); }
-		TestEqual(TEXT("l'argent, avec celui des absents, ne bouge pas"), TotalMoney(World), Money);
+		TestEqual(TEXT("l'argent, avec celui des absents, ne bouge pas"), MoneyWithoutMint(World), Money);
 		for (const FNpcId Id : P) { ++All; Alive += World.FindNpc(Id)->State.bAlive ? 1 : 0; }
 		Sum.Stayed += World.OutlawStats.Stayed;
 		Sum.Left += World.OutlawStats.Left;
@@ -176,7 +176,7 @@ bool FSimPlayerLawTest::RunTest(const FString&)
 	OutTestWorld(World, 1130);
 	AdvanceSimTo(World, World.Now + 2 * SimTime::Day);
 	const int32 Today = (int32)(World.Now / SimTime::Day);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	const TArray<FNpcId> P = OutTestAdults(World, 12);
 	if (!TestTrue(TEXT("douze adultes"), P.Num() == 12)) { return false; }
 
@@ -208,7 +208,7 @@ bool FSimPlayerLawTest::RunTest(const FString&)
 	Hall->Money -= Fine;
 	World.FindNpc(A)->State.Money += Fine;
 	TestTrue(TEXT("il paie et rentre dans le droit"), PlayerAnswers(World, A, EPlayerAnswer::Pay) && FindPlayerLaw(World, A) == nullptr);
-	TestEqual(TEXT("argent constant"), TotalMoney(World), Money);
+	TestEqual(TEXT("argent constant"), MoneyWithoutMint(World), Money);
 
 	// 2) Le cachot : servi, il est quitte ; quitte avant, hors-la-loi.
 	SummonPlayer(World, A, *FindCase(World, First));
@@ -249,13 +249,13 @@ bool FSimPlayerTheftTest::RunTest(const FString&)
 	OutTestWorld(World, 1140);
 	AdvanceSimTo(World, World.Now + 2 * SimTime::Day + 5 * 3600);
 	const FNpcId Player = OutTestPlayer(World, 1);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	int32 Taken = 0, Given = 0, Houses = 0;
 	TArray<FLocationId> Homes;
 	for (const FSimLocation& L : World.Locations) { if (L.Kind == ELocationKind::House && L.Mouths > 0 && Homes.Num() < 20) { Homes.Add(L.Id); } }
 	for (const FLocationId H : Homes) { const int32 Got = PlayerTakes(World, Player, H); Taken += Got; Houses += Got > 0 ? 1 : 0; }
 	OutTestCoherent(*this, World, TEXT("le sac plein"));
-	TestEqual(TEXT("argent constant"), TotalMoney(World), Money);
+	TestEqual(TEXT("argent constant"), MoneyWithoutMint(World), Money);
 	TestTrue(TEXT("il a pris, et la verite le note"), Taken > 0 && FCrimeTruth::Rows(World).ContainsByPredicate([Player](const FSimCrime& C) { return C.Author == Player; }));
 	for (const FLocationId H : Homes) { Given += PlayerReturns(World, Player, H); }
 	TestEqual(TEXT("tout est rendu"), Given, Taken);

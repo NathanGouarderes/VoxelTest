@@ -56,6 +56,11 @@ enum class EFactType : uint8
 	DearSeller = 36,          // Object : celui qui a paye trop cher
 	SeeksWork = 37,           // Object : 0
 	SeeksHands = 38,          // Object : 0
+	// Phase 10C.
+	LordGave = 39,            // Object : 0. Subject : le seigneur
+	LordRefused = 40,         // Object : 0
+	TaxCheat = 41,            // Object : 0
+	Rioted = 42,              // Object : 0. Subject : le meneur
 	Count
 };
 

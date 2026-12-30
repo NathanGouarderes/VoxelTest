@@ -77,12 +77,12 @@ bool FDeaWageTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	DeaWorld(World, 6101, 100, [](FSimWorldConfig& C) { C.Hire.MinAge = 5; });
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	FString Error;
 	for (int32 Week = 0; Week < 104; ++Week)
 	{
 		AdvanceSimTo(World, World.Now + 7 * SimTime::Day);
-		if (!CheckSimInvariants(World, Error) || TotalMoney(World) != Money) { AddError(FString::Printf(TEXT("Semaine %d : %s"), Week, *Error)); return false; }
+		if (!CheckSimInvariants(World, Error) || MoneyWithoutMint(World) != Money) { AddError(FString::Printf(TEXT("Semaine %d : %s"), Week, *Error)); return false; }
 	}
 	AddInfo(DescribeHires(World));
 	const FHireStats& S = World.HireStats;
@@ -112,7 +112,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeaFraudTest, "VoxelSim.Trade.FraudFoundLater"
 bool FDeaFraudTest::RunTest(const FString&)
 {
 	FSimWorld World;
-	DeaWorld(World, 6201, 60, [](FSimWorldConfig& C) { C.Market.Fraud.Honest = -100000; C.Market.Fraud.SeePerMille = -100000; C.Market.Fraud.SeeUser = 0; C.Market.Fraud.LaterPerMille = 1000; });
+	DeaWorld(World, 6201, 60, [](FSimWorldConfig& C) { C.Market.Fraud.Honest = -100000; C.Market.Fraud.GainMax = 1000000; C.Market.Fraud.GainWeight = 1000000; C.Market.Fraud.SeePerMille = -100000; C.Market.Fraud.SeeUser = 0; C.Market.Fraud.LaterPerMille = 1000; });   // tenter tout le monde : l'essai porte sur la suite
 	const FGoodIndex Wool = World.Eco.Wool, Scythe = World.Catalog->FindGood(TEXT("Faux"));
 	const TArray<FNpcId> P = DeaHeads(World, 40);
 	FNpcId Buyer, Cheat, Other, Smith;
@@ -174,7 +174,7 @@ bool FDeaOrderTest::RunTest(const FString&)
 	DeaWorld(World, 6301);
 	AdvanceSimTo(World, World.Now + 60 * SimTime::Day);
 	World.Orders.Reset();
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	// Un artisan qui fait des chaussures, et n'en a plus.
 	int32 Seller = INDEX_NONE;
 	for (int32 i = 0; i < World.Sellers.Num(); ++i)
@@ -227,7 +227,7 @@ bool FDeaOrderTest::RunTest(const FString&)
 	KillNpc(World, World.Orders[0].Maker, EChronicleType::Death);
 	OrderVillageDay(World);
 	TestEqual(TEXT("effacee avec lui"), World.Orders.Num(), 0);
-	TestEqual(TEXT("argent constant"), TotalMoney(World), Money);
+	TestEqual(TEXT("argent constant"), MoneyWithoutMint(World), Money);
 	return true;
 }
 

@@ -481,7 +481,7 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	for (FNpcRecord& Record : World.Population)
 	{
 		// Phase 9C : on n'embauche ni un banni, ni un absent.
-		if (!Record.State.bAlive || !Record.State.bPresent || Record.State.Job.IsValid() || Record.Identity.Kind != ENpcKind::Npc || FindOutlaw(World, Record.Identity.Id))
+		if (!Record.State.bAlive || !Record.State.bPresent || Record.State.Job.IsValid() || Record.Identity.Kind != ENpcKind::Npc || FindOutlaw(World, Record.Identity.Id) || IsNoble(World, Record))
 		{
 			continue;
 		}

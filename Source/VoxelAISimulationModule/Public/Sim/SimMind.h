@@ -36,6 +36,7 @@ enum class EActivityOption : uint8
 	Steal,                                      // phase 9 : seulement avec un motif (SimTheft.h)
 	Trade,                                      // phase 10B : aller au marche
 	HireWait, Serve,                            // phase 10B : chercher une journee, servir
+	School,                                     // phase 10C
 	Count
 };
 

@@ -238,7 +238,7 @@ bool FSimHeldTest::RunTest(const FString&)
 	AdvanceSimTo(World, World.Now + 2 * SimTime::Day);
 	const TArray<FNpcId> P = JstTestAdults(World, 1);
 	if (!TestTrue(TEXT("un adulte"), P.Num() == 1)) { return false; }
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	FSimSentence S;
 	S.Npc = P[0];
 	S.SinceDay = (int32)(World.Now / SimTime::Day);
@@ -259,7 +259,7 @@ bool FSimHeldTest::RunTest(const FString&)
 	TestTrue(TEXT("il vit"), World.FindNpc(P[0])->State.bAlive);
 	TestTrue(TEXT("il reste enferme"), Held > 300 && Outside == 0);
 	TestTrue(TEXT("on lui porte a manger"), Hungry <= 2);
-	TestEqual(TEXT("l'argent ne bouge pas"), TotalMoney(World), Money);
+	TestEqual(TEXT("l'argent ne bouge pas"), MoneyWithoutMint(World), Money);
 	AdvanceSimTo(World, World.Now + 6 * SimTime::Day);
 	TestTrue(TEXT("il sort"), FindHeld(World, P[0]) == nullptr && World.FindNpc(P[0])->State.Activity.Type != ENpcActivity::Held);
 	return true;

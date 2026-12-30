@@ -636,7 +636,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 			SimStock::Produce(World, *Mine, World.Eco.Crop[(int32)S.Crop], Wage);   // sa part, qu'il bat lui-meme le soir
 			// La gerbe du seigneur : le champart part a sa grange (la halle) le jour meme. Ses gens viennent la prendre au champ.
 			const int32 Rent = (Cut - Wage) * World.Tenure.RentPerMille / FarmOne;
-			if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall)) { SimStock::Produce(World, *Hall, World.Eco.Crop[(int32)S.Crop], Rent); }
+			LordRent(World, World.Eco.Crop[(int32)S.Crop], Rent);     // phase 10C : elle attend au champ qu'on la porte
 			Stats.RentKg += Rent;
 			if (S.SheafKg > 0 && S.SheafCrop != S.Crop) { S.SheafKg = 0; }          // de vieilles gerbes d'un autre grain : les souris les ont eues
 			S.SheafCrop = S.Crop;
@@ -791,7 +791,7 @@ void ExecuteVillageDay(FSimWorld& World)
 			if (MarketOn(World))
 			{
 				for (int32 c = 1; c < (int32)ECrop::Count; ++c) { All += SimStock::Count(L, World.Eco.Crop[c]); }
-				const bool bHall = L.Id == World.Eco.Hall;
+				const bool bHall = IsDomainPlace(World, L.Id);
 				Old = FMath::Max<int64>(0, All - (int64)(bHall ? World.MouthsTotal : L.Mouths) * World.Economy.FoodGramsPerDay * (bHall ? World.Market.OldGrainHallDays : DaysToNewGrain(World.Farm, World.Now) + World.Market.OldGrainDays) / 1000);
 			}
 			for (int32 c = 1; c < (int32)ECrop::Count; ++c)
@@ -802,6 +802,7 @@ void ExecuteVillageDay(FSimWorld& World)
 			}
 		}
 	}
+	LordVillageDay(World);                                     // phase 10C : le champart rentre, il vend, il decide
 	ExecuteTownDues(World);
 	if (Date.DayOfMonth == 1) { JoinKin(World); }
 	ServicesVillageDay(World);                                 // phase 8 : demandes d'aide, dons de nourriture
@@ -818,6 +819,9 @@ void ExecuteVillageDay(FSimWorld& World)
 	HireVillageDay(World);                                     // phase 10B : la paie d'hier, les bras d'aujourd'hui
 	MarketVillageDay(World);                                   // phase 10B : ce que chacun a a vendre, et a quel prix
 	DebtVillageDay(World, Date);                               // phase 10B : rendre, demander, juger
+	CrisisVillageDay(World, Date);                             // phase 10C : la peur, l'impot, l'emeute, les departs
+	MintVillageDay(World, Date);                               // phase 10C : la monnaie, les tresors
+	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
 	TradeVillageDay(World, Date);                              // phase 10A : metiers, ateliers, projets

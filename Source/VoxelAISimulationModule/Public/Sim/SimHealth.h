@@ -122,6 +122,8 @@ VOXELAISIMULATIONMODULE_API void  HealthVillageDay(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void  HealthOnDailyLifeEnabled(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void  ExecuteIllnessEnd(FSimWorld& World, FNpcId Id);
 VOXELAISIMULATIONMODULE_API void  HealthOnDeath(FSimWorld& World, FNpcId Id);
+/** Il quitte le village : sa maladie part avec lui, il garde ses defenses s'il revient. */
+VOXELAISIMULATIONMODULE_API void  HealthOnLeave(FSimWorld& World, FNpcId Id);
 
 VOXELAISIMULATIONMODULE_API void  AddHealthOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOptions& Options);
 /** Il part soigner : la veille du jour est prise, un autre n'ira pas pour rien. */

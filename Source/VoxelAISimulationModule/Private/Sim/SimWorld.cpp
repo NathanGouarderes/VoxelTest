@@ -42,6 +42,7 @@ namespace
 		SimWorldOutlaw = 16,                                  // + hors-la-loi, argent parti
 		SimWorldCraft = 17,                                   // + ce qui s'use dans les maisons
 		SimWorldMarket = 18,                                  // + dettes
+		SimWorldLord = 19,                                    // + le seigneur, la crise, le pays
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -161,6 +162,7 @@ namespace
 		// Spouse INCHANGE : c'est l'historique. Ses evenements futurs s'annuleront tout seuls.
 		R = nullptr;
 		LeaveDailyLife(W, DeadId);                                // libere sa place a la forge, efface son activite
+		HoardOnDeath(W, DeadId);                                  // phase 10C : l'argent qu'il avait enterre
 	}
 
 	// Ce que les autres en apprennent. Appelee par KillNpc (mort connue) ou RevealDeath, une seule fois par mort.
@@ -398,18 +400,28 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Trade = Config.Trade;
 	World.Market = Config.Market;
 	World.Hire = Config.Hire;
+	World.Lord = Config.Lord;
+	World.CrisisRules = Config.Crisis;
+	World.MintRules = Config.Mint;
+	World.School = Config.School;
+	World.Countries = Config.Countries;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
 	World.SoilWaterTenthMm = ReplaySoilWater(World);
 
 	GenerateTown(Params, NumHouseholds, World.Population);
-	World.NextBirthHousehold = NumHouseholds;                      // les naissances commencent apres les foyers generes
+	// Phase 10C : un foyer de plus, tire comme les autres. Il est le DERNIER : aucun Id existant ne bouge.
+	const int32 FirstNoble = World.Population.Num();
+	const bool bNoble = World.Lord.bEnabled && World.Market.bEnabled && World.Market.bStalls && World.Craft.bEnabled && World.Catalog.IsValid() && NumHouseholds > 0 && NumHouseholds < NpcIdLayout::MaxHouseholds;
+	if (bNoble) { GenerateHousehold(Params, NumHouseholds, World.Population); }
+	World.NextBirthHousehold = NumHouseholds + (bNoble ? 1 : 0);   // les naissances commencent apres les foyers generes
 	World.NextBirthMember = 0;
 	RebuildIndex(World);
 
 	// Lieux, liens derives, metiers : avant la programmation (qui n'en depend pas, mais l'ordre reste lisible).
 	BuildPlaces(World);
+	for (int32 i = FirstNoble; i < World.Population.Num() && !World.Domain.Home.IsValid(); ++i) { World.Domain.Home = World.Population[i].State.Home; }   // avant les metiers : un noble n'en prend pas
 	RebuildSocialIndex(World);
 	{
 		FSimRandom JobRng(SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::JobAssignment), 0));
@@ -418,6 +430,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	RebuildLandDerived(World);
 	AssignParcels(World);                                          // apres les metiers : seuls les foyers de paysans ont un champ
 	EnsureCemetery(World);                                         // phase 7 : APRES les champs, sur une cellule libre ; les parcelles ne changent pas
+	EnsureLord(World, World.Domain.Home);
+	ApplyCountry(World);
 
 	// Economie (si un catalogue est fourni) : indices resolus, puis stocks de depart et compteurs.
 	RebuildDailyLifeDerived(World);
@@ -466,6 +480,61 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	// Le premier menage : au 1er janvier suivant. Programme EN DERNIER : les Seq des evenements
 	// initiaux ne changent pas.
 	ScheduleEvent(World, SimNextNewYear(World.Now), ESimEventType::Housekeeping, FNpcId());
+}
+
+bool FamilyArrives(FSimWorld& W, FLocationId HomeId, int32& OutPeople)
+{
+	OutPeople = 0;
+	// Deux numeros de foyer : le leur, et un neuf pour les prochaines naissances. Les joueurs descendent par le haut : ne jamais les croiser.
+	if (W.NextBirthHousehold + 3 >= W.NextPlayerHousehold || !FindLocation(W, HomeId))
+	{
+		UE_LOG(LogSimWorld, Warning, TEXT("Ville %u : plus de numeros, personne ne s'installe"), W.Params.TownId);
+		return false;
+	}
+	const uint32 Household = W.NextBirthHousehold + 1;
+	W.NextBirthHousehold = Household + 1;
+	W.NextBirthMember = 0;
+	FPopulationGenParams P = W.Params;
+	P.Now = W.Now;                                                 // une famille d'aujourd'hui, pas de l'an un
+	const int32 First = W.Population.Num();
+	GenerateHousehold(P, Household, W.Population);
+	const int32 End = W.Population.Num();
+	for (int32 i = First; i < End; ++i)
+	{
+		FNpcRecord& R = W.Population[i];
+		W.IndexById.Add(R.Identity.Id.Value, i);
+		if (R.State.bAlive) { R.State.Home = HomeId; R.State.CurrentLocation = HomeId; ++OutPeople; }
+	}
+	RebuildSocialIndex(W);
+	RebuildEmotionDerived(W);
+	TMap<uint32, int32> Born;                                      // recherche seulement
+	for (int32 i = First; i < End; ++i) { if (W.Population[i].Identity.Mother.IsValid()) { ++Born.FindOrAdd(W.Population[i].Identity.Mother.Value); } }
+	for (int32 i = First; i < End; ++i)
+	{
+		CoupleNoteBorn(W, i);
+		const FNpcRecord& R = W.Population[i];                     // aucun Add dans cette boucle
+		if (!R.State.bAlive) { continue; }
+		FSimRandom Rng = InitStream(W, R.Identity.Id);
+		ScheduleDeath(W, R);
+		if (!HasLivingSpouse(W, R)) { ScheduleFirstMarriageAttempt(W, R, Rng); }
+		else if (R.Identity.Sex == ENpcSex::Female) { ScheduleCoupleBirths(W, *W.FindNpc(R.State.Spouse), R, W.Now, Born.FindRef(R.Identity.Id.Value), Rng); }
+	}
+	CountMouths(W);
+	// Leur bourse vient de l'argent parti avec d'autres : rien n'est cree.
+	if (FSimLocation* Home = SimStock::Find(W, HomeId))
+	{
+		const int64 Purse = FMath::Clamp<int64>((int64)W.Economy.StartPursePerMouth * OutPeople * W.MarketLevel / 1000, 0, FMath::Max<int64>(0, W.MoneyAway));
+		W.MoneyAway -= Purse;
+		Home->Money += Purse;
+	}
+	for (int32 i = First; W.bDailyLifeEnabled && i < End; ++i)
+	{
+		const FNpcId Id = W.Population[i].Identity.Id;
+		if (!IsSimulatedNpc(W.Population[i])) { continue; }
+		FSimRandom Rng(SimSeed::Combine(SimSeed::Combine(W.WorldSeed, (uint64)ESeedDomain::DailyLifeStart), Id.Value));
+		StartNextActivity(W, Id, Rng);
+	}
+	return OutPeople > 0;
 }
 
 void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rng)
@@ -952,6 +1021,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	if (Version >= SimWorldMarket) { SerializeMarketBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.Debts.Empty(); World.Pledges.Empty(); World.Sellers.Empty(); World.Stalls.Empty(); World.Hires.Empty(); World.Orders.Empty(); World.Faults.Empty(); World.Bought.Empty(); World.Seekers.Empty(); World.Wanted.Empty(); World.Going.Empty(); World.MarketLevel = 1000; }
 
+	// --- Version 19 : la phase 10C. ---
+	if (Version >= SimWorldLord) { Ar << World.Domain; SerializeCrisisBlock(Ar, World); SerializeCountryBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.Domain = FSimLord(); World.Worry.Empty(); World.Withhold.Empty(); World.Crisis = FSimCrisis(); World.Country = FName(); World.Mint = FSimMint(); World.Hoards.Empty(); World.Pupils.Empty(); World.bSchoolSeeded = false; }
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -982,6 +1055,8 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 			if (TradeOn(World)) { AddMissingWorkplaces(World); SeedTrades(World); }
 		}
 		if (Version < SimWorldMarket && World.bStocksSeeded) { AdoptNegativePurses(World); }   // une bourse negative devient un contrat
+		if (Version < SimWorldLord) { EnsureLord(World, FLocationId()); }   // personne au donjon : le village se choisit un seigneur
+		ApplyCountry(World);                                       // les regles du pays ne sont pas sauvees : son nom, si
 		if (World.Emotion.bEnabled && !World.Cemetery.IsValid()) { EnsureCemetery(World); }   // ancienne sauvegarde : le village se donne un cimetiere
 		if (Version < SimWorldFarm)
 		{

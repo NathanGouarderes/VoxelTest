@@ -1,6 +1,6 @@
 # Phase 10 — journal
 
-État : **10A et 10B faites ; 10C, 10D et 10E à faire**.
+État : **10A à 10C faites ; 10D et 10E à faire**.
 
 ## 10A : biens, métiers, qualité, bêtes, besoins
 
@@ -56,4 +56,45 @@ Le village a trop de grain et aucun client au dehors : à remesurer avec les exp
 - règle ajoutée : le grain de plus d'un an pourrit plus vite.
 
 **Limites** : les apprentis ne sont pas embauchés, les soldats viennent en 10C, la qualité demandée dans une commande ne change rien, la part de grain des aides à la moisson reste à part.
+
+## 10C : seigneur, impôts, disette, monnaie, école
+
+**Fait** : seigneur avec une caisse, quatre décisions par semaine et des chantiers ; péages du marché, du moulin et du four, impôt par tête, fraude et contrôle ; inquiétude, rumeur de disette plafonnée, greniers fermés, familles qui partent et qui arrivent, émeutes ;
+frappe, usure et trésors enterrés ; école selon le pays, lettres, maître qui peut mentir. Sauvegarde version 19. Interrupteur : `-nolord`. Commande `VoxelAI.Shortage`.
+
+**Vérifié** : 174 essais. 172 au premier passage de cette version ; les deux autres étaient de mauvais essais, corrigés, puis relancés avec tous ceux de `Trade` et `Talk` : ils passent. La suite entière n'a pas été relancée après, seuls ces deux fichiers d'essai ayant changé.
+- `FraudFoundLater` : le tricheur tiré au sort avait trop peur d'être puni et ne trichait plus. L'essai lui donne maintenant une raison de tricher ;
+- `SecretHolds` : l'ami révélait la liaison en se trompant de nom. Le conjoint n'avait pas de raison d'être jaloux. L'essai vérifie maintenant de qui l'on parle.
+
+**Soixante ans, vingt villages**
+- population entre 1,30 et 1,71 fois le départ : 20 sur 20 dans la cible ; 2 morts de faim en tout, dans un seul village ;
+- ensemble des prix : −13 à +12 % entre le début et la fin (limite : 15) ;
+- 28 à 36 % de foyers endettés ; le dixième le plus riche a 29 à 43 % de l'argent des foyers ; le seigneur 14 à 28 % de tout l'argent ; jamais plus de 20 mois sans meunier ou forgeron ;
+- 18 émeutes, soit 1,5 par siècle et par village. **Deux villages dépassent la cible de 3 par siècle** : 7 et 4 émeutes en soixante ans. Cause trouvée pour le premier : une sécheresse (168 t perdues), puis trois années de gel (139, 123 et 66 t). Les greniers tombent de 65 à 9 t et le seigneur refuse d'ouvrir le sien. Pour le second : une gelée de 144 t, blé à 2,2 fois son prix ordinaire, même refus ;
+- la frappe vaut 1,7 à 2,4 fois ce qui se perd : la population grandit. L'argent moins la frappe plus la perte reste constant, c'est vérifié par les essais.
+
+**Écarts qui restent**
+- **un métier vital a manqué plus d'un an** dans un village (20 mois ; limite : 12) ;
+- **le blé vaut encore trop peu** : 0,40 à 0,83 fois son prix normal au milieu des soixante ans, contre 0,37 à 0,68 en 10B, et il baisse de 21 à 65 %. La 10D ouvre l'exportation.
+
+**Temps de calcul** : +9,3 % par rapport à la phase 9 (30,10 s contre 27,54 s pour 2000 jours, médianes de six paires alternées ; limite pour A à D : +15 %)
+
+**Les vols, trop nombreux au départ.** Un village en a compté 4 605 en vingt ans, dont 98 % surpris : voler ne coûtait presque rien. Un voleur a maintenant plus peur des dormeurs, et un voleur surpris se tient tranquille trois mois. On est entre 237 et 561 tentatives sur vingt ans.
+La cupidité domine la faim dans sept villages sur neuf, ce que l'utilisateur accepte.
+
+**Défauts trouvés et corrigés**
+- voleurs et incendies ne voyaient pas les dormeurs. **`-nocraft`, `-nomarket` et `-nolord` ne redonnent donc plus au chiffre près les anciennes références** ; l'identité avait été vérifiée neuf fois sur neuf juste avant cette correction ;
+- la récolte en cours n'était pas sauvée dans un ordre stable : deux parties identiques divergeaient après un chargement ;
+- un malade qui quittait le village emportait ses blessures sans qu'elles soient comptées ;
+- **jeu empaqueté** : `Content/SimCatalog` n'était pas mis dans le paquet, les villages n'auraient rien produit. Corrigé dans `Config/DefaultGame.ini`. Je n'ai pas fabriqué de paquet pour le vérifier.
+
+**Écarts avec le document**
+- le loyer attend dans une seule charrette commune ; la garnison est celle des gardes existants, sans ordres ; la taille mensuelle est gardée ;
+- une émeute n'a ni combat, ni gardes, ni option « grain acheté » ; celui qui garde son grain n'y perd que l'estime des autres ;
+- pas de mouture cachée ; le pain cuit chez soi ne paie pas le four ;
+- les arrivants n'ont pas de souvenirs ; seules les familles sans terre partent, au hasard, quand l'inquiétude est forte ;
+- les lettres ne détectent pas encore un texte trompeur, et savoir lire n'est exigé par aucun métier ; l'État envoie un maître où l'école est obligatoire ;
+- des chantiers du seigneur ont été ajoutés pour que l'argent ressorte de sa caisse.
+
+**Un défaut de texte connu** : « 262212, le maître, dit à sa classe que 262212 a épousé ». Il parle de lui-même, et le nom du conjoint manque.
 

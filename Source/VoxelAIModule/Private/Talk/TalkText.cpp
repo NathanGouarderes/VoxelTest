@@ -240,6 +240,30 @@ namespace
 				{ TEXT("{S} aurait vendu bien trop cher à {O}, à ce qu'il paraît."), TEXT("They say {S} sold far too dear to {O}.") },
 				{ TEXT("J'ai vendu cher à {O}, c'est vrai."), TEXT("I sold dear to {O}, it is true.") },
 				{ TEXT("On raconte que tu as vendu bien trop cher à {O}."), TEXT("They say you sold far too dear to {O}.") } });
+			Add(EFactType::LordGave, {
+				{ TEXT("{S} a nourri les pauvres, je l'ai vu de mes yeux."), TEXT("{S} fed the poor, I saw it myself.") },
+				{ TEXT("{S} a nourri les pauvres, on me l'a dit."), TEXT("{S} fed the poor, or so I was told.") },
+				{ TEXT("{S} aurait nourri les pauvres, à ce qu'il paraît."), TEXT("They say {S} fed the poor.") },
+				{ TEXT("J'ai ouvert ma grange aux pauvres."), TEXT("I opened my barn to the poor.") },
+				{ TEXT("On raconte que tu as nourri les pauvres."), TEXT("They say you fed the poor.") } });
+			Add(EFactType::LordRefused, {
+				{ TEXT("{S} a refusé du pain aux pauvres, je l'ai vu de mes yeux."), TEXT("{S} refused bread to the poor, I saw it myself.") },
+				{ TEXT("{S} a refusé du pain aux pauvres, on me l'a dit."), TEXT("{S} refused bread to the poor, or so I was told.") },
+				{ TEXT("{S} aurait refusé du pain aux pauvres, à ce qu'il paraît."), TEXT("They say {S} refused bread to the poor.") },
+				{ TEXT("Ma grange n'est pas sans fond. J'ai dû refuser."), TEXT("My barn is not bottomless. I had to refuse.") },
+				{ TEXT("On raconte que tu as refusé du pain aux pauvres."), TEXT("They say you refused bread to the poor.") } });
+			Add(EFactType::TaxCheat, {
+				{ TEXT("{S} a triché sur l'impôt, je l'ai vu de mes yeux."), TEXT("{S} cheated on the tax, I saw it myself.") },
+				{ TEXT("{S} a triché sur l'impôt, on me l'a dit."), TEXT("{S} cheated on the tax, or so I was told.") },
+				{ TEXT("{S} aurait triché sur l'impôt, à ce qu'il paraît."), TEXT("They say {S} cheated on the tax.") },
+				{ TEXT("L'impôt est trop lourd. J'ai caché une vache."), TEXT("The tax is too heavy. I hid a cow.") },
+				{ TEXT("On raconte que tu as triché sur l'impôt."), TEXT("They say you cheated on the tax.") } });
+			Add(EFactType::Rioted, {
+				{ TEXT("{S} a mené l'émeute du grain, je l'ai vu de mes yeux."), TEXT("{S} led the grain riot, I saw it myself.") },
+				{ TEXT("{S} a mené l'émeute du grain, on me l'a dit."), TEXT("{S} led the grain riot, or so I was told.") },
+				{ TEXT("{S} aurait mené l'émeute du grain, à ce qu'il paraît."), TEXT("They say {S} led the grain riot.") },
+				{ TEXT("Nous avions faim. Je suis passé devant."), TEXT("We were hungry. I went first.") },
+				{ TEXT("On raconte que tu as mené l'émeute du grain."), TEXT("They say you led the grain riot.") } });
 			Add(EFactType::SeeksWork, {
 				{ TEXT("{S} cherche du travail, je l'ai vu de mes yeux."), TEXT("{S} is looking for work, I saw it myself.") },
 				{ TEXT("{S} cherche du travail, on me l'a dit."), TEXT("{S} is looking for work, or so I was told.") },

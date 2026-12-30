@@ -154,9 +154,9 @@ bool FSimTenureCharacterTest::RunTest(const FString& Parameters)
 		TopExposed[k] = Options[0].ExposedPerMille;
 		for (int32 o = 0; o < Options.Num() && o < 4; ++o) { AddInfo(FString::Printf(TEXT("%s : %s"), k == 0 ? TEXT("hardi") : TEXT("prudent"), *FormatLandOption(Options[o]))); }
 
-		const int64 Money = TotalMoney(World);
+		const int64 Money = MoneyWithoutMint(World);
 		ReconsiderLand(World, ELandTrigger::Landless);
-		TestEqual(TEXT("L'argent ne se cree pas en partageant la terre"), TotalMoney(World), Money);
+		TestEqual(TEXT("L'argent ne se cree pas en partageant la terre"), MoneyWithoutMint(World), Money);
 		const FSimParcel* P = FindParcel(World, Home);
 		if (!TestNotNull(TEXT("Le foyer a une terre"), P)) { return false; }
 		Exposed[k] = TenureTestExposed(World, *P);
@@ -199,7 +199,7 @@ bool FSimTenureNoOverlapTest::RunTest(const FString& Parameters)
 
 	FSimWorld World;
 	TenureTestMakeWorld(World, 77, 80, Map, FTenureRules(), true);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	auto Check = [this, &World, &Pristine](const TCHAR* When)
 	{
 		FString Error;
@@ -237,7 +237,7 @@ bool FSimTenureNoOverlapTest::RunTest(const FString& Parameters)
 		}
 		Check(*SimCalendar::FormatDate(World.Now));
 	}
-	TestEqual(TEXT("Argent constant"), TotalMoney(World), Money);
+	TestEqual(TEXT("Argent constant"), MoneyWithoutMint(World), Money);
 	AddInfo(FString::Printf(TEXT("80 foyers : %d parcelles au depart, %d apres deux ans, %d friches"), AtStart, World.Parcels.Num(), World.WildPlots.Num()));
 	AddInfo(DescribeLandChoices(World));
 	AddInfo(DescribeLand(World));
@@ -272,11 +272,11 @@ bool FSimTenureDisputeTest::RunTest(const FString& Parameters)
 	}
 	for (const FIntPoint& O : Open) { MarkLandCells(World, O.X, O.Y, Block.X, Block.Y, ELandUse::Free); }
 
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	const int32 Opinions = World.Opinions.Num();
 	ReconsiderLand(World, ELandTrigger::Landless);
 	TestEqual(TEXT("Deux blocs, deux parcelles"), World.Parcels.Num(), 2);
-	TestEqual(TEXT("L'argent change de main sans se creer"), TotalMoney(World), Money);
+	TestEqual(TEXT("L'argent change de main sans se creer"), MoneyWithoutMint(World), Money);
 	const int32 Deals = TenureTestCount(World, EChronicleType::LandDeal);
 	const int32 Arbitrations = TenureTestCount(World, EChronicleType::LandArbitration);
 	AddInfo(FString::Printf(TEXT("%d accords, %d arbitrages ; %d rancunes"), Deals, Arbitrations, World.Opinions.Num() - Opinions));

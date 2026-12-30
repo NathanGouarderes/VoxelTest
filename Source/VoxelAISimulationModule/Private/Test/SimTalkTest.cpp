@@ -258,7 +258,7 @@ bool FSimTalkSecretTest::RunTest(const FString& Parameters)
 		// Il finit par le dire : on attend l'occasion, un an au plus.
 		const FSimTime Known = Teller.Now;
 		while (Teller.Now < Known + SimTime::Year && !FindFact(Teller, S3.Spouse, EFactType::Affair, S3.Cheater)) { AdvanceSimTo(Teller, Teller.Now + SimTime::Day); }
-		const FSimTalkRecord* Told = Teller.TalkLog.FindByPredicate([&S3](const FSimTalkRecord& L) { return L.To == S3.Spouse && L.Type == EFactType::Affair && L.Outcome == ETalkOutcome::Learned; });
+		const FSimTalkRecord* Told = Teller.TalkLog.FindByPredicate([&S3](const FSimTalkRecord& L) { return L.To == S3.Spouse && L.Type == EFactType::Affair && L.Outcome == ETalkOutcome::Learned && (L.HeardSubject == S3.Cheater || L.HeardObject == S3.Cheater.Value); });   // un nom deforme en route accuse un autre : il n'y a pas de quoi etre jaloux
 		if (Told)
 		{
 			TestTrue(TEXT("la source est cet ami"), Told->From == S3.Friend);

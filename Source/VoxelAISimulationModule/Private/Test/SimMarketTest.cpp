@@ -43,11 +43,11 @@ bool FMktNoNegativeTest::RunTest(const FString&)
 	FString Error;
 	FSimWorld World;
 	MktTestWorld(World, 5101);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	for (int32 Day = 0; Day < 400; ++Day)
 	{
 		AdvanceSimTo(World, World.Now + SimTime::Day);
-		if (!ValidateDebts(World, Error) || TotalMoney(World) != Money) { AddError(FString::Printf(TEXT("Jour %d : %s, argent %lld pour %lld"), Day, *Error, TotalMoney(World), Money)); return false; }
+		if (!ValidateDebts(World, Error) || MoneyWithoutMint(World) != Money) { AddError(FString::Printf(TEXT("Jour %d : %s, argent %lld pour %lld"), Day, *Error, MoneyWithoutMint(World), Money)); return false; }
 	}
 	AddInfo(DescribeDebts(World));
 
@@ -60,13 +60,13 @@ bool FMktNoNegativeTest::RunTest(const FString&)
 	for (const FNpcId Id : Poor) { PayMoney(MktTestHome(Old, Id), Hall, 9000 + MktTestHome(Old, Id).Money); }
 	FSimLocation& Rich = *SimStock::Find(Old, Old.FindNpc(MktTestHeads(Old, 1, true)[0])->State.Home);
 	PayMoney(Hall, Rich, FMath::Max<int64>(0, Hall.Money - 5000));   // la halle a deja depense cet argent
-	const int64 Before = TotalMoney(Old);
+	const int64 Before = MoneyWithoutMint(Old);
 	int64 Negative = 0;
 	for (const FSimLocation& L : Old.Locations) { Negative -= FMath::Min<int64>(0, L.Money); }
 	TestTrue(TEXT("l'ancien monde a des bourses negatives"), Negative >= 36000);
 	Old.Market.bEnabled = true;
 	AdoptNegativePurses(Old);
-	TestEqual(TEXT("pas un denier cree ni perdu"), TotalMoney(Old), Before);
+	TestEqual(TEXT("pas un denier cree ni perdu"), MoneyWithoutMint(Old), Before);
 	TestTrue(*FString::Printf(TEXT("tout est sain : %s"), *Error), ValidateDebts(Old, Error));
 	int64 Written = Old.DebtStats.Written;
 	bool bRich = false;
@@ -101,7 +101,7 @@ bool FMktDebtRulesTest::RunTest(const FString&)
 	const FHomeFood Before = CountHomeFood(World, Home);
 	int32 Tools = 0;
 	for (const FGoodIndex Tool : World.Eco.FarmTools) { Tools += SimStock::Count(Home, Tool) > 0 ? 1 : 0; }
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	const int64 Got = SeizeGoods(World, Home.Id, World.Eco.Hall, 100000000);
 	const FHomeFood After = CountHomeFood(World, Home);
 	TestTrue(TEXT("on a pris quelque chose"), Got > 0);
@@ -110,7 +110,7 @@ bool FMktDebtRulesTest::RunTest(const FString&)
 	int32 Left = 0;
 	for (const FGoodIndex Tool : World.Eco.FarmTools) { Left += SimStock::Count(Home, Tool) > 0 ? 1 : 0; }
 	TestEqual(TEXT("un outil de chaque reste"), Left, Tools);
-	TestEqual(TEXT("argent constant"), TotalMoney(World), Money);
+	TestEqual(TEXT("argent constant"), MoneyWithoutMint(World), Money);
 
 	// ChildNeverOwes, et trois dettes au plus.
 	for (const FNpcRecord& R : World.Population)
@@ -130,7 +130,7 @@ bool FMktDebtRulesTest::RunTest(const FString&)
 	AddDebt(World, Heads[5], Heads[0], 700, 700, EDebtUnit::Deniers, Due);
 	KillNpc(World, Heads[0], EChronicleType::Death);
 	for (const FSimDebt& D : World.Debts) { TestTrue(TEXT("plus rien a son nom"), D.Debtor != Heads[0] && D.Creditor != Heads[0]); }
-	TestEqual(TEXT("argent constant apres la mort"), TotalMoney(World), Money);
+	TestEqual(TEXT("argent constant apres la mort"), MoneyWithoutMint(World), Money);
 
 	// Le jour dit. Cinquante mondes : le meme debiteur, cinquante preteurs differents. Les quatre issues existent.
 	int64 Outcomes[(int32)EDebtOutcome::Count] = {};
@@ -146,9 +146,9 @@ bool FMktDebtRulesTest::RunTest(const FString&)
 			AddDebt(W, P[k], P[0], 6000, 5000, EDebtUnit::Deniers, (int32)(W.Now / SimTime::Day));
 			MergeOpinion(W, P[0], P[k], EOpinionReason::Quarrel, 30 * (k - 4), 90, SimTime::Year);
 		}
-		const int64 Total = TotalMoney(W);
+		const int64 Total = MoneyWithoutMint(W);
 		DebtVillageDay(W, SimCalendar::ToDate(W.Now));
-		TestEqual(TEXT("argent constant au jour dit"), TotalMoney(W), Total);
+		TestEqual(TEXT("argent constant au jour dit"), MoneyWithoutMint(W), Total);
 		for (int32 o = 0; o < (int32)EDebtOutcome::Count; ++o) { Outcomes[o] += W.DebtStats.Outcomes[o]; }
 	}
 	AddInfo(FString::Printf(TEXT("Au jour dit : rendues %lld, delais %lld, travail %lld, gage %lld, justice %lld, effacees %lld"), Outcomes[0], Outcomes[1], Outcomes[2], Outcomes[3], Outcomes[4], Outcomes[5]));
@@ -191,13 +191,13 @@ bool FMktYearTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	MktTestWorld(World, 5401);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	FString Error;
 	int32 MarketDays = 0;
 	for (int32 Day = 0; Day < 365; ++Day)
 	{
 		AdvanceSimTo(World, World.Now + SimTime::Day);
-		if (!CheckSimInvariants(World, Error) || TotalMoney(World) != Money) { AddError(FString::Printf(TEXT("Jour %d : %s"), Day, *Error)); return false; }
+		if (!CheckSimInvariants(World, Error) || MoneyWithoutMint(World) != Money) { AddError(FString::Printf(TEXT("Jour %d : %s"), Day, *Error)); return false; }
 	}
 	AddInfo(DescribeMarket(World));
 	TestTrue(TEXT("on vend"), World.MarketStats.AtMarket > 100);

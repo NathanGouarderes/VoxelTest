@@ -226,7 +226,7 @@ bool FSimTheftMovesTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	FgtTestWorld(World, 913);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	FString Error;
 	int32 Done = 0, Debts = 0;
 	for (int32 i = 0; i < World.Population.Num() && Done < 60; ++i)
@@ -247,7 +247,7 @@ bool FSimTheftMovesTest::RunTest(const FString&)
 		if (!CheckSimInvariants(World, Error)) { AddError(Error); return false; }
 	}
 	TestTrue(TEXT("des vols"), World.TheftStats.Done > 0 && Debts > 0);
-	TestEqual(TEXT("pas un denier cree ni perdu"), TotalMoney(World), Money);
+	TestEqual(TEXT("pas un denier cree ni perdu"), MoneyWithoutMint(World), Money);
 	AddInfo(DescribeTheft(World));
 
 	// Saccager, bruler : le compteur de chaque marchandise reste exact, et l'argent survit au feu.
@@ -259,7 +259,7 @@ bool FSimTheftMovesTest::RunTest(const FString&)
 	TestTrue(TEXT("le feu prend"), StartFire(World, House, true));
 	TestFalse(TEXT("une maison brulee ne brule pas deux fois"), StartFire(World, House, true));
 	TestEqual(TEXT("l'argent survit"), SimStock::Find(World, House)->Money, Purse);
-	TestTrue(TEXT("les betes sont comptees"), TotalMoney(World) == Money);
+	TestTrue(TEXT("les betes sont comptees"), MoneyWithoutMint(World) == Money);
 	AddInfo(DescribeFires(World));
 	if (const FSimBurntHouse* H = FindBurntHouse(World, House); TestNotNull(TEXT("maison inutilisable"), H))
 	{
@@ -297,6 +297,7 @@ bool FSimHungryStealTest::RunTest(const FString&)
 	FgtTestWorld(World, 914);
 	World.Economy.AlmsFromPerMille = MAX_int32;
 	World.Bond.bServices = false;
+	World.Lord.bEnabled = false;                                   // phase 10C : ni aumone du seigneur
 	const FLocationId HomeId = World.Parcels[0].Home;
 	FSimLocation& Home = *SimStock::Find(World, HomeId);
 	const FHomeFood Food = CountHomeFood(World, Home);

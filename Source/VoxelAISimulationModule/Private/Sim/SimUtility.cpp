@@ -305,6 +305,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	if (!IsBedridden(World, R.Identity.Id)) { AddTheftOptions(World, R, Food, Options); }
 	if (MarketOn(World) && !IsBedridden(World, R.Identity.Id)) { AddMarketOptions(World, R, Food, Options); }
 	if (HiresOn(World) && !IsBedridden(World, R.Identity.Id)) { AddHireOptions(World, R, Options); }
+	if (LordOn(World) && !IsBedridden(World, R.Identity.Id)) { AddSchoolOptions(World, R, Options); }
 
 	// --- Ne rien faire : le plancher ---
 	{
@@ -324,7 +325,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		{
 			return O.Option == EActivityOption::Craft || O.Option == EActivityOption::Field || O.Option == EActivityOption::Help
 				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry || O.Option == EActivityOption::Trade
-				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve;
+				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve || O.Option == EActivityOption::School;
 		});
 	}
 

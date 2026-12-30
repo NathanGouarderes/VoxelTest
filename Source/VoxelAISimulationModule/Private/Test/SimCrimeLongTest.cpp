@@ -26,7 +26,7 @@ bool FSimNothingLostTest::RunTest(const FString&)
 	EnableDailyLife(World);
 	World.Conflict.Plot.TavernBlowsPerMillion = 10000;
 	AdvanceSimTo(World, World.Now + SimTime::Day);
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	int32 Alive = 0;
 	for (int32 y = 0; y < 20; ++y)
 	{
@@ -38,7 +38,7 @@ bool FSimNothingLostTest::RunTest(const FString&)
 		FString Error;
 		const bool bOk = CheckSimInvariants(World, Error);
 		TestTrue(FString::Printf(TEXT("annee %d : registre exact %s"), y, *Error), bOk);
-		TestEqual(FString::Printf(TEXT("annee %d : argent constant"), y), TotalMoney(World), Money);
+		TestEqual(FString::Printf(TEXT("annee %d : argent constant"), y), MoneyWithoutMint(World), Money);
 	}
 	for (const FNpcRecord& R : World.Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
 	const FJusticeStats& J = World.JusticeStats;

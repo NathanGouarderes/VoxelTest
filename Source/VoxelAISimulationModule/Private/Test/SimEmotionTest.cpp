@@ -497,7 +497,7 @@ bool FSimEmotionLeaveTest::RunTest(const FString& Parameters)
 	});
 	if (!TestTrue(TEXT("quelqu'un qui a de la famille ailleurs"), X.IsValid())) { return false; }
 	const FLocationId Home0 = World.FindNpc(X)->State.Home;
-	const int64 Money = TotalMoney(World);
+	const int64 Money = MoneyWithoutMint(World);
 	World.Emotion.bAllowPermanentLeave = true;
 	// Premiere fuite : courte. Seconde : il part pour de bon (s'il n'est pas le dernier adulte d'une maison avec enfants).
 	TestTrue(TEXT("premiere fuite"), StartBreakdown(World, X, EBreakdownKind::RunAway));
@@ -506,7 +506,7 @@ bool FSimEmotionLeaveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("seconde fuite"), StartBreakdown(World, X, EBreakdownKind::RunAway));
 	const FLocationId NewHome = World.FindNpc(X)->State.Home;
 	TestTrue(TEXT("il habite chez les siens"), NewHome != Home0 && FindLocation(World, NewHome) && FindLocation(World, NewHome)->Kind == ELocationKind::House);
-	TestEqual(TEXT("l'argent ne se perd pas"), TotalMoney(World), Money);
+	TestEqual(TEXT("l'argent ne se perd pas"), MoneyWithoutMint(World), Money);
 	FString Error;
 	TestTrue(*FString::Printf(TEXT("invariants %s"), *Error), CheckSimInvariants(World, Error));
 	// Le dernier adulte d'une maison avec des enfants ne part pas.
@@ -698,6 +698,9 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		FMemoryWriter Writer(Tail, true);
 		SerializeCraftBlock(Writer, P6);
 		SerializeMarketBlock(Writer, P6);
+		Writer << P6.Domain;                                      // et la 10C
+		SerializeCrisisBlock(Writer, P6);
+		SerializeCountryBlock(Writer, P6);
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

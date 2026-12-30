@@ -185,7 +185,7 @@ void PayMoney(FSimLocation& From, FSimLocation& To, int64 Deniers)
 
 int64 TotalMoney(const FSimWorld& World)
 {
-	int64 Total = World.MoneyAway;                             // phase 9C : ceux qui sont partis ont emporte leur part
+	int64 Total = World.MoneyAway + HoardedMoney(World);       // phase 9C : ceux qui sont partis ont emporte leur part ; 10C : l'argent enterre
 	for (const FNpcRecord& R : World.Population) { Total += R.State.Money; }
 	for (const FSimLocation& L : World.Locations) { Total += L.Money; }
 	return Total;
@@ -211,6 +211,7 @@ namespace
 
 	int64 EcoHallEdibleKg(const FSimWorld& World)
 	{
+		if (LordOn(World)) { return DomainGrainKg(World); }         // phase 10C : l'intendant compte aussi sa grange
 		const FSimLocation* Hall = EcoHall(World);
 		int64 Kg = 0;
 		for (int32 c = 1; Hall && c < (int32)ECrop::Count; ++c) { Kg += SimStock::Count(*Hall, World.Eco.Crop[c]); }
@@ -254,12 +255,14 @@ namespace
 		// 1) Manger. Le grain encore au champ compte : on ira le battre plutot que d'acheter.
 		const int32 FieldKg = Parcel ? FieldGrainKg(World, *Parcel) : 0;
 		const int32 Days = Food.DaysLeft + (int32)((int64)FieldKg * 1000 / EcoDailyGrams(World, Food.Mouths));
-		if (Days < E.FoodLowDays && EcoFoundGrain(World, Home))
+		// Phase 10C : l'inquiet achete d'avance, avec son argent a lui.
+		const int32 Early = Food.Worry >= World.CrisisRules.BuyFrom ? 30 * (Food.Worry - World.CrisisRules.BuyFrom) / 700 : 0;
+		if (Days < E.FoodLowDays + Early && EcoFoundGrain(World, Home))
 		{
 			FEcoWant& W = Out.AddDefaulted_GetRef();
-			W.Quantity = (int32)((int64)EcoDailyGrams(World, Food.Mouths) * (E.FoodHighDays - Days) / 1000) + 1;
-			W.Urgency = 300 + 700 * (E.FoodLowDays - Days) / FMath::Max(1, E.FoodLowDays);
-			W.bCredit = true;
+			W.Quantity = (int32)((int64)EcoDailyGrams(World, Food.Mouths) * (E.FoodHighDays + Early - Days) / 1000) + 1;
+			W.Urgency = 300 + 700 * FMath::Max(0, E.FoodLowDays - Days) / FMath::Max(1, E.FoodLowDays);
+			W.bCredit = Days < E.FoodLowDays;
 			W.Why = TEXT("acheter du grain");
 		}
 		// 2) Du bois pour le four.
@@ -351,14 +354,16 @@ namespace
 	}
 
 	// Ce qu'un foyer peut vendre sans se mettre en danger : ce qui depasse la prochaine moisson, semences comprises.
-	int32 EcoHomeGrainSurplus(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food)
+	int32 EcoHomeGrainSurplus(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, bool bEvenWithheld = false)
 	{
+		if (!bEvenWithheld && WithholdsGrain(World, Home.Id)) { return 0; }   // phase 10C : il attend que le prix monte
 		const FSimParcel* Parcel = FindParcel(World, Home.Id);
 		if (!Parcel) { return 0; }                             // qui ne recolte pas ne revend pas son pain
 		// Pendant la moisson, le grain qu'on rentre EST le grain nouveau : il doit durer jusqu'a l'ete suivant. Sans cette ligne, les foyers
 		// vendaient leur recolte en juillet pour presque rien et la rachetaient au printemps, dix fois plus cher (banc d'essai).
 		int32 Days = DaysToNewGrain(World.Farm, World.Now);
 		if (Days < World.Farm.FirstGrainDay - World.Farm.FirstHarvestDay()) { Days += SimCalendar::DaysPerYear; }
+		if (Food.Worry >= World.CrisisRules.KeepFrom) { Days += World.CrisisRules.KeepDays * (Food.Worry - World.CrisisRules.KeepFrom) / 500; }   // phase 10C
 		const int64 Need = (int64)EcoDailyGrams(World, Food.Mouths) * (Days + World.Economy.HomeSafetyDays) / 1000;
 		const int64 Have = (int64)Food.TotalFreeKg + FieldGrainKg(World, *Parcel);
 		return (int32)FMath::Clamp<int64>(Have - Need, 0, Food.TotalFreeKg);
@@ -653,6 +658,7 @@ namespace
 }
 
 void HomeWants(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, FSimWants& Out) { EcoHomeWants(World, Home, Food, Out); }
+int32 HomeGrainSurplus(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, bool bEvenWithheld) { return EcoHomeGrainSurplus(World, Home, Food, bEvenWithheld); }
 void ShopWants(const FSimWorld& World, const FSimLocation& Shop, FSimWants& Out) { if (const FSimJobCatalogDef* Job = EcoShopJob(World, Shop)) { EcoShopWants(World, Shop, *Job, Out); } }
 bool HomeHasCart(const FSimWorld& World, const FSimLocation& Home) { return EcoHasCart(World, Home); }
 
@@ -741,9 +747,12 @@ void CountGrainToFind(FSimWorld& World)
 int32 AlmsKg(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food)
 {
 	const FEconomyRules& E = World.Economy;
-	if (Food.Mouths == 0 || Food.DaysLeft >= E.FoodLowDays || GrainPlenty(World) < E.AlmsFromPerMille) { return 0; }
+	if (Food.Mouths == 0 || Food.DaysLeft >= E.FoodLowDays || E.AlmsFromPerMille == MAX_int32) { return 0; }
+	// Phase 10C : le seigneur decide. Avant, la halle donnait toute seule des qu'elle avait de quoi.
+	if (LordOn(World) ? World.Domain.Choice != (uint8)EAlmsChoice::Give : GrainPlenty(World) < E.AlmsFromPerMille) { return 0; }
 	const int64 Price = EcoSellPrice(World, HallPrice(World, World.Eco.Crop[(int32)ECrop::Wheat]));
-	if (Home.Money >= E.CookBatchKg * Price || Home.Money + CreditLeft(World, Home, Food.Mouths) >= E.CookBatchKg * Price) { return 0; }   // il peut encore payer, ou s'endetter
+	if (Home.Money >= E.CookBatchKg * Price) { return 0; }                    // il peut encore payer
+	if (!LordOn(World) && Home.Money + CreditLeft(World, Home, Food.Mouths) >= E.CookBatchKg * Price) { return 0; }   // ou s'endetter. Un seigneur qui donne n'exige pas d'abord qu'on se ruine
 	return FMath::Max<int32>(E.CookBatchKg, (int32)((int64)EcoDailyGrams(World, Food.Mouths) * E.FoodLowDays / 1000));
 }
 
@@ -753,7 +762,7 @@ bool IsRationing(const FSimWorld& World, const FHomeFood& Food)
 	if (MarketOn(World))
 	{
 		const FGoodIndex Wheat = World.Eco.Crop[(int32)ECrop::Wheat];
-		return Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now) && GoingPrice(World, Wheat) * EcoOne > World.Eco.BasePrice[Wheat.Value] * World.MarketLevel * 17 / 10;
+		return Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now) && Food.Worry > World.CrisisRules.FastFrom ? true : Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now) && GoingPrice(World, Wheat) * EcoOne > World.Eco.BasePrice[Wheat.Value] * World.MarketLevel * 17 / 10;
 	}
 	return GrainPlenty(World) < EcoOne && Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now);
 }
@@ -876,6 +885,7 @@ FHomeFood CountHomeFood(const FSimWorld& World, const FSimLocation& Home)
 {
 	FHomeFood F;
 	F.Mouths = FMath::Max<int32>(1, Home.Mouths);
+	F.Worry = WorryOf(World, Home.Id);
 	int32 Grain[(int32)ECrop::Count] = {};
 	const TArray<int8>& Role = World.Eco.FoodRole;
 	for (const FSimStockLine& Line : Home.Stock)                // un seul parcours : cette fonction est la plus appelee de l'economie
@@ -1067,6 +1077,7 @@ int32 ExecuteErrand(FSimWorld& World, FLocationId Via, FLocationId Destination)
 				Kg -= Given;
 				Room -= Given * 1000;
 				World.LastErrandAlmsKg += Given;
+				World.LordStats.AlmsKg += Given;
 			}
 			Grams = LoadG - Room;
 		}

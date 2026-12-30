@@ -47,6 +47,11 @@ namespace
 		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeMoney(*V)); });
 	}
 
+	void NpcTradeShortage(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s\n%s\n%s"), *DescribeLord(*V), *DescribeCrisis(*V), *DescribeMint(*V), *DescribeSchool(*V)); });
+	}
+
 	void NpcTradeJobs(const TArray<FString>&, UWorld* World)
 	{
 		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeTrades(*V), *DescribeHires(*V)); });
@@ -60,6 +65,8 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeDebts));
 	FAutoConsoleCommandWithWorldAndArgs GNpcMoneyCommand(TEXT("VoxelAI.Money"), TEXT("Phase 10B : ou est l'argent du village (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeMoney));
+	FAutoConsoleCommandWithWorldAndArgs GNpcShortageCommand(TEXT("VoxelAI.Shortage"), TEXT("Phase 10C : le seigneur, les taxes, la peur de manquer, le pays, l'ecole (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeShortage));
 	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeJobs));
 }

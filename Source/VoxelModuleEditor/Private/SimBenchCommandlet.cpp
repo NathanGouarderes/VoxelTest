@@ -148,6 +148,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Justice.bEnabled = !FParse::Param(*Params, TEXT("nojustice"));          // -nojustice : la phase 9B coupee (doit refaire la 9A)
 	Config.Craft.bEnabled = !FParse::Param(*Params, TEXT("nocraft"));              // -nocraft : la phase 10A coupee (doit refaire la 9)
 	Config.Market.bEnabled = !FParse::Param(*Params, TEXT("nomarket"));            // -nomarket : la phase 10B coupee (doit refaire la 10A)
+	Config.Lord.bEnabled = !FParse::Param(*Params, TEXT("nolord"));                // -nolord : la phase 10C coupee (doit refaire la 10B)
 	Config.Market.bStalls = !FParse::Param(*Params, TEXT("nostall"));
 	Config.Market.Fraud.bEnabled = !FParse::Param(*Params, TEXT("nofraud"));
 	Config.Market.Order.bEnabled = !FParse::Param(*Params, TEXT("noorder"));
@@ -292,6 +293,10 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeTrades(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeDebts(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeMarket(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLord(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeCrisis(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeMint(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeSchool(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHires(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));

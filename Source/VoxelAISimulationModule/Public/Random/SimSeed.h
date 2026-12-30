@@ -70,6 +70,7 @@ enum class ESeedDomain : uint64
 	Animals = 31,            // phase 10A : betes
 	Trade = 32,              // phase 10A : choix du metier
 	Debt = 33,               // phase 10B : dettes
+	Lord = 34,               // phase 10C : le seigneur, son prevot, les crises
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

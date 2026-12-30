@@ -28,6 +28,14 @@ int32 FCrimeTruth::ThiefLastDay(const FSimWorld& World, FNpcId Npc)
 	return H.IsValidIndex(At) && H[At].Npc == Npc ? H[At].LastDay : MIN_int32 / 2;
 }
 
+void FCrimeTruth::ThiefScared(FSimWorld& World, FNpcId Npc, int32 UntilDay)
+{
+	TArray<FSimThiefHabit>& H = World.Crimes.Habits;
+	const int32 At = Algo::LowerBoundBy(H, Npc.Value, [](const FSimThiefHabit& X) { return X.Npc.Value; });
+	if (!H.IsValidIndex(At) || H[At].Npc != Npc) { FSimThiefHabit New; New.Npc = Npc; H.Insert(New, At); }
+	H[At].LastDay = FMath::Max(H[At].LastDay, UntilDay);          // Count ne bouge pas : une main vide n'use pas le frein moral
+}
+
 void FCrimeTruth::ThiefSucceeded(FSimWorld& World, FNpcId Npc)
 {
 	TArray<FSimThiefHabit>& H = World.Crimes.Habits;

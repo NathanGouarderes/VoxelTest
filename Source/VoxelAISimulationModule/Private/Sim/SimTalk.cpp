@@ -59,6 +59,10 @@ namespace
 		{ TEXT("vend trop cher a"),          -6,  100,  450,   365, ESimValue::Money,  false, false, false },
 		{ TEXT("cherche du travail"),         0,    0,  300,    60, ESimValue::Count,  false, false, false },
 		{ TEXT("cherche des bras"),           0,    0,  300,    60, ESimValue::Count,  false, false, false },
+		{ TEXT("a nourri les pauvres"),      15,    0,  700,  1095, ESimValue::Count,  false, false, false },
+		{ TEXT("a refuse du pain aux pauvres"), -25, 100, 900, 1825, ESimValue::Count, false, false, false },
+		{ TEXT("a triche sur l'impot"),      -5,  500,  400,   365, ESimValue::Count,  false, false, false },
+		{ TEXT("a mene l'emeute"),            5,  400,  900,  1825, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

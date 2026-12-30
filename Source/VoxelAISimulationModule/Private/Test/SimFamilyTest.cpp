@@ -169,13 +169,13 @@ bool FSimFamilyInheritTest::RunTest(const FString& Parameters)
 		// Les memes morts dans les trois villages : tous les plus de 50 ans, dans l'ordre du tableau.
 		TArray<FNpcId> Old;
 		for (const FNpcRecord& R : World.Population) { if (IsSimulatedNpc(R) && R.GetAgeYears(World.Now) > 50) { Old.Add(R.Identity.Id); } }
-		const int64 Money = TotalMoney(World);
+		const int64 Money = MoneyWithoutMint(World);
 		for (const FNpcId& Id : Old)
 		{
 			KillNpc(World, Id);
 			if (!FamTestSound(*this, World, TEXT("apres une mort"))) { return false; }
 		}
-		TestEqual(TEXT("l'argent total n'a pas bouge"), TotalMoney(World), Money);
+		TestEqual(TEXT("l'argent total n'a pas bouge"), MoneyWithoutMint(World), Money);
 		TestTrue(TEXT("des heritages ont eu lieu"), World.FamilyStats.Inheritances > 5);
 		AddInfo(FString::Printf(TEXT("Coutume %d, %d morts :\n%s"), Custom, Old.Num(), *DescribeFamily(World)));
 		Contested += World.FamilyStats.Contested;

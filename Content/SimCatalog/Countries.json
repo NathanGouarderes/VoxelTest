@@ -1,0 +1,6 @@
+[
+	{ "Id": "Valbrune", "Name": "Valbrune", "Money": "deniers", "School": "FamilyChoice", "bAdventurerGuild": false,
+		"Rent": 83, "MarketTax": 20, "Mill": 50, "Oven": 40, "HomeTax": 30, "Tithe": 0, "UsuryTolerance": 0, "Toll": 10, "Measure": 1000, "MarketDay": 2, "RestDay": 6 },
+	{ "Id": "Hautelande", "Name": "Hautelande", "Money": "sols", "School": "WinterForAll", "bAdventurerGuild": true,
+		"Rent": 70, "MarketTax": 30, "Mill": 40, "Oven": 30, "HomeTax": 45, "Tithe": 0, "UsuryTolerance": 40, "Toll": 25, "Measure": 1100, "MarketDay": 3, "RestDay": 0 }
+]

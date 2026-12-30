@@ -34,6 +34,7 @@ namespace
 		case ENpcActivity::Eat:   return Rules.RatesEat;
 		case ENpcActivity::Relax: return Rules.RatesRelax;
 		case ENpcActivity::Serve: return Rules.RatesWork;
+		case ENpcActivity::School: return Rules.RatesRelax;    // phase 10C : assis, au chaud
 		case ENpcActivity::Trade: return Rules.RatesRelax;     // phase 10B : debout, mais l'on parle
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
 		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
@@ -424,6 +425,14 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				SimStock::ProduceMade(World, *Loc, Out.Good, Out.Quantity, bShop ? (uint8)CraftQuality(World, *Loc, *R, Recipe, Out.Good) : 0);
 			}
 			if (bShop) { TradePractice(World, *R, Recipe.DurationMinutes); TradeShopGain(World, Loc->Id); RestDaySeen(World, Event.Primary, A.RecipeIndex, Loc->Id); }
+			if (bShop && CrisisOn(World))                          // phase 10C : le moulin et le four sont au seigneur
+			{
+				const ETaxKind Tax = Loc->PlaceType == FName(TEXT("Mill")) ? ETaxKind::Mill : Loc->PlaceType == FName(TEXT("Bakery")) ? ETaxKind::Oven : ETaxKind::Count;
+				int64 Made = 0;
+				for (const FSimQuantity& Out : Recipe.Outputs) { Made += Tax != ETaxKind::Count ? (int64)Out.Quantity * GoingPrice(World, Out.Good) : 0; }
+				if (Made > 0) { LordTax(World, *Loc, Tax, Made); }
+				if (Loc->PlaceType == FName(TEXT("Mine"))) { MintOreFound(World, Event.Primary, Loc->Id); }
+			}
 			for (const FSimToolNeed& Tool : Recipe.Tools)      // outils uses, PAS consommes. L'outil a pu casser entre-temps : rien a user.
 			{
 				const int32 Line = SimStock::FindTool(World, *Loc, Tool.TagBit);
@@ -491,6 +500,12 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 
 	case ENpcActivity::HireWait:
 		Detail = HireAtDawn(World, Event.Primary) ? 1 : 0;
+		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::School:
+		SchoolLessonEnd(World, Event.Primary, (int32)((A.End - A.Arrive) / DLMinute));
+		Detail = 1;
 		R = World.FindNpc(Event.Primary);
 		break;
 
@@ -949,7 +964,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
