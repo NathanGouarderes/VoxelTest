@@ -1,4 +1,5 @@
 #include "Sim/SimPlot.h"
+#include "Sim/SimOutlaw.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimConflict.h"
 #include "Sim/SimCrimeTruth.h"          // permis : ce fichier EXECUTE les actes
@@ -173,6 +174,14 @@ namespace
 			Home.DurationMinutes = 30;
 			BeginChosenActivity(World, P.Author, Home);
 		}
+	}
+
+	// Le chagrin avait un mort ; il a maintenant un coupable.
+	void PltShock(FSimWorld& World, FNpcId Kin, FNpcId Presumed)
+	{
+		if (!OutlawsOn(World)) { return; }                         // -nooutlaw : exactement la 9B
+		AddFeeling(World, Kin, EEmotion::Anger, 850, EFeelingCause::Wronged, Presumed.Value);
+		AddFeeling(World, Kin, EEmotion::Grief, 500, EFeelingCause::Wronged, Presumed.Value);
 	}
 
 	// Il porte cette mort : il l'a tue, et il y pense encore.
@@ -385,6 +394,24 @@ bool TavernBlows(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where)
 	return ExecuteBrawl(World, bFirst ? A : B, bFirst ? B : A, Where) != EFightEnd::None;
 }
 
+void BlameForDeath(FSimWorld& World, FNpcId Dead, FNpcId Presumed)
+{
+	if (!OutlawsOn(World)) { return; }
+	const FNpcRecord* D = World.FindNpc(Dead);
+	if (!ConflictOn(World) || !D) { return; }
+	TArray<FNpcId, TInlineAllocator<16>> Kin;
+	for (const FNpcRecord& R : World.Population)
+	{
+		const FNpcIdentity& I = R.Identity;
+		if (!IsSimulatedNpc(R) || I.Id == Presumed || R.GetAgeYears(World.Now) < 16) { continue; }
+		if (I.Mother != Dead && I.Father != Dead && D->Identity.Mother != I.Id && D->Identity.Father != I.Id && (!I.Mother.IsValid() || I.Mother != D->Identity.Mother)) { continue; }
+		const FSimGrievance* G = FindGrievance(World, I.Id, Presumed);
+		if (G && G->Cause() == EGrievanceCause::KinKilled) { continue; }   // il le croyait deja
+		Kin.Add(I.Id);
+	}
+	for (const FNpcId K : Kin) { AddGrievance(World, K, Presumed, EGrievanceCause::KinKilled, World.Conflict.KinForce); PltShock(World, K, Presumed); }
+}
+
 void DyingOfWounds(FSimWorld& World, FNpcId Npc, int32 WoundDay)
 {
 	const FNpcRecord* D = World.FindNpc(Npc);
@@ -407,6 +434,7 @@ void DyingOfWounds(FSimWorld& World, FNpcId Npc, int32 WoundDay)
 		if (!Plaintiff.IsValid()) { Plaintiff = K; WitnessFact(World, K, EFactType::Killed, Striker, Npc.Value, 900); }   // les autres l'apprendront de lui
 		AddGrievance(World, K, Striker, EGrievanceCause::KinKilled, World.Conflict.KinForce);
 	}
+	for (const FNpcId K : Kin) { PltShock(World, K, Striker); }
 	const FNpcRecord* S = World.FindNpc(Striker);
 	if (S && IsSimulatedNpc(*S)) { AddFeeling(World, Striker, EEmotion::Guilt, FMath::Clamp(200 + 4 * (ValueAt(World, *S, ESimValue::Honour) + ValueAt(World, *S, ESimValue::Faith)), 0, 1000), EFeelingCause::TookLife, Npc.Value); }
 	if (!Plaintiff.IsValid()) { Plaintiff = FindOffice(World, EOffice::Provost); }
@@ -458,7 +486,7 @@ void ExecuteCorpseFound(FSimWorld& World, FNpcId Finder, FNpcId Dead)
 	{
 		const FNpcRecord* R = World.FindNpc(K);
 		const FNpcId Presumed = R ? PltPresumed(World, *R, Dead) : FNpcId();
-		if (Presumed.IsValid()) { AddGrievance(World, K, Presumed, EGrievanceCause::KinKilled, World.Conflict.KinForce); }
+		if (Presumed.IsValid()) { AddGrievance(World, K, Presumed, EGrievanceCause::KinKilled, World.Conflict.KinForce); PltShock(World, K, Presumed); }
 	}
 	OpenCase(World, EFactType::Killed, Dead, Kin.Num() > 0 ? Kin[0] : Finder, FLocationId(), Body.CellMeters, Body.Day, 0, true);
 }

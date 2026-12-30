@@ -39,6 +39,7 @@ namespace
 		SimWorldTalk = 13,                                    // + carnets de faits, pardons, ce qui a ete dit
 		SimWorldCrime = 14,                                   // + morts pas encore decouvertes, griefs
 		SimWorldJustice = 15,                                 // + indices, prevot, affaires, peines
+		SimWorldOutlaw = 16,                                  // + hors-la-loi, argent parti
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -388,6 +389,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Talk = Config.Talk;
 	World.Conflict = Config.Conflict;
 	World.Justice = Config.Justice;
+	World.Outlaw = Config.Outlaw;
+	World.Players = Config.Players;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -870,6 +873,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		World.Sentences.Empty();
 		World.Blackmails.Empty();
 	}
+
+	// --- Version 16 : ceux qui vivent hors du village. ---
+	if (Version >= SimWorldOutlaw) { Ar << World.Outlaws; Ar << World.MoneyAway; Ar << World.PlayerLaw; Ar << World.PlayerGoods; }
+	else if (Ar.IsLoading()) { World.Outlaws.Empty(); World.MoneyAway = 0; World.PlayerLaw.Empty(); World.PlayerGoods.Empty(); }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

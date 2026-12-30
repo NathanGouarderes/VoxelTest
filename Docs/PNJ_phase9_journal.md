@@ -1,6 +1,6 @@
 # Phase 9 — journal
 
-État : **9A et 9B finies**.
+État : **9A, 9B et 9C finies**.
 
 **Interrupteurs** : `-noconflict` redonne la 8D, `-nojustice` la 9A, `-nooutlaw` la 9B. Vérifié ligne à ligne sur neuf villages de vingt ans.
 
@@ -35,4 +35,20 @@ Dans des villages d'essai plus petits, les erreurs existent et se lisent dans `V
 **Exemple d'erreur** : graine 3004, l'aubergiste 2359552 est condamné. Deux témoins directs l'ont reconnu, de bonne foi. L'auteur était 2360416, 69 ans, vu par un seul témoin.
 
 **Écarts** : la halle est la bourse du seigneur ; une affaire avance avec le jour du village ; pas d'indice de lame ; une plaie seule n'accuse personne.
+
+## 9C : bannis, vengeances, joueurs
+
+**Fait** : bannissement, camp, bande, battue, vengeance des proches, et la même loi pour les joueurs. Un joueur n'est jamais torturé ni enfermé de force. Sauvegarde version 16.
+
+**Mesures** : neuf villages, 2 bannis et 2 exécutions en vingt ans. Population +1,9 % au total, argent constant neuf fois sur neuf. Deux villages seuls sortent des ±5 % :
+plain1 (+28 %) et slope1 (−5,4 %). Suite complète de la 9C : 149 tests sur 150 ; l'échec, `Mind.SheetScores`, est corrigé (voir 9A).
+
+**Bugs trouvés par les tests**
+- un exilé pouvait hériter d'une terre, et une ferme du seigneur pouvait le réembaucher : la parcelle n'avait plus de maison valide ;
+- la vengeance agissait même quand la 9C était coupée : trois villages sur neuf différaient de la 9B. Neuf sur neuf maintenant.
+
+**Pas fait** : on ne voit pas les sergents entourer le joueur ; aucune porte ni échoppe ne se ferme ; la distance au stock se mesure jusqu'au centre de la maison ;
+la part de récidive n'est pas mesurée.
+
+**`BP_BaseCharacter` n'a pas été modifié.** Seules lignes ajoutées hors des modules des PNJ : un `#include` et un appel dans `MeleeComponent.cpp`.
 

@@ -7,6 +7,7 @@
 #include "FVoxelQueryScope.h"
 #include "UVoxelBodyAsset.h"
 #include "Components/UVoxelBodyComponent.h"
+#include "Player/NpcDeeds.h"
 
 // Sets default values for this component's properties
 UMeleeComponent::UMeleeComponent()
@@ -327,6 +328,7 @@ void UMeleeComponent::ProcessSegments()
 		}
 	}
 
+	NotifyNpcHit(GetOwner(), PendingSegments.Last().B, StrikeSocket, RemainingEnergy);   // PNJ, phase 9C : un habitant de la simulation est-il la ?
 	PendingSegments.Reset();
 }
 

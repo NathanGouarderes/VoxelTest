@@ -113,6 +113,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Talk.bEnabled = !FParse::Param(*Params, TEXT("notalk"));                // -notalk : la phase 8C coupee (doit refaire la 8B)
 	Config.Conflict.bEnabled = !FParse::Param(*Params, TEXT("noconflict"));        // -noconflict : la phase 9A coupee (doit refaire la 8D)
 	Config.Justice.bEnabled = !FParse::Param(*Params, TEXT("nojustice"));          // -nojustice : la phase 9B coupee (doit refaire la 9A)
+	Config.Outlaw.bEnabled = !FParse::Param(*Params, TEXT("nooutlaw"));            // -nooutlaw : la phase 9C coupee (doit refaire la 9B)
 	Config.Talk.bAffairs = !FParse::Param(*Params, TEXT("noaffair"));
 	Config.Talk.bLies = !FParse::Param(*Params, TEXT("nolie"));
 	Config.Talk.bRecordTalks = FParse::Param(*Params, TEXT("talklog"));
@@ -243,6 +244,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFires(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribePlots(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeJustice(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOutlaws(World));
 		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);
 		if (Config.Talk.bRecordTalks) { UE_LOG(LogSimBench, Display, TEXT("%s"), *ListRumours(World, 30)); }
 		int32 Counts[(int32)EChronicleType::Count] = {};                              // depuis le present : naissances, morts, mariages, morts de faim

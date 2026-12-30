@@ -181,7 +181,7 @@ bool IsInDailyWindow(FSimTime TimeOfDaySeconds, FSimTime WindowStart, FSimTime W
 bool IsInWorld(const FNpcRecord& Record)
 {
 	if (!Record.State.bAlive) { return false; }
-	return Record.Identity.Kind == ENpcKind::Npc || Record.State.bPresent;
+	return Record.State.bPresent;
 }
 
 // =====================================================================
@@ -350,6 +350,7 @@ void StartNextActivity(FSimWorld& World, FNpcId Id, FSimRandom& Rng)
 	// Etape 3 de l'ordre du tick : choisir. Ne lit que l'etat ecrit par les etapes precedentes.
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_ChooseActivity);
 	const FSimActivityChoice Choice = World.Sentences.Num() > 0 && FindHeld(World, Id) ? HeldActivity(World, *R)   // phase 9B : il ne choisit plus
+		: World.Outlaws.Num() > 0 && FindOutlaw(World, Id) ? OutlawActivity(World, *R)   // phase 9C
 		: World.DailyLife.bUseUtility
 		? ChooseActivityByUtility(World, *R, Rng)
 		: ChooseActivityDumb(World, *R);
@@ -467,6 +468,11 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		R = World.FindNpc(Event.Primary);
 		if (!R || !R->State.bAlive) { World.EmotionHoldNpc = PrevHold; return; }   // surpris, il s'est battu
 		Loc = SimStock::Find(World, FinishedAt);
+		break;
+
+	case ENpcActivity::Forage:
+		Detail = OutlawForageEnd(World, Event.Primary);
+		R = World.FindNpc(Event.Primary);
 		break;
 
 	case ENpcActivity::Held:
@@ -856,6 +862,11 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 				Totals[Line.GoodIndex.Value] += Line.Quantity;
 			}
 		}
+		for (const FSimPlayerGood& G : World.PlayerGoods)          // phase 9C : dans le sac d'un joueur, un bien existe toujours
+		{
+			const FGoodIndex Good = World.Catalog->FindGood(G.Good);
+			if (Good.IsValid()) { Totals[Good.Value] += G.Quantity; }
+		}
 		for (int32 g = 0; g < NumGoods; ++g)
 		{
 			if (!World.LedgerByGood.IsValidIndex(g) || !World.Ledger.IsValidIndex(World.LedgerByGood[g]))
@@ -883,7 +894,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
@@ -1057,6 +1068,7 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Care:     return TEXT("Soigner");
 	case ENpcActivity::Steal:    return TEXT("Voler");
 	case ENpcActivity::Held:     return TEXT("Prisonnier");
+	case ENpcActivity::Forage:   return TEXT("Glaner");
 	default:                  return TEXT("?");
 	}
 }

@@ -23,6 +23,8 @@
 #include "Sim/SimTalk.h"
 #include "Sim/SimConflict.h"
 #include "Sim/SimJustice.h"
+#include "Sim/SimOutlaw.h"
+#include "Sim/SimPlayerCrime.h"
 #include "Sim/SimCrimeBook.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
@@ -68,6 +70,8 @@ struct FSimWorldConfig
 	FTalkRules         Talk;
 	FConflictRules     Conflict;
 	FJusticeRules      Justice;
+	FOutlawRules       Outlaw;
+	FPlayerRules       Players;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -137,6 +141,8 @@ struct FSimWorld
 	FTalkRules           Talk;
 	FConflictRules       Conflict;
 	FJusticeRules        Justice;
+	FOutlawRules         Outlaw;
+	FPlayerRules         Players;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -218,6 +224,10 @@ struct FSimWorld
 	uint32                       LastCaseId = 0;
 	TArray<FSimSentence>         Sentences;         // phase 9B : enfermes ou exposes en ce moment
 	TArray<FSimBlackmail>        Blackmails;        // phase 9B
+	TArray<FSimOutlaw>           Outlaws;           // phase 9C : au camp, ou partis
+	TArray<FSimPlayerLaw>        PlayerLaw;         // phase 9C : joueurs sommes, au cachot ou hors-la-loi
+	TArray<FSimPlayerGood>       PlayerGoods;       // phase 9C : ce que les joueurs portent
+	int64                        MoneyAway = 0;     // phase 9C : l'argent emporte par ceux qui sont partis
 	FSimCrimeBook                Crimes;            // phase 9 : la verite, fermee (SimCrimeTruth.h)
 
 	// ---------- Derive : jamais sauvegarde, reconstruit ----------
@@ -280,6 +290,7 @@ struct FSimWorld
 	FPlotStats                   PlotStats;
 	FSightStats                  SightStats;
 	FJusticeStats                JusticeStats;
+	FOutlawStats                 OutlawStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

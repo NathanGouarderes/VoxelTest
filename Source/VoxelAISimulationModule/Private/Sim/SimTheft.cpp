@@ -322,6 +322,82 @@ int32 ExecuteStealEnd(FSimWorld& World, FNpcId Thief, FLocationId Where, bool)
 	return Taken;
 }
 
+void NotePlayerBlow(FSimWorld& World, FNpcId Player, FNpcId Victim, FLocationId Where) { ThfRecord(World, ECrimeKind::Assault, EGrievanceCause::None, Player, Victim, Where, FName(), 1); }
+
+// Phase 9C : un joueur prend. Memes temoins, meme decouverte et meme trace que pour un habitant.
+int32 PlayerTakes(FSimWorld& World, FNpcId Player, FLocationId Where)
+{
+	FSimLocation* From = SimStock::Find(World, Where);
+	FNpcRecord* R = World.FindNpc(Player);
+	const FNpcId Head = HouseholdHead(World, Where);
+	if (!PlayersOn(World) || !From || !R || R->Identity.Kind != ENpcKind::PlayerCharacter || From->Kind != ELocationKind::House || !Head.IsValid()) { return 0; }
+	int32 Sleepers = 0;
+	const FNpcId Seen = ThfSomeoneHome(World, Where, Player, Sleepers);
+	const FPlayerRules& P = World.Players;
+	FName Name;
+	int32 Taken = 0, Before = 0;
+	auto Try = [&](FGoodIndex Good, int32 Want)
+	{
+		if (Taken > 0 || !Good.IsValid() || (Before = SimStock::Count(*From, Good)) <= 0) { return; }
+		Name = ThfGoodName(*From, Good);
+		Taken = SimStock::Take(*From, Good, FMath::Min(Want, Before));
+		AddPlayerGood(World, Player, Name, Taken);               // rien ne sort du compte : c'est dans son sac
+	};
+	for (const FGoodIndex F : World.Eco.Foods) { Try(F, P.TakePortions); }
+	for (int32 c = 1; c < (int32)ECrop::Count; ++c) { Try(World.Eco.Crop[c], P.TakeKg); }
+	if (Taken <= 0 && From->Money > 0)
+	{
+		Before = (int32)FMath::Min<int64>(From->Money, MAX_int32);
+		Taken = FMath::Max(1, (int32)((int64)Before * P.TakeMoneyPerMille / ThfOne));
+		Name = FName();
+		From->Money -= Taken;
+		R->State.Money += Taken;
+	}
+	if (Taken <= 0) { return 0; }
+	ThfRecord(World, ECrimeKind::Theft, EGrievanceCause::None, Player, Head, Where, Name, Taken);
+	ThfMissing(World, Where, Head, Name, Taken, Before, false);
+	ThfLoot(World, Player, Where, Name, Taken);
+	SightAt(World, EFactType::Stole, Player, Head, Where);
+	if (Seen.IsValid())                                          // quelqu'un est la, et le regarde faire
+	{
+		WitnessFact(World, Seen, EFactType::Stole, Player, Head.Value);
+		AddGrievance(World, Seen, Player, EGrievanceCause::Theft, World.Conflict.TheftForce);
+		ThfComplain(World, EFactType::Stole, Head, Where, ThfToday(World), Taken, false, World.Justice.ComplainTheft);
+	}
+	return Taken;
+}
+
+int32 PlayerReturns(FSimWorld& World, FNpcId Player, FLocationId Where)
+{
+	FSimLocation* To = SimStock::Find(World, Where);
+	FNpcRecord* R = World.FindNpc(Player);
+	int32 Given = 0;
+	for (int32 k = World.Loot.Num() - 1; To && R && k >= 0; --k)
+	{
+		const FSimLoot L = World.Loot[k];
+		if (L.Holder != Player || L.From != Where) { continue; }
+		int32 Back = 0;
+		if (L.Good.IsNone())
+		{
+			Back = (int32)FMath::Min<int64>(L.Quantity, R->State.Money);
+			R->State.Money -= Back;
+			To->Money += Back;
+		}
+		else
+		{
+			const FGoodIndex Good = World.Catalog.IsValid() ? World.Catalog->FindGood(L.Good) : FGoodIndex();
+			Back = Good.IsValid() ? FMath::Min(L.Quantity, CountPlayerGood(World, Player, L.Good)) : 0;
+			if (Back > 0) { AddPlayerGood(World, Player, L.Good, -Back); SimStock::Add(World, *To, Good, Back); }
+		}
+		if (Back <= 0) { continue; }
+		Given += Back;
+		if (Back >= L.Quantity) { World.Loot.RemoveAt(k); } else { World.Loot[k].Quantity -= Back; }
+	}
+	const FNpcId Head = HouseholdHead(World, Where);
+	if (Given > 0 && Head.IsValid()) { for (FSimGrievance& G : World.Grievances) { if (G.Holder == Head && G.Target == Player) { G.Force = (int16)(G.Force / 2); } } }
+	return Given;
+}
+
 bool ExecuteSabotage(FSimWorld& World, FNpcId Author, FNpcId Target)
 {
 	const FTheftRules& T = World.Conflict.Theft;

@@ -103,6 +103,7 @@ VOXELAISIMULATIONMODULE_API int32 ResistanceOf(int32 Courage, int32 Discipline, 
 VOXELAISIMULATIONMODULE_API bool IsProven(int32 DirectWitnesses, bool bConfessedTwice);
 VOXELAISIMULATIONMODULE_API bool IsHalfProof(int32 DirectWitnesses, int32 SeriousClues);
 
+VOXELAISIMULATIONMODULE_API void HoldNpc(FSimWorld& World, FNpcId Npc, ESentence Kind, int32 Days, uint32 Case);   // l'enferme, quoi qu'il fasse
 VOXELAISIMULATIONMODULE_API const FSimSentence* FindHeld(const FSimWorld& World, FNpcId Npc);   // enferme ou expose : il ne choisit plus
 VOXELAISIMULATIONMODULE_API FSimActivityChoice HeldActivity(const FSimWorld& World, const FNpcRecord& R);
 VOXELAISIMULATIONMODULE_API void HeldActivityEnd(FSimWorld& World, FNpcId Npc);                 // sa famille lui apporte a manger

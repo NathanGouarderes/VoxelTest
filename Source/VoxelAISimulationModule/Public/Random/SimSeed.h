@@ -64,6 +64,7 @@ enum class ESeedDomain : uint64
 	Talk = 24,               // phase 8 : deformations, liaisons vues, coupables
 	Fight = 26,              // phase 9 : echanges d'un combat
 	Justice = 27,            // phase 9B : temoins, enquete, peines
+	Outlaw = 28,             // phase 9C : bannis
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

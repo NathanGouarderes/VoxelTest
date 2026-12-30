@@ -154,7 +154,7 @@ void PayMoney(FSimLocation& From, FSimLocation& To, int64 Deniers)
 
 int64 TotalMoney(const FSimWorld& World)
 {
-	int64 Total = 0;
+	int64 Total = World.MoneyAway;                             // phase 9C : ceux qui sont partis ont emporte leur part
 	for (const FNpcRecord& R : World.Population) { Total += R.State.Money; }
 	for (const FSimLocation& L : World.Locations) { Total += L.Money; }
 	return Total;

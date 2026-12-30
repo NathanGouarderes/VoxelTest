@@ -432,6 +432,7 @@ FSimConflictChoice WeighConflict(const FSimWorld& World, const FSimGrievance& G)
 	else if (Stage < 5 && G.Force >= C.StageForce[Stage + 1] && (Stage == 0 || Out.Day - G.LastDay >= C.StageWaitDays)) { ++Stage; }
 	if (Stage == 5 && G.Cause() == EGrievanceCause::Envy) { Stage = 4; }    // pour tuer, il faut autre chose qu'une envie
 	Stage = FMath::Min(Stage, C.MaxStage);
+	if (T->Identity.Kind != ENpcKind::Npc) { Stage = FMath::Min(Stage, 1); }   // phase 9C : aucun combat contre un joueur avant le vrai systeme ; il medit, et il porte plainte
 
 	const FNpcRecord* Friend = CflFriend(World, *H, G.Target);
 	const int32 FriendCalm = Friend && CflAxis(World, *Friend, EPersonalityAxis::Aggressiveness) < C.FriendAggressive ? 300 * TrustPerMille(World, G.Holder, Friend->Identity.Id) / CflOne : 0;
@@ -476,7 +477,7 @@ void ConflictVillageDay(FSimWorld& World)
 	{
 		const FNpcRecord* H = World.FindNpc(G.Holder);
 		const FNpcRecord* T = World.FindNpc(G.Target);
-		return G.Force < C.ForgetBelow || !H || !T || !IsSimulatedNpc(*H) || !IsBelievedAlive(World, *T) || CflSpouses(World, *H, *T);
+		return G.Force < C.ForgetBelow || !H || !T || !IsSimulatedNpc(*H) || !IsBelievedAlive(World, *T) || (T->Identity.Kind == ENpcKind::Npc && !T->State.bPresent) || CflSpouses(World, *H, *T);   // parti au loin : la distance a eu raison du grief
 	});
 	// Un acte peut faire naitre d'autres griefs : on parcourt une copie des paires, jamais des positions.
 	TArray<uint64> Keys;

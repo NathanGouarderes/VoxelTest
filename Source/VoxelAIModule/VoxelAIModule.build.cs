@@ -21,6 +21,7 @@ public class VoxelAIModule : ModuleRules
             new string[] { "NavigationSystem", "VoxelWeatherModule",   // VoxelWeatherModule : l'heure du monde (horloge)
                            "VoxelTownLifeModule",                     // phase 5 : la vie des villes dessine les champs du village simule
                            "Slate", "SlateCore",                      // phase 8D : le texte au-dessus des tetes
+                           "InputCore",                               // phase 9C : les touches du joueur (EKeys)
                            "HTTP", "Json", "Sockets" }                // phase 8D : parler a llama-server, sur cette machine seulement
         );
 

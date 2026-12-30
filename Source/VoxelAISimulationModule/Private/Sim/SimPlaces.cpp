@@ -1,5 +1,6 @@
 #include "Sim/SimPlaces.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimOutlaw.h"
 #include "Sim/SimArchive.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSimPlaces, Log, All);
@@ -56,7 +57,8 @@ namespace
 				continue;
 			}
 			const FNpcRecord* Other = World.FindNpc(Candidate);
-			if (Other != nullptr && Other->State.bAlive && Other->State.Home.IsValid())
+			const FSimLocation* Roof = Other != nullptr ? FindLocation(World, Other->State.Home) : nullptr;
+			if (Roof && Other->State.bAlive && Roof->Kind != ELocationKind::Camp)   // phase 9C : on ne rejoint pas un camp
 			{
 				return Other->State.Home;
 			}
@@ -405,7 +407,7 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	{
 		FNpcRecord* R = World.FindNpc(A.Npc);
 		const int32 JobIndex = (int32)A.Job - 1;
-		if (!R || !R->State.bAlive || R->State.Job.IsValid() || !Workers.IsValidIndex(JobIndex)) { continue; }
+		if (!R || !R->State.bAlive || !R->State.bPresent || R->State.Job.IsValid() || FindOutlaw(World, A.Npc) || !Workers.IsValidIndex(JobIndex)) { continue; }
 		if (Workers[JobIndex] >= Capacity[JobIndex] || !PlacesIsEligible(World.Jobs[JobIndex], R->GetAgeYears(Now))) { continue; }
 		R->State.Job = World.Jobs[JobIndex].Id;
 		++Workers[JobIndex];
@@ -414,7 +416,8 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 	Open.Reserve(NumJobs);
 	for (FNpcRecord& Record : World.Population)
 	{
-		if (!Record.State.bAlive || Record.State.Job.IsValid() || Record.Identity.Kind != ENpcKind::Npc)
+		// Phase 9C : on n'embauche ni un banni, ni un absent.
+		if (!Record.State.bAlive || !Record.State.bPresent || Record.State.Job.IsValid() || Record.Identity.Kind != ENpcKind::Npc || FindOutlaw(World, Record.Identity.Id))
 		{
 			continue;
 		}

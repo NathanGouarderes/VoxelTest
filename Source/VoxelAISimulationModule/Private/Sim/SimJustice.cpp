@@ -38,6 +38,14 @@ namespace
 		return R && R->GetAgeYears(World.Now) >= JstAdult;
 	}
 
+	// Phase 9C : un joueur peut etre soupconne et juge, meme deconnecte. Il n'est jamais interroge ni enferme.
+	bool JstPlayer(const FSimWorld& World, FNpcId Id)
+	{
+		const FNpcRecord* R = PlayersOn(World) ? World.FindNpc(Id) : nullptr;
+		return R && R->State.bAlive && R->Identity.Kind == ENpcKind::PlayerCharacter;
+	}
+	bool JstAccusable(const FSimWorld& World, FNpcId Id) { return JstAdultLive(World, Id) || JstPlayer(World, Id); }
+
 	FSimCase* JstCase(FSimWorld& World, uint32 Id) { return World.Cases.FindByPredicate([Id](const FSimCase& C) { return C.Id == Id; }); }
 
 	int32 JstNoteOf(const FSimWorld& World, const FNpcRecord& R)
@@ -65,7 +73,7 @@ namespace
 	// Ajoute du poids a un suspect. Un septieme remplace le plus faible. Un moins de 16 ans n'est jamais accuse.
 	FSimSuspect* JstSuspect(FSimWorld& World, FSimCase& C, FNpcId Npc, int32 Weight)
 	{
-		if (!JstAdultLive(World, Npc) || Npc == C.Victim) { return nullptr; }
+		if (!JstAccusable(World, Npc) || Npc == C.Victim) { return nullptr; }
 		int32 At = C.Suspects.IndexOfByPredicate([Npc](const FSimSuspect& S) { return S.Npc == Npc; });
 		if (At == INDEX_NONE)
 		{
@@ -129,7 +137,7 @@ namespace
 			const bool bAct = (F.Type == C.Fact || (C.Fact == EFactType::Killed && F.Type == EFactType::Struck)) && FMath::Abs(FactDay(*R, F) - C.EventDay) <= 2;
 			const bool bOld = !bAct && (F.Type == EFactType::Threatened || F.Type == EFactType::Struck || F.Type == EFactType::Stole);
 			const bool bDirect = bAct && F.Source == Who && F.Relays() == 0;
-			const FNpcRecord* Named = JstLive(World, F.Subject);
+			const FNpcRecord* Named = JstAccusable(World, F.Subject) ? World.FindNpc(F.Subject) : nullptr;
 			if ((!bAct && !bOld) || !Named || (!bDirect && F.Certainty() < J.HearsayFrom)) { continue; }
 
 			// Parler ou se taire : honneur, foi, confiance dans le prevot ; contre le lien avec le coupable, et la peur de lui.
@@ -271,6 +279,7 @@ namespace
 		if (C.Accused.IsValid()) { JstRelease(World, C.Accused); }
 		// La justice a echoue : la famille n'oublie pas celui qu'ELLE croit coupable.
 		if (!C.Grave) { return; }
+		if (C.Fact == EFactType::Killed && C.Accused.IsValid()) { BlameForDeath(World, C.Victim, C.Accused); }   // acquitte, mais pas a leurs yeux
 		const FNpcRecord* V = World.FindNpc(C.Victim);
 		for (FSimGrievance& G : World.Grievances)
 		{
@@ -321,6 +330,15 @@ namespace
 		FSimCase* C = JstCase(World, CaseId);
 		const FNpcRecord* A = C ? JstLive(World, C->Accused) : nullptr;
 		if (!C) { return; }
+		if (JstPlayer(World, C->Accused))                        // phase 9C : il est somme, et il choisira
+		{
+			++World.JusticeStats.Guilty;
+			JstClose(World, *C, EVerdict::Guilty);
+			C->Sentence = (uint8)(C->Fact == EFactType::Killed ? ESentence::Banish : ESentence::Fine);
+			JstProclaim(World, *C, false);
+			SummonPlayer(World, C->Accused, *C);
+			return;
+		}
 		if (!A) { JstClose(World, *C, EVerdict::Unsolved); return; }
 		FJusticeStats& S = World.JusticeStats;
 		const FNpcRecord* Judge = JstLive(World, FindOffice(World, EOffice::Judge));
@@ -365,7 +383,8 @@ namespace
 			KillNpc(World, Accused, EChronicleType::Execution);
 			return;
 		}
-		if (Kind == ESentence::Death || Kind == ESentence::Banish) { Days = 90; Kind = ESentence::Jail; }   // 9C : il partira ; en attendant, le cachot
+		if (Kind == ESentence::Banish && BanishNpc(World, Accused, C->Fact == EFactType::Killed)) { return; }
+		if (Kind == ESentence::Death || Kind == ESentence::Banish) { Days = 90; Kind = ESentence::Jail; }   // hors-la-loi coupes : le cachot
 		if (Kind == ESentence::Pillory || Kind == ESentence::Jail) { JstHold(World, Accused, Kind, Days, CaseId); }
 	}
 
@@ -498,10 +517,17 @@ namespace
 		FSimSuspect* Best = nullptr;
 		for (FSimSuspect& X : C->Suspects)
 		{
-			if (JstAdultLive(World, X.Npc) && (!Best || X.Weight > Best->Weight || (X.Weight == Best->Weight && X.Npc.Value < Best->Npc.Value))) { Best = &X; }
+			if (JstAccusable(World, X.Npc) && (!Best || X.Weight > Best->Weight || (X.Weight == Best->Weight && X.Npc.Value < Best->Npc.Value))) { Best = &X; }
 		}
 		if (!Best || Best->Weight <= 0) { JstClose(World, *C, EVerdict::Unsolved); return; }
 		C->Accused = Best->Npc;
+
+		// Un joueur : la meme preuve, rien d'autre. Ni salle, ni duel, ni argent sous la table.
+		if (JstPlayer(World, C->Accused))
+		{
+			if (IsProven(Best->Direct, false)) { ++S.ByWitness; JstSentence(World, CaseId); } else { JstClose(World, *C, EVerdict::Unsolved); }
+			return;
+		}
 
 		// Un pot-de-vin : il en a les moyens, et le prevot est de ceux qui prennent. Un temoin est « oublie ».
 		const FNpcRecord* A = World.FindNpc(C->Accused);
@@ -520,7 +546,7 @@ namespace
 			Best->Clues = 0;
 		}
 
-		if (IsProven(Best->Direct, false)) { ++S.ByWitness; JstSentence(World, CaseId); return; }
+		if (IsProven(Best->Direct, false)) { ++S.ByWitness; CheckPlayerWitnesses(World, CaseId); JstSentence(World, CaseId); return; }
 		if (!IsHalfProof(Best->Direct, Best->Clues)) { JstClose(World, *C, EVerdict::Unsolved); return; }
 
 		// Demi-preuve : le duel si l'affaire est grave et que les parties le veulent ; sinon, la salle.
@@ -603,6 +629,13 @@ namespace
 			AddGrievance(World, B.Payer, B.By, EGrievanceCause::Threat, 120);   // chaque mois un peu plus
 		}
 	}
+}
+
+void HoldNpc(FSimWorld& World, FNpcId Npc, ESentence Kind, int32 Days, uint32 Case)
+{
+	JstHold(World, Npc, Kind, Days, Case);
+	const FNpcRecord* R = JstLive(World, Npc);
+	if (R && R->State.Activity.Type == ENpcActivity::None) { BeginChosenActivity(World, Npc, HeldActivity(World, *R)); }
 }
 
 bool JusticeOn(const FSimWorld& World) { return World.Justice.bEnabled && ConflictOn(World); }

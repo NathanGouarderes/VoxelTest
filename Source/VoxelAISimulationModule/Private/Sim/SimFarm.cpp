@@ -721,6 +721,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	TheftVillageDay(World);                                    // phase 9 : les foyers constatent ce qui manque
 	PlotVillageDay(World);                                     // phase 9 : recherches, aveux
 	JusticeVillageDay(World);                                  // phase 9B : plaintes, enquetes, peines
+	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
 	EmptyDeadHomes(World);
 

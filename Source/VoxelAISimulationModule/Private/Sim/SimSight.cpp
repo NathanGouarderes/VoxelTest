@@ -4,6 +4,7 @@
 #include "Sim/SimInjury.h"
 #include "Sim/SimJustice.h"
 #include "Sim/SimMind.h"
+#include "Sim/SimOutlaw.h"
 #include "Sim/SimSocial.h"
 #include "Random/SimSeed.h"
 
@@ -157,6 +158,8 @@ int32 SightAct(FSimWorld& World, const FSimAct& Act)
 		WitnessFact(World, W.Id, Act.Fact, Named, Act.Victim.Value, FMath::Max(Rec, 400));
 		++Known;
 	}
+
+	if (Known > 0) { OutlawSeen(World, Act.Author); }            // un hors-la-loi reconnu : le haro
 
 	// Ce qui reste sur place.
 	const bool bRain = World.Weather.IsValid() && World.Weather->DayAt(World.Now / SimTime::Day).RainMm > 0;

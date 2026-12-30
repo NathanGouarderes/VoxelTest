@@ -75,6 +75,8 @@ VOXELAISIMULATIONMODULE_API const FSimPlot* FindPlot(const FSimWorld& World, FNp
 VOXELAISIMULATIONMODULE_API EFightEnd ExecuteBrawl(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where);
 /** Un soir a la taverne : le ton monte. Vrai si l'on s'est battu. */
 VOXELAISIMULATIONMODULE_API bool TavernBlows(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where);
+/** Section 16.1 : la famille le tient pour coupable de cette mort. Grief de 1000, colere et chagrin tournes vers LUI : c'est le choc. */
+VOXELAISIMULATIONMODULE_API void BlameForDeath(FSimWorld& World, FNpcId Dead, FNpcId Presumed);
 /** Il va mourir de ses plaies : il a dit aux siens qui l'a frappe. A appeler AVANT KillNpc. */
 VOXELAISIMULATIONMODULE_API void DyingOfWounds(FSimWorld& World, FNpcId Npc, int32 WoundDay);
 /** Une dispute : programme une bagarre dans la minute, si le tirage le veut et si la porte le permet. */

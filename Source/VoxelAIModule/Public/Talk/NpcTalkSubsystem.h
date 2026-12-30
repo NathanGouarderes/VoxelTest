@@ -75,6 +75,8 @@ public:
 	FString Describe() const;
 	FString DescribeModel() const;
 	void TurnModelOff();
+	/** Ceux que l'on dessine en train de se parler : pour savoir qui est a cet endroit. */
+	void ForEachView(TFunctionRef<void(const FSimTalkView&)> Do) const { for (const FLive& L : Live) { Do(L.View); } }
 
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;

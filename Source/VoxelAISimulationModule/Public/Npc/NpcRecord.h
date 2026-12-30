@@ -113,6 +113,7 @@ enum class ENpcActivity : uint8
 	Care = 15,               // au chevet d'un malade (phase 8)
 	Steal = 16,              // chez un autre, ou dans son champ (phase 9). Ne jamais l'envoyer tel quel a un client
 	Held = 17,               // au cachot ou au pilori (phase 9B)
+	Forage = 18,             // un hors-la-loi cherche a manger dans les bois (phase 9C)
 	Count
 };
 
@@ -203,7 +204,7 @@ struct FNpcState
 	TArray<FItemInstanceId> UniqueItems;                         // references : l'objet vit dans la table du monde
 	FAmbitionId  Ambition;                                       // moteur des histoires a long terme
 	FNpcActivity Activity;                                       // B1 : ce qu'il fait maintenant
-	bool         bPresent = true;                                // joueurs : connecte ou non. Toujours vrai pour un PNJ.
+	bool         bPresent = true;                                // joueurs : connecte ou non. PNJ : faux s'il a quitte la region (phase 9C).
 	uint16       HungryDays = 0;                                 // reveils le ventre vide, moins les bons : au bout, la mort
 };
 

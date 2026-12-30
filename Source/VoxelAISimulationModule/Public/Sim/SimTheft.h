@@ -80,6 +80,8 @@ VOXELAISIMULATIONMODULE_API bool ExecuteSabotage(FSimWorld& World, FNpcId Author
 /** Chaque nuit : les foyers constatent, les vieux butins s'effacent. */
 VOXELAISIMULATIONMODULE_API void TheftVillageDay(FSimWorld& World);
 
+/** Phase 9C : le coup d'un joueur, note pour la mesure. */
+VOXELAISIMULATIONMODULE_API void NotePlayerBlow(FSimWorld& World, FNpcId Player, FNpcId Victim, FLocationId Where);
 VOXELAISIMULATIONMODULE_API bool ValidateTheft(const FSimWorld& World, FString& OutError);
 VOXELAISIMULATIONMODULE_API FString DescribeTheft(const FSimWorld& World);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimLoot& L);

@@ -786,7 +786,8 @@ void FamilyOnDeath(FSimWorld& World, FNpcId Dead, uint8 Cause)
 	auto CanTake = [&World](FNpcId Id)
 	{
 		const FNpcRecord& H = *World.FindNpc(Id);
-		return H.GetAgeYears(World.Now) >= 16 && !FindParcel(World, H.State.Home);
+		const FSimLocation* Roof = FindLocation(World, H.State.Home);
+		return H.GetAgeYears(World.Now) >= 16 && Roof && Roof->Kind == ELocationKind::House && !FindParcel(World, H.State.Home);   // phase 9C : un banni ne tient pas de terre
 	};
 	if (!bStays && Land) { for (int32 i = 0; i < Heirs.Num() && LandHeir == INDEX_NONE; ++i) { if (CanTake(Heirs[i])) { LandHeir = i; } } }
 
