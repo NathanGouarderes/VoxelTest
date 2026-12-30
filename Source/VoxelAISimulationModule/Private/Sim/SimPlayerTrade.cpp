@@ -236,6 +236,14 @@ FTradeAnswer PlayerTrade(FSimWorld& World, FNpcId Player, FLocationId Place, con
 		PtrBuyerView(World, *L, Good, Want, Unit);
 		if (Want < Q) { Answer.Reply = ETradeReply::NotSold; Answer.Quantity = Want; return Answer; }
 		Limit = PtrFallingWorth(Unit * (PtrOne + 2 * Opinion) / PtrOne * PtrOne / Hard, Q, FMath::Max<int64>(Supply, 10));
+		// Un marchand ne reprend pas au-dessus de ce qu'il demanderait lui-meme une fois l'objet de retour en rayon :
+		// sinon, vider un petit etal ferait monter le prix, et le lui revendre rapporterait.
+		if (Seller != INDEX_NONE)
+		{
+			int64 Shelf = 0;
+			for (int32 i = 1; i <= Q; ++i) { Shelf += (int64)World.Sellers[Seller].Price * FMath::Max<int64>(1, Supply) / (FMath::Max<int64>(1, Supply) + i); }
+			Limit = FMath::Min(Limit, Shelf * (PtrOne - FMath::Abs(2 * Opinion)) / PtrOne);
+		}
 		if (Limit <= 0) { Answer.Reply = ETradeReply::NotSold; Answer.Quantity = 0; return Answer; }
 		if (L->Money <= 0) { Answer.Reply = ETradeReply::ShopPoor; return Answer; }
 		Limit = FMath::Min(Limit, L->Money);

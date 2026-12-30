@@ -113,6 +113,7 @@ struct FCoupleRules
 	// --- Attirance ---
 	int32 SameSexPerMille = 50;            // part de la population, plus ou moins 20 selon la region
 	int32 SameSexSpread = 20;
+	bool  bUnderFive = false;              // phase 11A : de 30 a 50 pour mille, quelle que soit la foi
 	int32 SameSexMax = 100;                // jamais plus de 10 %
 	int32 SameSexMarriagePerMille = 500;   // [P] part des regions qui reconnaissent ce mariage ; la phase 11 (cultes) le remplacera
 

@@ -72,6 +72,7 @@ enum class ESeedDomain : uint64
 	Debt = 33,               // phase 10B : dettes
 	Lord = 34,               // phase 10C : le seigneur, son prevot, les crises
 	Journey = 35,            // phase 10D : voyages
+	Faith = 36,              // phase 11A : les ecoles, la foi, le clerge
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

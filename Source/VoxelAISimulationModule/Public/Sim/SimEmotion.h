@@ -70,6 +70,8 @@ enum class EFeelingCause : uint8
 	HouseBurnt = 37,     // phase 9 : sa maison a brule
 	TookLife = 38,       // phase 9 : il a tue CauseId
 	Lacking = 39,        // phase 10A : froid, haillons ou toujours le meme pain
+	Sin = 40,            // phase 11A : il a brise un interdit de sa foi
+	Prayed = 41,         // phase 11A : une ceremonie
 	Count
 };
 

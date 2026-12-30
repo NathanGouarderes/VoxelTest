@@ -82,7 +82,7 @@ enum class EInterest : uint8          // passions : poids sur des categories d'a
 
 enum class ESkillDomain : uint8       // le DOMAINE seulement ; les competences sont des donnees
 {
-	MartialArts, Ki, Magic, DevilFruit, Stand, Craft,
+	MartialArts, Ki, Magic, Fruit, KiSpirit, Craft,
 	Count
 };
 
@@ -119,6 +119,7 @@ enum class ENpcActivity : uint8
 	Travel = 21,             // sur la route (phase 10D)
 	School = 22,             // phase 10C
 	Serve = 23,              // domestique, dans la maison de son patron (phase 10B)
+	Ceremony = 24,           // phase 11A : au lieu sacre, le jour de repos
 	Count
 };
 

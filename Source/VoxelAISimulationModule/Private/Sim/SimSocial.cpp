@@ -90,6 +90,9 @@ namespace
 		case EOpinionReason::BadBoss:       return TEXT("BadBoss");
 		case EOpinionReason::WorkedHoliday: return TEXT("WorkedHoliday");
 		case EOpinionReason::OrderLate:     return TEXT("OrderLate");
+		case EOpinionReason::FaithGap:      return TEXT("FaithGap");
+		case EOpinionReason::Blamed:        return TEXT("Blamed");
+		case EOpinionReason::Sermon:        return TEXT("Sermon");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");

@@ -148,6 +148,7 @@ static FString SheetRecord(const FSimWorld& World, FNpcId Id)
 	}
 	if (Guilty + Freed + Open > 0) { Text += FString::Printf(TEXT("  Casier connu : %d condamnations, %d relaxes, suspect dans %d affaires ouvertes\n"), Guilty, Freed, Open); }
 	if (const FSimSentence* S = FindHeld(World, Id)) { Text += FString::Printf(TEXT("  Peine en cours : %s, jusqu'au jour %d\n"), S->Kind == (uint8)ESentence::Pillory ? TEXT("pilori") : TEXT("cachot"), S->UntilDay); }
+	Text += FormatFaithSheet(World, Id);                       // phase 11A
 	if (const FSimOutlaw* O = FindOutlaw(World, Id)) { Text += FString::Printf(TEXT("  Hors-la-loi depuis le jour %d%s\n"), O->SinceDay, O->bKilled ? TEXT(", pour un meurtre") : TEXT("")); }
 	return Text;
 }

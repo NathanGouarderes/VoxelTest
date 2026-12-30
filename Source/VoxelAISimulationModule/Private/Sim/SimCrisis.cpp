@@ -346,7 +346,7 @@ int64 LordTax(FSimWorld& World, FSimLocation& From, ETaxKind Kind, int64 Value)
 	FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall);
 	if (!CrisisOn(World) || !Hall || &From == Hall || Value <= 0) { return 0; }
 	const FCountryDef& C = CountryOf(World);
-	const int32 Rate = Kind == ETaxKind::Market ? C.MarketTax : Kind == ETaxKind::Mill ? C.Mill : Kind == ETaxKind::Oven ? C.Oven : CriOne;   // l'impot et l'amende arrivent deja calcules
+	const int32 Rate = Kind == ETaxKind::Market ? C.MarketTax : Kind == ETaxKind::Mill ? C.Mill : Kind == ETaxKind::Oven ? OvenRate(World) : CriOne;   // l'impot et l'amende arrivent deja calcules
 	const int64 Pay = FMath::Clamp<int64>(Value * Rate / CriOne, 0, FMath::Max<int64>(0, From.Money));
 	PayMoney(From, *Hall, Pay);
 	World.CrisisStats.Taxes[(int32)Kind] += Pay;

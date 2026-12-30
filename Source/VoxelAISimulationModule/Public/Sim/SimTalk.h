@@ -61,6 +61,11 @@ enum class EFactType : uint8
 	LordRefused = 40,         // Object : 0
 	TaxCheat = 41,            // Object : 0
 	Rioted = 42,              // Object : 0. Subject : le meneur
+	BrokeTaboo = 43,          // phase 11A. Object : 0
+	Unbeliever = 44,          // Object : 0. Un secret
+	SawSign = 45,             // Object : 0. Subject : un porteur
+	BrokeAsylum = 46,         // Object : celui que l'asile protegeait. Subject : le juge
+	ChangedFaith = 47,        // Object : 0
 	Count
 };
 

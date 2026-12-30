@@ -619,7 +619,7 @@ void AddMarketOptions(const FSimWorld& World, const FNpcRecord& R, const FHomeFo
 		const int32 P = FMath::Max(Best, Sell);
 		if (P > Pull) { Pull = P; Place = L->Id; }
 	};
-	if (const FSimLocation* Shop = FindLocation(World, FindWorkplaceOf(World, R)); Shop && Shop->Kind == ELocationKind::Workplace && Shop->Id != World.Eco.Hall && Shop->Id != World.RelaxLocation)
+	if (const FSimLocation* Shop = FindLocation(World, FindWorkplaceOf(World, R)); Shop && Shop->Kind == ELocationKind::Workplace && Shop->Id != World.Eco.Hall && Shop->Id != World.RelaxLocation && Shop->Id != World.Cult.Place)
 	{
 		FSimWants Wants;
 		ShopWants(World, *Shop, Wants);
@@ -781,7 +781,7 @@ void MarketVillageDay(FSimWorld& World)
 		for (const FNpcRecord& R : World.Population)
 		{
 			const FSimLocation* W = IsSimulatedNpc(R) ? FindLocation(World, FindWorkplaceOf(World, R)) : nullptr;
-			if (W && W->Kind == ELocationKind::Workplace && W->Id != World.Eco.Hall && R.State.Home.IsValid()) { Workers.FindOrAdd(W->Id.Value).Add(R.State.Home.Value); }
+			if (W && W->Kind == ELocationKind::Workplace && W->Id != World.Eco.Hall && W->Id != World.Cult.Place && R.State.Home.IsValid()) { Workers.FindOrAdd(W->Id.Value).Add(R.State.Home.Value); }
 		}
 		const int64 Box = (int64)World.Economy.StartShopBox * World.MarketLevel / MktOne;
 		for (FSimLocation& L : World.Locations)

@@ -155,7 +155,10 @@ TArray<FSimJobDef> MakeDefaultJobs()
 	AddPaid(TEXT("Soldier"), 3, NAME_None);
 	AddJob(TEXT("Labourer"), 0, 11, NAME_None, NAME_None);         // il travaille aux champs des autres
 	Jobs.Last().bLabourer = true;
-	AddJob(TEXT("Adventurer"), 0, 0, NAME_None, NAME_None);        // zero place : on le devient (phase 10D). TOUJOURS le dernier a zero place
+	AddJob(TEXT("Adventurer"), 0, 0, NAME_None, NAME_None);        // zero place : on le devient (phase 10D). 
+	AddJob(TEXT("Clergy"), 0, 0, NAME_None, TEXT("Church"));       // phase 11A : zero place, l'ecole le nomme
+	Jobs.Last().bClergy = true;
+	Jobs.Last().MaxAgeYears = 75;
 	// Ce que l'on pense d'un metier, ce que l'on en craint, et s'il faut des bras.
 	struct FView { const TCHAR* Name; int32 Prestige; int32 Risk; bool bHard; };
 	static const FView Views[] = {
@@ -165,6 +168,7 @@ TArray<FSimJobDef> MakeDefaultJobs()
 		{ TEXT("Carpenter"), 600, 150, true }, { TEXT("Weaver"), 450, 20, false }, { TEXT("Tanner"), 250, 100, true }, { TEXT("Cobbler"), 450, 20, false },
 		{ TEXT("Potter"), 400, 30, false }, { TEXT("Healer"), 800, 200, false }, { TEXT("Teacher"), 800, 10, false }, { TEXT("Carter"), 400, 200, true },
 		{ TEXT("Peddler"), 300, 250, false }, { TEXT("Soldier"), 500, 500, true }, { TEXT("Labourer"), 150, 100, true }, { TEXT("Adventurer"), 500, 700, true },
+		{ TEXT("Clergy"), 800, 20, false },
 	};
 	for (FSimJobDef& J : Jobs)
 	{
@@ -249,6 +253,7 @@ void BuildPlaces(FSimWorld& World)
 			Town.WorkplaceRowOffsetMeters - (JobIndex / CraftOldJobs) * Town.WorkplaceSpacingMeters, 0);
 		const FLocationId Workplace = PlacesAddLocation(World, ELocationKind::Workplace, Position, World.Jobs[JobIndex].Id);
 		World.Locations[(int32)Workplace.Value - 1].PlaceType = World.Jobs[JobIndex].PlaceType;
+		if (World.Jobs[JobIndex].bClergy && Town.bHasCemetery) { World.Locations[(int32)Workplace.Value - 1].PositionMeters = Town.CemeteryMeters; }   // la vraie eglise
 	}
 
 	// 2) Les maisons, dans l'ordre du TABLEAU (deterministe).
@@ -286,6 +291,7 @@ void AddMissingWorkplaces(FSimWorld& World)
 		const FLocationId Id = PlacesAddLocation(World, ELocationKind::Workplace, Position, Job.Id);
 		FSimLocation& L = World.Locations[(int32)Id.Value - 1];
 		L.PlaceType = Job.PlaceType;
+		if (Job.bClergy && Town.bHasCemetery) { L.PositionMeters = Town.CemeteryMeters; }
 		L.PlaceTypeIndex = World.Catalog.IsValid() ? World.Catalog->FindPlaceType(Job.PlaceType) : FPlaceTypeIndex();
 		if (FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall)) { PayMoney(*Hall, L, FMath::Clamp<int64>(World.Economy.StartShopBox, 0, FMath::Max<int64>(0, Hall->Money) / 20)); }
 	}

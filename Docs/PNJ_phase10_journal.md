@@ -163,3 +163,8 @@ Correction conseillée : envoyer `EditJournal`, `ZoneJournal` et `SettlementJour
 - les étals sont dehors, autour de la halle ; peu de gestes nouveaux ;
 - un nouveau joueur a 0 denier : il commence en portant des sacs.
 
+**Banc de 200 villages de vingt ans** (2 418 040 années de vie, Hautelande seulement), fait après l'envoi :
+- 306 morts violentes, soit **12,7 pour 100 000 par an** (intervalle à 95 % : 11,2 à 14,1 ; phase 9 : 11,4 ; cible : 10 à 20). 49 villages n'en ont aucune ;
+- 43 186 vols réussis : 30 157 par cupidité, 13 029 par faim. En phase 9, la faim dominait ;
+- aucune mort de faim ;
+- 567 verdicts sur 7 481 comptés comme condamnant un innocent. Ce chiffre est trop haut : le compteur ne reconnaissait pas les tricheurs jugés longtemps après la vente. Il est corrigé en 11A, mais ce banc n'a pas été refait.

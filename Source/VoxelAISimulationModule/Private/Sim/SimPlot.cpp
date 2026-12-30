@@ -498,8 +498,10 @@ static void PltCheckVerdicts(FSimWorld& World, int32 Today)
 	{
 		if (C.Verdict != (uint8)EVerdict::Guilty || C.CloseDay != Today - 1) { continue; }
 		bool bRight = C.Fact == EFactType::Stole && C.Value == 0 && C.Deposits.ContainsByPredicate([&C](const FSimDeposition& D) { return D.By == C.Victim && D.Against == C.Accused && D.Kind == (uint8)EDepositionKind::Direct; });   // surpris les mains vides : aucun vol au registre
-		for (const FSimCrime& X : FCrimeTruth::MutableRows(World)) { bRight |= X.Victim == C.Victim && FMath::Abs(X.Minute / (24 * 60) - C.EventDay) <= 2 && (X.Author == C.Accused || X.Helper == C.Accused); }
+		const bool bCheat = C.Fact == EFactType::Cheated;           // une tromperie se decouvre des semaines apres la vente
+		for (const FSimCrime& X : FCrimeTruth::MutableRows(World)) { bRight |= (X.Victim == C.Victim || (bCheat && X.Where == C.Where)) && (X.Kind == (uint8)ECrimeKind::Fraud) == bCheat && FMath::Abs(X.Minute / (24 * 60) - C.EventDay) <= (bCheat ? 200 : 2) && (X.Author == C.Accused || X.Helper == C.Accused); }
 		++(bRight ? World.PlotStats.RightVerdicts : World.PlotStats.WrongVerdicts);
+		World.PlotStats.WrongCheats += !bRight && bCheat ? 1 : 0;
 	}
 }
 

@@ -65,6 +65,7 @@ struct FPlotStats
 	int64 Started = 0, Abandoned = 0, NoChance = 0, Attempts = 0, Murders = 0, Survived = 0;
 	int64 Helped = 0, Dissuaded = 0, Found = 0, FoundBySearch = 0, FoundLate = 0, Confessed = 0, Brawls = 0, Separated = 0, Tavern = 0, WoundDeaths = 0;
 	int64 RightVerdicts = 0, WrongVerdicts = 0;   // mesure seulement : la justice ne les lit jamais
+	int64 WrongCheats = 0;               // dont les affaires de tromperie
 	int64 MurdersByMotive[16] = {};
 };
 

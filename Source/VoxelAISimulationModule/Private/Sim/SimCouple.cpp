@@ -141,7 +141,8 @@ namespace
 		const int32 OnSuitor = GetOpinion(World, OutDecider, S.Identity.Id, World.Now);
 		const FNpcId Head = HouseholdHead(World, S.State.Home);
 		const int32 OnHead = Head == OutDecider ? 100 : (!Head.IsValid() || Head == S.Identity.Id) ? OnSuitor : GetOpinion(World, OutDecider, Head, World.Now);
-		return FamilyAccord(OnSuitor, OnHead, CplWealth(World, X.State.Home), CplWealth(World, S.State.Home), Median);
+		const FNpcRecord* D = World.FindNpc(OutDecider);
+		return FamilyAccord(OnSuitor, OnHead, CplWealth(World, X.State.Home), CplWealth(World, S.State.Home), Median) + (D ? FaithAccord(World, *D, X, S) : 0);   // phase 11A
 	}
 
 	// La dot : 10 % de la bourse et du grain au-dela de la prochaine moisson, jamais les semences. Une avance sur l'heritage.
@@ -527,6 +528,7 @@ int32 SameSexRatePerMille(const FCoupleRules& Rules, uint64 RegionSeed)
 {
 	// Rien d'autre que la graine de la region : ni le culte, ni la loi locale n'entrent dans ce calcul.
 	FSimRandom Rng(SimSeed::Combine(SimSeed::Combine(RegionSeed, (uint64)ESeedDomain::Couple), 100));
+	if (Rules.bUnderFive) { return 50 - (int32)Rng.RangeInt(0, 20); }   // phase 11A : jamais plus de cinq pour cent
 	return FMath::Clamp(Rules.SameSexPerMille + (int32)Rng.RangeInt(-Rules.SameSexSpread, Rules.SameSexSpread), 0, Rules.SameSexMax);
 }
 

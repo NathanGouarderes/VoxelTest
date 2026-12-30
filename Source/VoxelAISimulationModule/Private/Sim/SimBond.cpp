@@ -38,7 +38,7 @@ namespace
 	// Une activite ou l'on peut se rencontrer, et ce que la rencontre y vaut.
 	bool BondShareable(ENpcActivity Type)
 	{
-		return Type == ENpcActivity::Relax || Type == ENpcActivity::Visit || Type == ENpcActivity::Work;
+		return Type == ENpcActivity::Relax || Type == ENpcActivity::Visit || Type == ENpcActivity::Work || Type == ENpcActivity::Ceremony;
 	}
 
 	bool BondIsField(const FSimWorld& World, FLocationId Location)
@@ -53,6 +53,7 @@ namespace
 		const FBondRules& B = World.Bond;
 		if (TypeA == ENpcActivity::Visit || TypeB == ENpcActivity::Visit) { return B.GainVisit; }
 		if (TypeA == ENpcActivity::Relax || TypeB == ENpcActivity::Relax) { return B.GainRelax; }
+		if (TypeA == ENpcActivity::Ceremony || TypeB == ENpcActivity::Ceremony) { return B.GainRelax; }
 		return BondIsField(World, Location) ? B.GainField : B.GainWork;
 	}
 
@@ -524,6 +525,12 @@ bool IsInPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now)
 {
 	const FNpcActivity& A = R.State.Activity;
 	return IsSimulatedNpc(R) && A.Type != ENpcActivity::None && A.Location == Location && A.Arrive <= Now;
+}
+
+void TidyOccupants(FSimWorld& World, FLocationId Place)
+{
+	const int32 L = (int32)Place.Value - 1;
+	if (World.OccupantsOfLocation.IsValidIndex(L)) { BondPrune(World, World.OccupantsOfLocation[L], Place); }
 }
 
 void RebuildBondLinks(FSimWorld& World)

@@ -2,6 +2,7 @@
 #include "Sim/SimWorld.h"
 #include "Sim/SimSocial.h"
 #include "Sim/SimPlaces.h"
+#include "Sim/SimCraft.h"
 #include "Npc/NpcRecord.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -286,7 +287,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoxelSimLifePlacesTest, "VoxelSim.Places.Valid
 	for (const FSimJobDef& Job : World.Jobs)
 	{
 		// Phase 10A : le colporteur, le soldat, le journalier et l'aventurier n'ont pas d'atelier, par choix.
-		if (Job.PlaceType.IsNone())
+		// Phase 11A : ce monde n'a pas de catalogue, donc pas de foi, donc pas de lieu sacre.
+		if (Job.PlaceType.IsNone() || !IsJobOpen(World, (int32)(&Job - World.Jobs.GetData())))
 		{
 			TestFalse(*FString::Printf(TEXT("%s : pas de lieu a lui"), *Job.Name), FindWorkplace(World, Job.Id).IsValid());
 			continue;

@@ -34,6 +34,7 @@ namespace
 		case ENpcActivity::Eat:   return Rules.RatesEat;
 		case ENpcActivity::Relax: return Rules.RatesRelax;
 		case ENpcActivity::Serve: return Rules.RatesWork;
+		case ENpcActivity::Ceremony: return Rules.RatesRelax;  // phase 11A
 		case ENpcActivity::School: return Rules.RatesRelax;    // phase 10C : assis, au chaud
 		case ENpcActivity::Trade: return Rules.RatesRelax;     // phase 10B : debout, mais l'on parle
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
@@ -474,7 +475,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 
 	case ENpcActivity::Relax:
 		// A la taverne, on parle : de la terre, des crues, des voisins qui recoltent bien. Avec ou sans biere.
-		if (Loc && Loc->Id == World.RelaxLocation) { BeliefTavernVisit(World, R->Identity.Id); }
+		if (Loc && Loc->Id == World.RelaxLocation) { BeliefTavernVisit(World, R->Identity.Id); TabooBroken(World, R->Identity.Id, ETaboo::Drink); }
 		if (Loc && SimStock::Count(*Loc, World.DrinkGood) > 0)
 		{
 			FSimLocation* Home = SimStock::Find(World, R->State.Home);
@@ -720,6 +721,7 @@ void EnableDailyLife(FSimWorld& World)
 	CoupleOnDailyLifeEnabled(World);                           // phase 8 : les recherches de conjoint avancent
 	HealthOnDailyLifeEnabled(World);                           // phase 8 : la variole a deja circule
 	TownOnDailyLifeEnabled(World);                             // phase 10D : les villes de la region
+	SeedFaiths(World);                                         // phase 11A : chacun garde la foi qu'il avait, et recoit une ecole
 	// Ordre du TABLEAU ; un flux par PNJ, derive de son Id : ajouter un PNJ ne change pas les autres.
 	for (int32 i = 0; i < World.Population.Num(); ++i)
 	{
@@ -975,6 +977,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
+	if (!ValidateFaith(World, OutError)) { return false; }
 	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError) || !ValidatePlayerTrade(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
@@ -1155,6 +1158,7 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Travel:   return TEXT("Voyager");
 	case ENpcActivity::School:   return TEXT("Ecole");
 	case ENpcActivity::Serve:    return TEXT("Servir");
+	case ENpcActivity::Ceremony: return TEXT("Ceremonie");
 	default:                  return TEXT("?");
 	}
 }

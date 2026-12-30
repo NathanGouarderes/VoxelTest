@@ -239,6 +239,7 @@ namespace
 {
 	// La scene pour une graine. bTwins : les quatre villages jumeaux et le recit ; sinon le seul village inonde qui apprend.
 	bool BeliefTestFloodScene(FAutomationTestBase& Test, uint64 Seed, bool bTwins, int32& OutMoved, int32& OutStayed);
+	int32 BeliefTestHill = 0;                                              // champs sur le coteau, au depart, dans les six villages
 }
 
 bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
@@ -246,9 +247,11 @@ bool FSimBeliefFloodSceneTest::RunTest(const FString& Parameters)
 	// Partir ou rester est un choix de chaque foyer. Dans UN village de trente foyers, il arrive que tous partent (phase 7 : trois
 	// graines sur six ; phase 8 : quatre sur six). La question se pose donc sur six villages, choisis d'avance : 30 a 35.
 	int32 Moved = 0, Stayed = 0;
+	BeliefTestHill = 0;
 	for (uint64 Seed = 30; Seed <= 35; ++Seed) { if (!BeliefTestFloodScene(*this, Seed, Seed == 30, Moved, Stayed)) { return false; } }
 	AddInfo(FString::Printf(TEXT("Six villages : %d foyers noyes sont partis, %d sont restes"), Moved, Stayed));
 	TestTrue(TEXT("Parmi les noyes, certains partent et d'autres restent"), Moved > 0 && Stayed > 0);
+	TestTrue(TEXT("Au depart, des champs sur le coteau"), BeliefTestHill > 0);   // phase 11A : un village sur six choisit toute la plaine
 	return true;
 }
 
@@ -303,12 +306,13 @@ bool BeliefTestFloodScene(FAutomationTestBase& Test, uint64 Seed, bool bTwins, i
 	Test.AddInfo(FString::Printf(TEXT("Village au centre (%d, %d) m ; riviere en x = %d m ; limon de %d a %d m ; crue le jour %lld"),
 		Center.X, Center.Y, RiverX, PlainCellX * SimLand::CellMeters, Valley.EastSoilFromM, FloodDay));
 	Test.AddInfo(TEXT("Premiers choix :\n") + DescribeLandChoices(Scenes[0].World) + TEXT("\n") + DescribeBeliefs(Scenes[0].World));
-	Test.TestTrue(TEXT("Des champs des deux cotes : plaine et coteau"), [&]()
+	Test.TestTrue(TEXT("Des champs dans la plaine"), [&]()
 	{
 		int32 Plain = 0, Hill = 0;
 		for (const FSimParcel& P : Scenes[0].World.Parcels) { (P.CellX * SimLand::CellMeters < Valley.EastSoilFromM ? Plain : Hill) += 1; }
 		Test.AddInfo(FString::Printf(TEXT("Au depart : %d champs en plaine, %d sur le coteau"), Plain, Hill));
-		return Plain > 0 && Hill > 0;
+		BeliefTestHill += Hill;
+		return Plain > 0;
 	}());
 
 	// Dix ans, une semaine a la fois. Chaque debut de saison, la vie de chaque foyer paysan s'allonge d'une ligne.

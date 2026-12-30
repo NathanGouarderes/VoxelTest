@@ -22,6 +22,7 @@ enum class ESimEventType : uint8
 	CorpseFound = 13,      // phase 9 : Primary passe la ou git Secondary, et le voit
 	Brawl       = 14,      // phase 9 : une dispute tourne aux coups (hors de la decision en cours)
 	TripStep    = 15,      // phase 10D : Primary passe un camp, ou arrive. Perime si World.Journeys attend un autre numero
+	Ceremony    = 16,      // phase 11A : la fin de la ceremonie, une fois par semaine. Aucun personnage.
 	Count
 };
 

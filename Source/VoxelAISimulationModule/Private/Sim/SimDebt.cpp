@@ -214,6 +214,7 @@ namespace
 
 		FSimLocation* Home = SimStock::Find(World, R->State.Home);
 		FSimLocation* To = DebCreditorPlace(World, D);
+		if (Best != Forget) { TabooBroken(World, Debtor, ETaboo::BreakContract); }   // phase 11A
 		if (Best != Forget && C) { WitnessHome(World, C->State.Home, EFactType::DoesNotPay, Debtor, Creditor.Value); }
 		if (Best == Forget)
 		{
@@ -334,7 +335,7 @@ namespace
 				}
 				if (Guarantor.IsValid()) { Risk /= 2; }
 			}
-			const bool bGain = !bFree && ValueAt(World, L, ESimValue::Faith) < Rules.PiousFrom;
+			const bool bGain = !bFree && LendsForGain(World, L);
 			const int32 Will = 480 + 5 * Opinion + (bKin ? 150 : 0) + 2 * PersonalityAt(World, L, EPersonalityAxis::Loyalty)
 				+ (bGain ? 100 + 3 * (ValueAt(World, L, ESimValue::Money) - 50) : 3 * (ValueAt(World, L, ESimValue::Faith) - 50)) - Risk;
 			if (Will < 500)
@@ -347,6 +348,7 @@ namespace
 			const int32 Written = bGain ? (int32)((int64)Want * (DebOne + Rules.HiddenBase + Risk) / DebOne) : Want;
 			const EDebtUnit Unit = bGrain ? EDebtUnit::GrainKg : EDebtUnit::Deniers;
 			if (!AddDebt(World, Asker, Lender.Id, Written, Want, Unit, NextDueDay(World), Guarantor)) { return; }
+			if (bGain) { TabooBroken(World, Lender.Id, ETaboo::LendForGain); }
 			if (bGrain) { World.DebtStats.GrainLent += DebMoveGrain(World, *From, *To, Want); }
 			else { PayMoney(*From, *To, Want); World.DebtStats.PrivateLent += Want; }
 			++World.DebtStats.PrivateLoans;

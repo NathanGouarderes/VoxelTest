@@ -1272,7 +1272,7 @@ void ExecuteTownDues(FSimWorld& World)
 	{
 		for (FSimLocation& L : World.Locations)
 		{
-			if (L.Id == Hall->Id) { continue; }
+			if (L.Id == Hall->Id || L.Id == World.Cult.Place) { continue; }   // le lieu sacre ne paie pas la taille
 			const int64 Needed = L.Kind == ELocationKind::House ? (int64)E.StartPursePerMouth * L.Mouths : (int64)E.StartShopBox;
 			PayMoney(L, *Hall, FMath::Max<int64>(0, L.Money - Needed) * E.TaxPerMilleMonth / EcoOne);
 		}

@@ -28,8 +28,12 @@ struct FCountryDef
 	int32   UsuryTolerance = 0;          // 0 : interdit fort ; 100 : personne ne s'en soucie
 	int32   Toll = 10;                   // peage, pour mille de la charge (10D)
 	int32   Measure = 1000;              // le boisseau du pays, pour mille du notre (10D)
+	int32   Learning = 50, Tolerance = 50, Law = 50;   // phase 11A : ce pays, de 0 a 100
 	int32   MarketDay = 2, RestDay = 6;  // jours de la semaine, 0 a 6
 };
+
+/** LA definition d'un pays barbare : ni savoir, ni tolerance. Servitude, mariage et superstition en dependent. */
+inline bool IsBarbarous(const FCountryDef& Country) { return Country.Learning < 35 && Country.Tolerance < 35; }
 
 struct FCountryBook { TArray<FCountryDef> List; };
 

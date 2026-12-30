@@ -110,9 +110,10 @@ namespace
 			++World.CoupleStats.FoodAsked;
 			const int32 Will = 500 + 8 * GetOpinion(World, G.Head, Request.Asker, World.Now)
 				+ 3 * PersonalityAt(World, *Head, EPersonalityAxis::Loyalty)
-				+ 3 * (ValueAt(World, *Head, ESimValue::Faith) - 50) - 4 * (ValueAt(World, *Head, ESimValue::Money) - 50);
+				+ 3 * (ValueAt(World, *Head, ESimValue::Faith) - 50) - 4 * (ValueAt(World, *Head, ESimValue::Money) - 50) + TabooCost(World, *Head, ETaboo::RefuseHelp);
 			if (Will < 500)
 			{
+				TabooBroken(World, G.Head, ETaboo::RefuseHelp);
 				++World.CoupleStats.FoodRefused;
 				MergeOpinion(World, Request.Asker, G.Head, EOpinionReason::RefusedHelp, S.RefusedValue, S.RefusedCap, (FSimTime)S.RefusedYears * SimTime::Year);
 				const FLocationId Homes2[2] = { Request.Place, G.Home };

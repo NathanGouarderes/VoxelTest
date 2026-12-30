@@ -447,7 +447,7 @@ FSimConflictChoice WeighConflict(const FSimWorld& World, const FSimGrievance& G)
 		Out.Tried = (EConflictAct)S;
 		Out.Gain = G.Cause() == EGrievanceCause::Land && S >= 2 ? FMath::Clamp(3 * ValueAt(World, *H, ESimValue::Money), 0, C.LandGainMax) : 0;
 		Out.Attraction = G.Force * SimUtility::PersonalityWeight((int8)Aggressive) / CflOne + Out.Gain;
-		Out.Morale = C.StageGravity[S] * Virtue / 200;
+		Out.Morale = C.StageGravity[S] * Virtue / 200 + (S >= 4 ? TabooCost(World, *H, ETaboo::StrikeFirst) : 0);   // phase 11A
 		// Medire n'est puni par personne : ni peur, ni souci des siens.
 		Out.Fear = S >= 2 ? BelievedPunishment(World, *H, C.FearOfPunishment) * C.StageRisk[S] / CflOne : 0;
 		Out.Dependants = S >= 2 ? Children : 0;
@@ -506,6 +506,7 @@ void ConflictOnEncounter(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where
 			G.Stage = FMath::Max<uint8>(G.Stage, 4);
 			G.LastDay = CflToday(World);
 			++World.ConflictStats.Acts[(int32)EConflictAct::Assault];
+			TabooBroken(World, Holder, ETaboo::StrikeFirst);    // phase 11A
 			ExecuteBrawl(World, Holder, Target, Where);         // G n'est plus valide apres
 			return;
 		}

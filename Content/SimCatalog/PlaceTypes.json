@@ -21,5 +21,6 @@
 	{ "Name": "School", "Capacity": 30, "Equipment": [], "Activities": ["Activite.Apprendre"] },
 	{ "Name": "Stable", "Capacity": 8, "Equipment": [], "Activities": ["Activite.Travailler"] },
 	{ "Name": "LordBarn", "Capacity": 6, "Equipment": [], "Activities": ["Activite.Garde"] },
-	{ "Name": "LordCart", "Capacity": 2, "Equipment": [], "Activities": [] }
+	{ "Name": "LordCart", "Capacity": 2, "Equipment": [], "Activities": [] },
+	{ "Name": "Church", "Capacity": 200, "Equipment": [], "Activities": ["Activite.Prier"] }
 ]

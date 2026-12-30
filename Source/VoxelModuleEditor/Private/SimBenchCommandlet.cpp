@@ -148,6 +148,11 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Justice.bEnabled = !FParse::Param(*Params, TEXT("nojustice"));          // -nojustice : la phase 9B coupee (doit refaire la 9A)
 	Config.Craft.bEnabled = !FParse::Param(*Params, TEXT("nocraft"));              // -nocraft : la phase 10A coupee (doit refaire la 9)
 	Config.Market.bEnabled = !FParse::Param(*Params, TEXT("nomarket"));            // -nomarket : la phase 10B coupee (doit refaire la 10A)
+	Config.Faith.bEnabled = !FParse::Param(*Params, TEXT("nofaith")) && !FParse::Param(*Params, TEXT("notown")) && !FParse::Param(*Params, TEXT("nolord"));   // -nofaith : la phase 11A coupee (doit refaire la 10E)
+	FString Wanted;
+	if (FParse::Value(*Params, TEXT("country="), Wanted)) { Config.Country = FName(*Wanted); }   // -country=Valbrune : a l'origine, la carte donne toujours le meme pays
+	if (FParse::Value(*Params, TEXT("school="), Wanted)) { Config.Faith.ForcedSchool = FName(*Wanted); }
+	Config.Faith.bProofs = !FParse::Param(*Params, TEXT("noproof"));
 	Config.Lord.bEnabled = !FParse::Param(*Params, TEXT("nolord"));                // -nolord : la phase 10C coupee (doit refaire la 10B)
 	Config.Market.bStalls = !FParse::Param(*Params, TEXT("nostall"));
 	Config.Market.Fraud.bEnabled = !FParse::Param(*Params, TEXT("nofraud"));
@@ -307,9 +312,11 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeJourneys(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeAdventure(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHires(World));
+		UE_LOG(LogSimBench, Display, TEXT("Pays : %s"), *World.Country.ToString());
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFaith(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));
-		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);
+		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes (dont tromperies %lld) ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.WrongCheats, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);
 		if (Config.Talk.bRecordTalks) { UE_LOG(LogSimBench, Display, TEXT("%s"), *ListRumours(World, 30)); }
 		int32 Counts[(int32)EChronicleType::Count] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
 		for (const FChronicleEntry& E : World.Chronicle) { if (E.Time > PresentStart && (int32)E.Type < (int32)EChronicleType::Count) { ++Counts[(int32)E.Type]; } }

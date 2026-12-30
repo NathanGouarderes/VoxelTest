@@ -99,8 +99,8 @@ bool FSimCraftJobsTest::RunTest(const FString&)
 	FSimWorld World, Old;
 	CrfTestWorld(World, 1002, 60);
 	CrfTestWorld(Old, 1002, 60, false);
-	// 22 metiers s'apprennent. Le journalier (faute de mieux) et l'aventurier (on le devient) ne s'apprennent pas.
-	TestEqual(TEXT("24 metiers"), World.Jobs.Num(), 24);
+	// 22 metiers s'apprennent. Le journalier (faute de mieux), l'aventurier (on le devient) et le clerge (l'ecole le nomme, phase 11A) ne s'apprennent pas.
+	TestEqual(TEXT("25 metiers"), World.Jobs.Num(), 25);
 	TestEqual(TEXT("22 s'apprennent"), NumOpenJobs(World), 22);
 	TestEqual(TEXT("coupee : les sept metiers d'avant"), NumOpenJobs(Old), CraftOldJobs);
 	TArray<int32> Places;

@@ -37,6 +37,7 @@ enum class EActivityOption : uint8
 	Trade,                                      // phase 10B : aller au marche
 	HireWait, Serve,                            // phase 10B : chercher une journee, servir
 	School,                                     // phase 10C
+	Ceremony,                                   // phase 11A
 	Count
 };
 
@@ -65,6 +66,7 @@ enum class EScoreTerm : uint8
 	Avoid,       // phase 9 : quelqu'un qu'il evite y est
 	Moral,       // phase 9 : ce que sa morale et sa peur laissent passer
 	Rest,        // phase 10B : un jour de repos, on vous regarde
+	Faith,       // phase 11A : ce que son ecole aime ou interdit
 	Count
 };
 
@@ -160,7 +162,7 @@ struct FActivityOption
 	FSimActivityChoice Choice;
 	EActivityOption    Option = EActivityOption::Idle;
 	int32              Score = 0;
-	static constexpr int32 MaxTerms = 11;      // phase 7 : 5 ne suffisaient plus (champ : 5 + emotion, phobie, inertie, habitude = 9) ; un terme perdu fausserait la fiche
+	static constexpr int32 MaxTerms = 13;      // phase 7 : 5 ne suffisaient plus (champ : 5 + emotion, phobie, inertie, habitude = 9) ; un terme perdu fausserait la fiche
 	FActivityTermValue Terms[MaxTerms];
 	int32              NumTerms = 0;
 

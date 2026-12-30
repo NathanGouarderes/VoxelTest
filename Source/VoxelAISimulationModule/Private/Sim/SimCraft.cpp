@@ -11,7 +11,7 @@ bool CraftOn(const FSimWorld& World) { return World.Craft.bEnabled; }
 
 bool IsJobOpen(const FSimWorld& World, int32 JobIndex)
 {
-	return World.Jobs.IsValidIndex(JobIndex) && (CraftOn(World) || JobIndex < CraftOldJobs);
+	return World.Jobs.IsValidIndex(JobIndex) && (CraftOn(World) || JobIndex < CraftOldJobs) && (!World.Jobs[JobIndex].bClergy || FaithRuled(World));
 }
 
 int32 NumOpenJobs(const FSimWorld& World)

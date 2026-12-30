@@ -39,6 +39,7 @@
 #include "Sim/SimCountry.h"
 #include "Sim/SimPlayerTrade.h"
 #include "Sim/SimPlayerShop.h"
+#include "Sim/SimFaith.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -97,6 +98,9 @@ struct FSimWorldConfig
 	FTownRules         OtherTowns;
 	FJourneyRules      Journey;
 	FAdventureRules    Adventure;
+	FFaithRules        Faith;
+	FName              Country;                 // vide : celui de la carte. Les bancs et les essais en choisissent un
+	TSharedPtr<const FSchoolBook> Schools;      // phase 11A. Nul : le fichier livre
 	TArray<FTownSeed>  TownSeeds;               // phase 10D : les autres villes. Vide : aucune, et personne ne voyage
 	TSharedPtr<const FCountryBook> Countries;   // nul : le fichier livre
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
@@ -184,6 +188,8 @@ struct FSimWorld
 	FTownRules           TownRules;
 	FJourneyRules        JourneyRules;
 	FAdventureRules      Adventure;
+	FFaithRules          FaithRules;
+	TSharedPtr<const FSchoolBook> Schools;    // phase 11A : les ecoles ; une sauvegarde les ecrit par leur nom
 	TArray<FTownSeed>    TownSeeds;                 // configuration, jamais sauvegarde : ne sert qu'une fois
 	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
@@ -358,6 +364,10 @@ struct FSimWorld
 	TArray<uint64>               FactMask;          // phase 8C, derive : parallele a Facts. Un bit par coupable possible ; 0 : rien a lire
 	TArray<FSimHelpRequest>      HelpRequests;      // phase 8 : demandes d'aide de ce matin, triees (type, demandeur)
 
+	TArray<FSimFaith>            Faiths;            // phase 11A : PARALLELE a Population. Sauvegarde. Vide : phase coupee
+	FSimCult                     Cult;              // phase 11A : le lieu sacre, l'ecole du village. Sauvegarde
+	TArray<FSimExplanation>      Explanations;      // phase 11A : les derniers malheurs, expliques. Sauvegarde, borne
+
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
 	int32                        DailyRecipes = 0;  // recettes terminees aujourd'hui
@@ -392,6 +402,7 @@ struct FSimWorld
 	FMarketStats                 MarketStats;
 	FHireStats                   HireStats;
 	FOrderStats                  OrderStats;
+	FFaithStats                  FaithStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

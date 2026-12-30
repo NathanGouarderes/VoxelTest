@@ -265,6 +265,8 @@ namespace
 		case EFeelingCause::HouseBurnt:       return World.Conflict.Fire.MinDays;
 		case EFeelingCause::TookLife:         return World.Conflict.Plot.GuiltDays;
 		case EFeelingCause::Lacking:          return 30;
+		case EFeelingCause::Sin:              return 15;
+		case EFeelingCause::Prayed:           return 4;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -672,7 +674,9 @@ int32 GriefDays(const FSimWorld& World, const FNpcRecord& Record)
 {
 	const FEmotionRules& E = World.Emotion;
 	const int32 Fragility = FMath::Clamp(500 + (PersonalityAt(World, Record, EPersonalityAxis::Sociability) - PersonalityAt(World, Record, EPersonalityAxis::Discipline)) * 5 / 2, 0, EmoOne);
-	return E.GriefMinDays + E.GriefExtraDays * Fragility / EmoOne;
+	const int32 Days = E.GriefMinDays + E.GriefExtraDays * Fragility / EmoOne;
+	const FSimFaith* F = World.Faiths.Num() > 0 && FaithOn(World) ? FaithOf(World, Record) : nullptr;   // phase 11A : celui qui croit se console
+	return !F ? Days : F->Faith >= 70 ? Days * 8 / 10 : F->Faith < 15 ? Days * 12 / 10 : Days;
 }
 
 int32 PersonalityAt(const FSimWorld& World, const FNpcRecord& Record, EPersonalityAxis Axis)
@@ -690,9 +694,11 @@ int32 BirthValue(const FSimWorld& World, const FNpcRecord& Record, ESimValue Val
 
 int32 ValueAt(const FSimWorld& World, const FNpcRecord& Record, ESimValue Value)
 {
-	const int32 Birth = BirthValue(World, Record, Value);
+	const FSimFaith* F = FaithOf(World, Record);                // phase 11A : la foi vit dans Faiths ; l'ecole pese sur le reste
+	if (F && Value == ESimValue::Faith) { return F->Faith; }
+	const int32 Birth = BirthValue(World, Record, Value) + (F ? FaithValueBonus(World, *F, (int32)Value) : 0);
 	const int32 i = EmoMarksIndexOf(World, Record);
-	return i == INDEX_NONE ? Birth : FMath::Clamp(Birth + World.LifeMarks[i].ValueDrift[(int32)Value], 0, 100);
+	return i == INDEX_NONE ? FMath::Clamp(Birth, 0, 100) : FMath::Clamp(Birth + World.LifeMarks[i].ValueDrift[(int32)Value], 0, 100);
 }
 
 const FSimLifeMarks* FindLifeMarks(const FSimWorld& World, FNpcId Id)
@@ -897,6 +903,7 @@ void DriftPersonality(FSimWorld& World, FNpcId Id, EPersonalityAxis Axis, int32 
 void DriftValue(FSimWorld& World, FNpcId Id, ESimValue Value, int32 Points)
 {
 	if (!World.Emotion.bEnabled || Points == 0 || (int32)Value >= (int32)ESimValue::Count) { return; }
+	if (Value == ESimValue::Faith && World.Faiths.Num() > 0) { DriftFaith(World, Id, Points); return; }
 	FSimLifeMarks& M = EmoMarksOf(World, Id);
 	const int32 Cap = World.Emotion.DriftCap;
 	M.ValueDrift[(int32)Value] = (int8)FMath::Clamp((int32)M.ValueDrift[(int32)Value] + Points, -Cap, Cap);
@@ -1013,6 +1020,7 @@ void EmotionOnDeath(FSimWorld& World, FNpcId DeadId, bool bFamine)
 		}
 	}
 
+	FaithOnBurial(World, DeadId);
 	for (const FMourner& M : Mourners)
 	{
 		const FNpcRecord* O = World.FindNpc(M.Id);
@@ -1022,6 +1030,10 @@ void EmotionOnDeath(FSimWorld& World, FNpcId DeadId, bool bFamine)
 		const int32 Force = FMath::Clamp(M.Force * (EmoOne + Opinion * E.GriefOpinionWeight) / EmoOne, 0, EmoOne);
 		AddFeeling(World, M.Id, EEmotion::Grief, Force, M.Cause, DeadId.Value);
 		if (M.Cause == EFeelingCause::DeathOfSpouse) { AddFeeling(World, M.Id, EEmotion::Loneliness, E.WidowLoneliness, EFeelingCause::Widowed, DeadId.Value); }
+		if (M.Cause == EFeelingCause::DeathOfChild || M.Cause == EFeelingCause::DeathOfSpouse || M.Cause == EFeelingCause::DeathOfParent)   // phase 11A
+		{
+			FaithOnEvent(World, M.Id, M.Cause == EFeelingCause::DeathOfChild ? EFaithEvent::DeathOfChild : M.Cause == EFeelingCause::DeathOfSpouse ? EFaithEvent::DeathOfSpouse : EFaithEvent::DeathOfParent, DeadId.Value);
+		}
 		if (M.Cause == EFeelingCause::DeathOfChild) { DriftPersonality(World, M.Id, EPersonalityAxis::Sociability, E.ChildDeathSociability); }
 		if (bFamine && World.FindNpc(M.Id) && World.FindNpc(M.Id)->State.Home == Home)
 		{
@@ -1079,11 +1091,13 @@ void EmotionHarvestYear(FSimWorld& World)
 		{
 			AddFeeling(World, Id, EEmotion::Joy, E.GoodHarvestJoy, EFeelingCause::GoodHarvest, 0);
 			AddFeeling(World, Id, EEmotion::Pride, E.GoodHarvestPride, EFeelingCause::GoodHarvest, 0);
+			FaithOnEvent(World, Id, EFaithEvent::GoodHarvest);
 			if (Ratio >= E.HopeHarvestPerMille) { AddFeeling(World, Id, EEmotion::Hope, E.HarvestHope, EFeelingCause::GoodHarvest, 0); }
 		}
 		else if (Ratio <= E.BadHarvestPerMille)
 		{
 			AddFeeling(World, Id, EEmotion::Grief, E.BadHarvestGrief, EFeelingCause::BadHarvest, 0);
+			FaithOnEvent(World, Id, EFaithEvent::BadHarvest);
 		}
 	}
 }
@@ -1115,6 +1129,7 @@ void EmotionFloodLoss(FSimWorld& World, FLocationId Home, FIntPoint FieldCenterM
 	for (const FNpcId Id : Adults)
 	{
 		AddPhobia(World, Id, EPhobiaKind::Water, Cell, World.Emotion.WaterPhobiaRadiusM / SimLand::CellMeters, World.Emotion.PhobiaForceStart);
+		FaithOnEvent(World, Id, EFaithEvent::Flood);
 	}
 }
 
@@ -1171,6 +1186,7 @@ void EmotionAlms(FSimWorld& World, FNpcId Id)
 	const int32 Honour = ValueAt(World, *R, ESimValue::Honour);
 	AddFeeling(World, Id, EEmotion::Shame, World.Emotion.BetrayAlms * Honour / 100, EFeelingCause::Alms, 0);
 	DriftValue(World, Id, ESimValue::Honour, -1);
+	TabooBroken(World, Id, ETaboo::Beg);
 }
 
 void EmotionHelped(FSimWorld& World, FLocationId Home, FNpcId Helper)
@@ -1679,7 +1695,8 @@ int32 AlmsUrgency(const FSimWorld& World, const FNpcRecord& R, int32 Urgency)
 {
 	if (!World.Emotion.bEnabled) { return Urgency; }
 	// Trahir une valeur coute AVANT l'acte : avec 100 d'honneur, il reste 70 % de l'attrait. La faim finit par l'emporter.
-	return Urgency * (EmoOne - World.Emotion.AlmsHonourWeight * ValueAt(World, R, ESimValue::Honour)) / EmoOne;
+	const int32 Taboo = R.State.HungryDays >= 3 ? 0 : FMath::Min(700, TabooCost(World, R, ETaboo::Beg));   // phase 11A
+	return (int32)((int64)Urgency * (EmoOne - World.Emotion.AlmsHonourWeight * ValueAt(World, R, ESimValue::Honour)) / EmoOne * (EmoOne - Taboo) / EmoOne);
 }
 
 // =====================================================================
@@ -1857,7 +1874,7 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
 		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse"),
-		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute"), TEXT("la reussite d'un autre"), TEXT("une menace"), TEXT("on l'a vole ou saccage"), TEXT("sa maison a brule"), TEXT("a tue quelqu'un"), TEXT("il manque de tout") };
+		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute"), TEXT("la reussite d'un autre"), TEXT("une menace"), TEXT("on l'a vole ou saccage"), TEXT("sa maison a brule"), TEXT("a tue quelqu'un"), TEXT("il manque de tout"), TEXT("un interdit brise"), TEXT("une ceremonie") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

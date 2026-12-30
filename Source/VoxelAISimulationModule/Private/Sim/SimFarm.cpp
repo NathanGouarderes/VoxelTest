@@ -492,7 +492,7 @@ int64 FarmDayWorth(const FSimWorld& World, const FSimParcel& P, int32 Hands, int
 		if (Crop == ECrop::None) { continue; }
 		const int64 KgPerHa = S.Sown > 0 ? (int64)SoleYieldKg(Rules, P, s) * 10000 / FMath::Max(1, SoleAreaM2(P, s)) : (int64)Rules.Crops[(int32)Crop].YieldPerHectare * S.QualityPerMille / FarmOne * S.Soil / FarmOne;
 		const int64 Worth = KgPerHa * Rules.FullDayMinutes / PerHa * GoingPrice(World, World.Eco.Crop[(int32)Crop]) * Rules.Steps[(int32)Rule.Step].StakePerMille / FarmOne
-			* (FarmOne - World.Tenure.RentPerMille) / FarmOne;
+			* (FarmOne - World.Tenure.RentPerMille - TitheRate(World)) / FarmOne;
 		if (Worth * L <= BestWorth * Late) { continue; }
 		BestWorth = Worth;
 		Late = L;
@@ -638,9 +638,11 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 			const int32 Rent = (Cut - Wage) * World.Tenure.RentPerMille / FarmOne;
 			LordRent(World, World.Eco.Crop[(int32)S.Crop], Rent);     // phase 10C : elle attend au champ qu'on la porte
 			Stats.RentKg += Rent;
+			const int32 Tithe = (Cut - Wage) * TitheRate(World) / FarmOne;   // phase 11A : au lieu sacre, le jour meme
+			PayTithe(World, World.Eco.Crop[(int32)S.Crop], Tithe);
 			if (S.SheafKg > 0 && S.SheafCrop != S.Crop) { S.SheafKg = 0; }          // de vieilles gerbes d'un autre grain : les souris les ont eues
 			S.SheafCrop = S.Crop;
-			S.SheafKg = (uint16)FMath::Min<int32>(S.SheafKg + Cut - Wage - Rent, MAX_uint16);
+			S.SheafKg = (uint16)FMath::Min<int32>(S.SheafKg + Cut - Wage - Rent - Tithe, MAX_uint16);
 			P.YearHarvest = (uint16)FMath::Min<int32>(P.YearHarvest + Cut, MAX_uint16);
 			Stats.HarvestKg += Cut;
 		}
@@ -826,6 +828,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	AdventureVillageDay(World);                                // apres : les gardes sont rentres avec lui
 	PlayerTradeDay(World);                                     // phase 10E : prets, taches et ateliers des joueurs
 	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
+	FaithVillageDay(World, Date);                              // phase 11A : la foi, le clerge, la ceremonie du jour de repos
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
 	TradeVillageDay(World, Date);                              // phase 10A : metiers, ateliers, projets

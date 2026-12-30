@@ -24,7 +24,7 @@ struct FSimActivityChoice;
 enum class EOffice : uint8 { None = 0, Provost = 1, Sergeant = 2, Judge = 3, Count };
 enum class ECaseStage : uint8 { Inquiry = 0, Pressure = 1, Duel = 2, Closed = 3, Count };
 enum class EVerdict : uint8 { Open = 0, Guilty = 1, Freed = 2, Unsolved = 3, Count };
-enum class ESentence : uint8 { None = 0, Restore = 1, Fine = 2, Pillory = 3, Jail = 4, Banish = 5, Death = 6, Custody = 7, Count };
+enum class ESentence : uint8 { None = 0, Restore = 1, Fine = 2, Pillory = 3, Jail = 4, Banish = 5, Death = 6, Custody = 7, Asylum = 8, Count };
 enum class EDepositionKind : uint8 { Direct = 0, Hearsay = 1, Clue = 2, KnownConflict = 3, Alibi = 4, NamedByAccused = 5, Confession = 6, Denial = 7, Bribe = 8, Count };
 
 struct FSimOffice { FNpcId Npc; uint8 Office = 0; int32 SinceDay = 0; };
@@ -104,6 +104,8 @@ VOXELAISIMULATIONMODULE_API bool IsProven(int32 DirectWitnesses, bool bConfessed
 VOXELAISIMULATIONMODULE_API bool IsHalfProof(int32 DirectWitnesses, int32 SeriousClues);
 
 VOXELAISIMULATIONMODULE_API void HoldNpc(FSimWorld& World, FNpcId Npc, ESentence Kind, int32 Days, uint32 Case);   // l'enferme, quoi qu'il fasse
+/** Execute la peine deja ecrite dans l'affaire (phase 11A : apres un asile, ou malgre lui). */
+VOXELAISIMULATIONMODULE_API void CarryOutSentence(FSimWorld& World, uint32 Case);
 VOXELAISIMULATIONMODULE_API const FSimSentence* FindHeld(const FSimWorld& World, FNpcId Npc);   // enferme ou expose : il ne choisit plus
 VOXELAISIMULATIONMODULE_API FSimActivityChoice HeldActivity(const FSimWorld& World, const FNpcRecord& R);
 VOXELAISIMULATIONMODULE_API void HeldActivityEnd(FSimWorld& World, FNpcId Npc);                 // sa famille lui apporte a manger

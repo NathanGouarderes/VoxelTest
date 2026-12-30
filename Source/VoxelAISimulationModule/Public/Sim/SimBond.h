@@ -144,6 +144,7 @@ VOXELAISIMULATIONMODULE_API void  FriendsOf(const FSimWorld& World, FNpcId Id, T
 VOXELAISIMULATIONMODULE_API bool IsInPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now);
 VOXELAISIMULATIONMODULE_API bool IsSharingPlace(const FNpcRecord& R, FLocationId Location, FSimTime Now);
 VOXELAISIMULATIONMODULE_API void  RebuildBondDerived(FSimWorld& World);            // chargement, creation, apres le menage des opinions
+VOXELAISIMULATIONMODULE_API void  TidyOccupants(FSimWorld& World, FLocationId Place);   // retire ceux qui n'y sont plus, sans attendre la prochaine lecture
 VOXELAISIMULATIONMODULE_API void  RebuildBondLinks(FSimWorld& World);              // seulement les liens (apres CompactSocial)
 VOXELAISIMULATIONMODULE_API void  BondOnDailyLifeEnabled(FSimWorld& World);        // amorcage des liens, une seule fois
 VOXELAISIMULATIONMODULE_API void  BondOnActivityStart(FSimWorld& World, FNpcRecord& Record);

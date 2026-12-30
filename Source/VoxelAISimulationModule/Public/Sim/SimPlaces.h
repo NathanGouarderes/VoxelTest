@@ -74,6 +74,7 @@ struct FSimJobDef
 	FName   PlaceType;                              // type du lieu de travail cree pour ce metier
 	bool    bTownPaid = false;                      // ne fabrique rien : la halle le paie a la semaine
 	bool    bEssential = false;                     // phase 10A : au moins un des 300 habitants
+	bool    bClergy = false;                        // phase 11A : nomme par sa foi (SimCult.cpp), jamais embauche
 	bool    bLabourer = false;                      // phase 10A : celui qui n'a pas de place ailleurs
 	int32   Prestige = 400;                         // phase 10A : ce que le village en pense, 0 a 1000
 	int32   Risk = 50;                              // phase 10A : ce que tout le monde sait du danger, 0 a 1000

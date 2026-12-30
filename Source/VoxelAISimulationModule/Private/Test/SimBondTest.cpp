@@ -190,10 +190,20 @@ bool FSimBondVillageTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("ni trop d'amis ni trop de liens"), Over, 0);
 
 	// Les occupants inscrits : ceux qui n'y sont plus partent a la prochaine lecture du lieu, la liste ne grossit pas sans fin.
+	// Phase 11A : l'annee finit un soir de ceremonie, et la foule n'est effacee qu'a minuit. On compte donc le lendemain.
+	AdvanceSimTo(World, World.Now + SimTime::Day);
 	int32 Alive = 0, Listed = 0;
 	for (const FNpcRecord& R : World.Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
 	for (const TArray<FSimOccupant>& L : World.OccupantsOfLocation) { Listed += L.Num(); }
 	AddInfo(FString::Printf(TEXT("occupants inscrits : %d pour %d vivants"), Listed, Alive));
+	for (int32 i = 0; i < World.OccupantsOfLocation.Num(); ++i)
+	{
+		const TArray<FSimOccupant>& L = World.OccupantsOfLocation[i];
+		if (L.Num() < 12) { continue; }
+		int32 Here = 0;
+		for (const FSimOccupant& O : L) { Here += World.Population.IsValidIndex(O.Index) && IsSharingPlace(World.Population[O.Index], World.Locations[i].Id, World.Now) ? 1 : 0; }
+		AddInfo(FString::Printf(TEXT("lieu %d, %s : %d inscrits, %d presents"), i + 1, *World.Locations[i].PlaceType.ToString(), L.Num(), Here));
+	}
 	TestTrue(TEXT("occupants inscrits bornes"), Listed <= Alive);
 	return true;
 }

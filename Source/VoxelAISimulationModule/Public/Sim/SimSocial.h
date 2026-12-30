@@ -44,6 +44,9 @@ enum class EOpinionReason : uint8
 	BadBoss       = 26,  // phase 10
 	WorkedHoliday = 27,  // phase 10 : "il a travaille un jour saint"
 	OrderLate     = 28,  // phase 10B : "sa commande n'arrive pas"
+	FaithGap      = 29,  // phase 11A : "son pouvoir est une insulte a ma foi"
+	Blamed        = 30,  // phase 11A : "mon malheur vient de lui"
+	Sermon        = 31,  // phase 11A : "on nous a demande de l'aider"
 	Count
 };
 

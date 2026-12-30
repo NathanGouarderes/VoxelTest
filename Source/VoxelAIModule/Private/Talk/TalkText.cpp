@@ -264,6 +264,36 @@ namespace
 				{ TEXT("{S} aurait mené l'émeute du grain, à ce qu'il paraît."), TEXT("They say {S} led the grain riot.") },
 				{ TEXT("Nous avions faim. Je suis passé devant."), TEXT("We were hungry. I went first.") },
 				{ TEXT("On raconte que tu as mené l'émeute du grain."), TEXT("They say you led the grain riot.") } });
+			Add(EFactType::BrokeTaboo, {
+				{ TEXT("{S} a brisé un interdit de sa foi, je l'ai vu de mes yeux."), TEXT("{S} broke a rule of the faith, I saw it myself.") },
+				{ TEXT("{S} a brisé un interdit de sa foi, on me l'a dit."), TEXT("{S} broke a rule of the faith, or so I was told.") },
+				{ TEXT("{S} aurait brisé un interdit de sa foi, à ce qu'il paraît."), TEXT("They say {S} broke a rule of the faith.") },
+				{ TEXT("J'ai brisé un interdit de ma foi. Je n'en suis pas fier."), TEXT("I broke a rule of my faith. I take no pride in it.") },
+				{ TEXT("On raconte que tu as brisé un interdit de ta foi."), TEXT("They say you broke a rule of your faith.") } });
+			Add(EFactType::Unbeliever, {
+				{ TEXT("{S} ne croit plus à rien, je le tiens de sa bouche."), TEXT("{S} no longer believes in anything, I heard it from {S}.") },
+				{ TEXT("{S} ne croit plus à rien, on me l'a dit."), TEXT("{S} no longer believes in anything, or so I was told.") },
+				{ TEXT("{S} ne croirait plus à rien, à ce qu'il paraît."), TEXT("They say {S} no longer believes in anything.") },
+				{ TEXT("Je ne crois plus. Ne le répète pas."), TEXT("I no longer believe. Keep it to yourself.") },
+				{ TEXT("On raconte que tu ne crois plus à rien."), TEXT("They say you no longer believe in anything.") } });
+			Add(EFactType::SawSign, {
+				{ TEXT("{S} porte un vrai pouvoir, je l'ai vu de mes yeux."), TEXT("{S} holds a true power, I saw it myself.") },
+				{ TEXT("{S} porte un vrai pouvoir, on me l'a dit."), TEXT("{S} holds a true power, or so I was told.") },
+				{ TEXT("{S} porterait un vrai pouvoir, à ce qu'il paraît."), TEXT("They say {S} holds a true power.") },
+				{ TEXT("Quelque chose est passé à travers moi. Je ne sais pas l'expliquer."), TEXT("Something went through me. I cannot explain it.") },
+				{ TEXT("On raconte que tu portes un vrai pouvoir."), TEXT("They say you hold a true power.") } });
+			Add(EFactType::BrokeAsylum, {
+				{ TEXT("{S} a brisé l'asile du lieu sacré, je l'ai vu de mes yeux."), TEXT("{S} broke the asylum of the sacred place, I saw it myself.") },
+				{ TEXT("{S} a brisé l'asile du lieu sacré, on me l'a dit."), TEXT("{S} broke the asylum of the sacred place, or so I was told.") },
+				{ TEXT("{S} aurait brisé l'asile du lieu sacré, à ce qu'il paraît."), TEXT("They say {S} broke the asylum of the sacred place.") },
+				{ TEXT("La loi passe avant l'asile. J'ai fait ce qu'il fallait."), TEXT("The law comes before asylum. I did what had to be done.") },
+				{ TEXT("On raconte que tu as brisé l'asile du lieu sacré."), TEXT("They say you broke the asylum of the sacred place.") } });
+			Add(EFactType::ChangedFaith, {
+				{ TEXT("{S} a changé de foi, je l'ai vu de mes yeux."), TEXT("{S} changed faith, I saw it myself.") },
+				{ TEXT("{S} a changé de foi, on me l'a dit."), TEXT("{S} changed faith, or so I was told.") },
+				{ TEXT("{S} aurait changé de foi, à ce qu'il paraît."), TEXT("They say {S} changed faith.") },
+				{ TEXT("J'ai changé de foi. J'ai mes raisons."), TEXT("I changed faith. I have my reasons.") },
+				{ TEXT("On raconte que tu as changé de foi."), TEXT("They say you changed faith.") } });
 			Add(EFactType::SeeksWork, {
 				{ TEXT("{S} cherche du travail, je l'ai vu de mes yeux."), TEXT("{S} is looking for work, I saw it myself.") },
 				{ TEXT("{S} cherche du travail, on me l'a dit."), TEXT("{S} is looking for work, or so I was told.") },

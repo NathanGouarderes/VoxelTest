@@ -209,7 +209,8 @@ int32 RestDayPerMille(const FSimWorld& World, const FNpcRecord& R, const FActivi
 	default: return HirOne;                                      // les betes, les soins, la garde, la cuisine : excuses
 	}
 	if (HirExcused(World, O.Choice.Recipe)) { return HirOne; }
-	return HirOne - (int32)((int64)World.Hire.RestCost * FMath::Clamp(ValueAt(World, R, ESimValue::Faith), 0, 100) / 100 * Seen / HirOne);
+	const int32 Weight = RestDayWeight(World, R);                // phase 11A : le jour saint de certaines ecoles
+	return FMath::Max(100, HirOne - (int32)((int64)World.Hire.RestCost * FMath::Clamp(ValueAt(World, R, ESimValue::Faith), 0, 100) / 100 * Seen / HirOne * Weight / HirOne));
 }
 
 void RestDaySeen(FSimWorld& World, FNpcId Worker, FRecipeIndex Recipe, FLocationId Place)
@@ -219,6 +220,7 @@ void RestDaySeen(FSimWorld& World, FNpcId Worker, FRecipeIndex Recipe, FLocation
 	const FNpcRecord* Me = World.FindNpc(Worker);
 	if (!L || !Me || World.Population.Num() == 0) { return; }
 	if (L->Kind == ELocationKind::House) { return; }             // la cuisine, chez soi
+	TabooBroken(World, Worker, ETaboo::WorkRestDay);
 	const FIntPoint At(L->PositionMeters.X, L->PositionMeters.Y);
 	const FLocationId MyHome = Me->State.Home;
 	const int32 N = World.Population.Num();
@@ -318,7 +320,7 @@ void HireVillageDay(FSimWorld& World)
 		const FSimLocation* Home = FindLocation(World, R.State.Home);
 		if (!Home || Home->Money > Wage * Rules.SeekBelowDays) { continue; }
 		const FSimJobDef* Job = FindJob(World, R.State.Job);
-		if ((Job && Job->bTownPaid) || IsNoble(World, R) || FindHire(World, R.Identity.Id) || FindHeld(World, R.Identity.Id) || FindOutlaw(World, R.Identity.Id) || IsTravelling(World, R.Identity.Id) || IsBedridden(World, R.Identity.Id)) { continue; }
+		if ((Job && (Job->bTownPaid || Job->bClergy)) || IsNoble(World, R) || FindHire(World, R.Identity.Id) || FindHeld(World, R.Identity.Id) || FindOutlaw(World, R.Identity.Id) || IsTravelling(World, R.Identity.Id) || IsBedridden(World, R.Identity.Id)) { continue; }
 		int64 Otherwise = Wage * Rules.IdlePerMille / HirOne;
 		const bool bCraft = Job && !Job->bWorksLand && !Job->bLabourer && !FindAdventurer(World, R.Identity.Id);   // entre deux contrats, un aventurier fait des journees
 		const bool bFree = !R.State.Spouse.IsValid() && !bCraft && (Age <= Rules.ServantMaxAge || !FindParcel(World, R.State.Home));

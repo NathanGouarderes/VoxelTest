@@ -11,6 +11,9 @@
 //  Contrat : le meme jour donne TOUJOURS la meme reponse, dans n'importe quel ordre de lecture. Rien a sauvegarder.
 // =====================================================================
 
+// Phase 11A : d'ou vient ce temps. Rien ne le fabrique encore : seuls les essais creent une tempete magique.
+enum class EWeatherCause : uint8 { Natural = 0, Conjured = 1 };
+
 struct FSimWeatherDay
 {
 	int32 MinTempDeciC = 100;            // temperature la plus basse du jour, en dixiemes de degre
@@ -19,6 +22,7 @@ struct FSimWeatherDay
 	int32 HailPerMille = 0;              // part de la recolte hachee sous l'orage. 0 = pas de grele
 	int32 HailRadiusM = 0;               // la grele est LOCALE : un disque, pas tout le village
 	FIntPoint HailOffsetM = FIntPoint::ZeroValue;   // centre du disque, depuis le centre du village
+	EWeatherCause Cause = EWeatherCause::Natural;
 };
 
 class ISimWeather

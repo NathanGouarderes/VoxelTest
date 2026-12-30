@@ -45,6 +45,7 @@ namespace
 		SimWorldLord = 19,                                    // + le seigneur, la crise, le pays
 		SimWorldTowns = 20,                                   // + les autres villes, les voyages
 		SimWorldPlayerTrade = 21,                             // + marchandages, taches, prets et ateliers des joueurs
+		SimWorldFaith = 22,                                   // + la foi de chacun, le lieu sacre
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -409,10 +410,14 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.TownRules = Config.OtherTowns;
 	World.JourneyRules = Config.Journey;
 	World.Adventure = Config.Adventure;
+	World.FaithRules = Config.Faith;
+	if (!Config.Country.IsNone()) { World.Country = Config.Country; }
+	World.Schools = Config.Schools;
 	World.TownSeeds = Config.TownSeeds;
 	World.Countries = Config.Countries;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
+	if (!World.Schools.IsValid()) { World.Schools = LoadDefaultSchools(); }
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
 	World.SoilWaterTenthMm = ReplaySoilWater(World);
 
@@ -438,6 +443,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	EnsureCemetery(World);                                         // phase 7 : APRES les champs, sur une cellule libre ; les parcelles ne changent pas
 	EnsureLord(World, World.Domain.Home);
 	ApplyCountry(World);
+	ApplyFaithRules(World);
 
 	// Economie (si un catalogue est fourni) : indices resolus, puis stocks de depart et compteurs.
 	RebuildDailyLifeDerived(World);
@@ -570,6 +576,7 @@ void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rn
 	AddMemory(W, PartnerId, MarriageEntry, EMemoryRelation::Self, S.MarriageImportance, SimYears(S.MarriageFadeYears));
 	EmotionOnMarriage(W, SeekerId, PartnerId);
 	TalkOnMarriage(W, SeekerId, PartnerId);
+	FaithOnMarriage(W, SeekerId, PartnerId);                   // phase 11A : le moins croyant y pense
 	ConflictOnMarriage(W, SeekerId, PartnerId);                // phase 9 : celui qui aimait l'un des deux
 }
 
@@ -646,6 +653,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::PlotStep:        ExecutePlotStep(World, Event.Primary);     break;
 		case ESimEventType::CorpseFound:     ExecuteCorpseFound(World, Event.Primary, Event.Secondary); break;
 		case ESimEventType::TripStep:        ExecuteJourneyStep(World, Event.Primary, Event.Seq); break;
+		case ESimEventType::Ceremony:        ExecuteCeremony(World);                    break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
@@ -1041,6 +1049,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	if (Version >= SimWorldPlayerTrade) { SerializePlayerTradeBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.PlayerDeals.Empty(); World.PlayerTasks.Empty(); World.PlayerLoans.Empty(); World.PlayerSeen.Empty(); World.PlayerShops.Empty(); }
 
+	// --- Version 22 : la phase 11A. Plus ancien : chacun recevra sa foi la nuit prochaine, celle qu'il avait deja. ---
+	if (Version >= SimWorldFaith) { SerializeFaithBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.Faiths.Empty(); World.Cult = FSimCult(); World.Explanations.Empty(); }
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -1073,6 +1085,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 		if (Version < SimWorldMarket && World.bStocksSeeded) { AdoptNegativePurses(World); }   // une bourse negative devient un contrat
 		if (Version < SimWorldLord) { EnsureLord(World, FLocationId()); }   // personne au donjon : le village se choisit un seigneur
 		ApplyCountry(World);                                       // les regles du pays ne sont pas sauvees : son nom, si
+		ApplyFaithRules(World);
 		if (World.Emotion.bEnabled && !World.Cemetery.IsValid()) { EnsureCemetery(World); }   // ancienne sauvegarde : le village se donne un cimetiere
 		if (Version < SimWorldFarm)
 		{

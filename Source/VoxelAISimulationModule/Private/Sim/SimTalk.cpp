@@ -63,6 +63,11 @@ namespace
 		{ TEXT("a refuse du pain aux pauvres"), -25, 100, 900, 1825, ESimValue::Count, false, false, false },
 		{ TEXT("a triche sur l'impot"),      -5,  500,  400,   365, ESimValue::Count,  false, false, false },
 		{ TEXT("a mene l'emeute"),            5,  400,  900,  1825, ESimValue::Count,  false, false, false },
+		{ TEXT("a brise un interdit"),       -5,  300,  400,   365, ESimValue::Faith,  false, false, false },
+		{ TEXT("ne croit plus"),            -10,  900,  600,  1825, ESimValue::Faith,  false, false, false },
+		{ TEXT("porte un vrai pouvoir"),      0,  100,  950,  7300, ESimValue::Count,  false, false, false },
+		{ TEXT("a brise l'asile"),          -30,  100,  950,  7300, ESimValue::Faith,  false, false, false },
+		{ TEXT("a change de foi"),            0,  200,  600,  1095, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

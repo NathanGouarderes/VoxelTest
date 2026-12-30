@@ -142,6 +142,7 @@ namespace
 	// Ce que voit un foyer : sa maison, son caractere, ce qu'il perdrait a quitter sa terre.
 	struct FTenureContext
 	{
+		int32 ClearTaboo = 0;                                      // phase 11A : ce que sa foi lui fait perdre a defricher
 		FLocationId Home;
 		FIntVector  HomeMeters = FIntVector::ZeroValue;
 		int32       OwnParcel = INDEX_NONE;
@@ -235,8 +236,8 @@ namespace
 		Terms[(int32)ELandTerm::Prudence] = Harvest * Risk / TenureOne * Ctx.Prudence / TenureOne;
 		Terms[(int32)ELandTerm::Travel] = Harvest * WalkMs / DayMs;
 		Terms[(int32)ELandTerm::Work] = (int64)O.PrepMinutes * T.WorkDayMeals / FMath::Max(1, Farm.FullDayMinutes) / FMath::Max(1, T.AmortizeYears);
-		Terms[(int32)ELandTerm::Rent] = Harvest * T.RentPerMille / TenureOne;
-		Terms[(int32)ELandTerm::Change] = O.Origin == ELandOrigin::Own ? 0 : Ctx.ChangeMeals;
+		Terms[(int32)ELandTerm::Rent] = Harvest * (T.RentPerMille + TitheRate(World)) / TenureOne;
+		Terms[(int32)ELandTerm::Change] = (O.Origin == ELandOrigin::Own ? 0 : Ctx.ChangeMeals) + (O.HasClearing() ? Harvest * Ctx.ClearTaboo / TenureOne : 0);   // phase 11A : la foret est sacree
 
 		int64 Value = Harvest;
 		for (int32 t = (int32)ELandTerm::Risk; t < (int32)ELandTerm::Count; ++t) { Value -= Terms[t]; }
@@ -470,6 +471,7 @@ namespace
 		const int32 Discipline = Head ? PersonalityAt(World, *Head, EPersonalityAxis::Discipline) : 0;
 		Ctx.Head = H.Head;
 		Ctx.EmoRisk = MakeEmotionRiskView(World, H.Head);
+		if (const FNpcRecord* Pious = World.Faiths.Num() > 0 ? World.FindNpc(H.Head) : nullptr) { Ctx.ClearTaboo = TabooCost(World, *Pious, ETaboo::ClearLand); }
 		Ctx.Prudence = (100 - Courage) * T.PrudenceMaxPerMille / 200;
 		Ctx.BadYearPerMille = BeliefBadYearPerMille(World, Ctx.Belief);
 		Ctx.FloodYearPerMille = BeliefFloodYearPerMille(World, Ctx.Belief, Courage);
@@ -822,6 +824,7 @@ void ReconsiderLand(FSimWorld& World, ELandTrigger Trigger, int32 SeasonSlot)
 				else
 				{
 					TenureGrant(World, *LandJob, Homes[D.Slot], O);
+					if (O.HasClearing()) { TabooBroken(World, Homes[D.Slot].Head, ETaboo::ClearLand); }
 					GrantedKeys.Add(Claims[i].Key);
 					Clearings += World.bDailyLifeEnabled && O.HasClearing() ? 1 : 0;
 					D.Granted = D.Claims[D.Next];

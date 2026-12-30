@@ -503,6 +503,25 @@ void TheftVillageDay(FSimWorld& World)
 	}
 }
 
+int64 EmbezzleBox(FSimWorld& World, FNpcId Thief, FLocationId Place, int64 Deniers)
+{
+	const FNpcRecord* R = World.FindNpc(Thief);
+	FSimLocation* Box = SimStock::Find(World, Place);
+	FSimLocation* Home = R ? SimStock::Find(World, R->State.Home) : nullptr;
+	const FNpcId Lord = HouseholdHead(World, World.Domain.Home);
+	const int64 Took = Box && Home && ConflictOn(World) ? FMath::Clamp<int64>(Deniers, 0, FMath::Max<int64>(0, Box->Money)) : 0;
+	if (Took <= 0 || !Lord.IsValid() || Lord == Thief) { return 0; }
+	PayMoney(*Box, *Home, Took);
+	ThfRecord(World, ECrimeKind::Theft, EGrievanceCause::None, Thief, Lord, Place, FName(), (int32)FMath::Min<int64>(Took, MAX_int32));
+	const FNpcId Pupil = World.Cult.Pupil;                          // celui qui balaie voit la caisse
+	if (Pupil.IsValid() && World.FindNpc(Pupil) && ThfDraw(World, 40, Pupil.Value, (uint64)ThfToday(World)) < 200)
+	{
+		WitnessFact(World, Pupil, EFactType::Stole, Thief, Lord.Value);
+		ThfComplain(World, EFactType::Stole, Lord, Place, ThfToday(World), (int32)FMath::Min<int64>(Took, MAX_int32), false, 500);
+	}
+	return Took;
+}
+
 bool ValidateTheft(const FSimWorld& World, FString& OutError)
 {
 	for (int32 k = 0; k < World.Loot.Num(); ++k)

@@ -122,8 +122,9 @@ namespace
 		{
 			for (const FSimGrievance& G : World.Grievances)
 			{
-				if (G.Holder != Who || G.Force < J.LieForce || !JstAdultLive(World, G.Target) || G.Target == C.Victim || JstDraw(World, 1, Who.Value, C.Id) >= J.LiePerMille) { continue; }
+				if (G.Holder != Who || G.Force < J.LieForce || !JstAdultLive(World, G.Target) || G.Target == C.Victim || JstDraw(World, 1, Who.Value, C.Id) >= J.LiePerMille * (1000 - FMath::Min(900, TabooCost(World, *R, ETaboo::FalseWitness))) / 1000) { continue; }
 				++S.Lies;
+				TabooBroken(World, Who, ETaboo::FalseWitness);
 				JstDirect(World, C, Who, G.Target, Trust);
 				return;
 			}
@@ -142,9 +143,11 @@ namespace
 
 			// Parler ou se taire : honneur, foi, confiance dans le prevot ; contre le lien avec le coupable, et la peur de lui.
 			const bool bNamedKin = JstKin(*R, *Named);
+			const bool bFriend = GetOpinion(World, Who, F.Subject, World.Now) >= 40;   // phase 11A
 			const int32 Speak = 500 + 3 * Honour + 2 * Faith + 2 * GetOpinion(World, Who, Provost, World.Now) + (JstKin(*R, *Victim) ? 400 : 0);
 			const int32 Silence = 300 + 4 * FMath::Max(0, GetOpinion(World, Who, F.Subject, World.Now)) + (bNamedKin ? 600 : 0)
-				+ 2 * FMath::Max(0, PersonalityAt(World, *Named, EPersonalityAxis::Aggressiveness)) - 2 * PersonalityAt(World, *R, EPersonalityAxis::Courage);
+				+ 2 * FMath::Max(0, PersonalityAt(World, *Named, EPersonalityAxis::Aggressiveness)) - 2 * PersonalityAt(World, *R, EPersonalityAxis::Courage)
+				+ (bFriend ? TabooCost(World, *R, ETaboo::InformOnFriend) : 0);
 			if (Silence > Speak)
 			{
 				++S.Silent;
@@ -157,6 +160,7 @@ namespace
 				}
 				continue;
 			}
+			if (bFriend) { TabooBroken(World, Who, ETaboo::InformOnFriend); }
 			if (bDirect) { JstDirect(World, C, Who, F.Subject, Trust); }
 			else if (bAct)
 			{
@@ -325,6 +329,8 @@ namespace
 		return true;
 	}
 
+	void JstExecute(FSimWorld& World, uint32 CaseId, int32 Days);
+
 	void JstSentence(FSimWorld& World, uint32 CaseId)
 	{
 		FSimCase* C = JstCase(World, CaseId);
@@ -383,6 +389,17 @@ namespace
 		AddFeeling(World, Accused, EEmotion::Shame, Kind == ESentence::Pillory ? 700 : 350, EFeelingCause::Danger, 0);
 		for (FSimGrievance& G : World.Grievances) { if ((G.Holder == C->Victim || G.Holder == C->Plaintiff) && G.Target == Accused) { G.Force = (int16)(G.Force * 6 / 10); } }   // il a obtenu quelque chose
 		JstProclaim(World, *C, Kind == ESentence::Pillory || Kind == ESentence::Death);
+		if (Kind != ESentence::Restore && Kind != ESentence::Fine && SeekAsylum(World, Accused, CaseId)) { return; }   // phase 11A
+		JstExecute(World, CaseId, Days);
+	}
+
+	// La peine ecrite dans l'affaire. Days : pilori ou cachot.
+	void JstExecute(FSimWorld& World, uint32 CaseId, int32 Days)
+	{
+		const FSimCase* C = JstCase(World, CaseId);
+		if (!C || !JstLive(World, C->Accused)) { return; }
+		const FNpcId Accused = C->Accused;
+		ESentence Kind = (ESentence)C->Sentence;
 		if (Kind == ESentence::Death && IsAllowedTarget(World, FindOffice(World, EOffice::Provost), Accused, EViolenceKind::Execute))
 		{
 			World.Sentences.RemoveAll([Accused](const FSimSentence& X) { return X.Npc == Accused; });
@@ -644,6 +661,14 @@ void HoldNpc(FSimWorld& World, FNpcId Npc, ESentence Kind, int32 Days, uint32 Ca
 	if (R && R->State.Activity.Type == ENpcActivity::None) { BeginChosenActivity(World, Npc, HeldActivity(World, *R)); }
 }
 
+void CarryOutSentence(FSimWorld& World, uint32 Case)
+{
+	const FSimCase* C = JstCase(World, Case);
+	if (!C) { return; }
+	JstRelease(World, C->Accused);
+	JstExecute(World, Case, C->Sentence == (uint8)ESentence::Pillory ? 1 : C->Grave || C->Fact == EFactType::SetFire ? 90 : 30);
+}
+
 bool JusticeOn(const FSimWorld& World) { return World.Justice.bEnabled && ConflictOn(World); }
 bool IsProven(int32 Direct, bool bConfessedTwice) { return Direct >= 2 || bConfessedTwice; }
 bool IsHalfProof(int32 Direct, int32 SeriousClues) { return Direct == 1 || SeriousClues >= 2; }
@@ -789,7 +814,13 @@ void JusticeVillageDay(FSimWorld& World)
 	SightVillageDay(World);
 	TArray<FNpcId> Out;
 	for (const FSimSentence& S : World.Sentences) { if (Today >= S.UntilDay || !JstLive(World, S.Npc)) { Out.Add(S.Npc); } }
-	for (const FNpcId Npc : Out) { JstRelease(World, Npc); }
+	for (const FNpcId Npc : Out)
+	{
+		const FSimSentence* Held = FindHeld(World, Npc);
+		const uint32 Asylum = Held && Held->Kind == (uint8)ESentence::Asylum ? Held->Case : 0;
+		JstRelease(World, Npc);
+		if (Asylum != 0) { AsylumEnd(World, Npc, Asylum); }          // phase 11A : se rendre, ou partir
+	}
 	JstBlackmailDay(World);
 	JstHearConfessions(World);
 	const FNpcId Provost = FindOffice(World, EOffice::Provost);
@@ -819,6 +850,7 @@ FSimActivityChoice HeldActivity(const FSimWorld& World, const FNpcRecord& R)
 	const bool bDay = Hour >= 6 && Hour < 21;
 	FLocationId Cell = World.Eco.Hall.IsValid() ? World.Eco.Hall : R.State.Home;
 	for (const FSimLocation& L : World.Locations) { if (L.PlaceType == FName(TEXT("Barracks"))) { Cell = L.Id; break; } }
+	if (S && S->Kind == (uint8)ESentence::Asylum && World.Cult.Place.IsValid()) { Cell = World.Cult.Place; }   // phase 11A
 	FSimActivityChoice C;
 	C.Type = bDay ? ENpcActivity::Held : ENpcActivity::Sleep;
 	C.Location = bDay && S && S->Kind == (uint8)ESentence::Pillory && World.Eco.Hall.IsValid() ? World.Eco.Hall : Cell;
@@ -890,7 +922,7 @@ FString FormatCase(const FSimWorld& World, uint32 Id)
 {
 	static const TCHAR* Kinds[] = { TEXT("temoin direct"), TEXT("oui-dire"), TEXT("indice"), TEXT("conflit connu"), TEXT("alibi"), TEXT("nomme par l'accuse"), TEXT("aveu"), TEXT("se retracte"), TEXT("pot-de-vin") };
 	static const TCHAR* Verdicts[] = { TEXT("en cours"), TEXT("coupable"), TEXT("relache"), TEXT("sans preuve") };
-	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde") };
+	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde"), TEXT("asile") };
 	static_assert(UE_ARRAY_COUNT(Kinds) == (int32)EDepositionKind::Count && UE_ARRAY_COUNT(Verdicts) == (int32)EVerdict::Count && UE_ARRAY_COUNT(Penalties) == (int32)ESentence::Count, "un nom par valeur");
 	const FSimCase* C = FindCase(World, Id);
 	if (!C) { return FString::Printf(TEXT("Affaire %u : inconnue"), Id); }

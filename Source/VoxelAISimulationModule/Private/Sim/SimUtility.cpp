@@ -306,6 +306,8 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	if (MarketOn(World) && !IsBedridden(World, R.Identity.Id)) { AddMarketOptions(World, R, Food, Options); }
 	if (HiresOn(World) && !IsBedridden(World, R.Identity.Id)) { AddHireOptions(World, R, Options); }
 	if (LordOn(World) && !IsBedridden(World, R.Identity.Id)) { AddSchoolOptions(World, R, Options); }
+	const bool bFaith = World.Faiths.Num() > 0 && FaithOn(World);
+	if (bFaith && !IsBedridden(World, R.Identity.Id)) { AddFaithOptions(World, R, Options); }
 
 	// --- Ne rien faire : le plancher ---
 	{
@@ -325,7 +327,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		{
 			return O.Option == EActivityOption::Craft || O.Option == EActivityOption::Field || O.Option == EActivityOption::Help
 				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry || O.Option == EActivityOption::Trade
-				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve || O.Option == EActivityOption::School;
+				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve || O.Option == EActivityOption::School || O.Option == EActivityOption::Ceremony;
 		});
 	}
 
@@ -337,6 +339,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		const int32 Habit = HabitBonus(World, Mind, O.Choice.Type, Now);
 		if (Habit > 0) { UtilApply(O, EScoreTerm::Habit, One + Habit); }
 		if (const int32 Rest = RestDayPerMille(World, R, O); Rest != One) { UtilApply(O, EScoreTerm::Rest, Rest); }
+		if (bFaith) { if (const int32 W = FaithOptionPerMille(World, R, O); W != One) { UtilApply(O, EScoreTerm::Faith, W); } }
 		if (World.Grievances.Num() > 0) { UtilApply(O, EScoreTerm::Avoid, ConflictPlacePerMille(World, R.Identity.Id, O.Choice.Location)); }   // phase 9 : celui qu'il evite y est
 	}
 }

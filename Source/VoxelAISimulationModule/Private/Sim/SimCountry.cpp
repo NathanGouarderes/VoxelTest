@@ -95,6 +95,9 @@ bool ParseCountries(const FString& Json, FCountryBook& Out, TArray<FString>& Out
 		Read(TEXT("Oven"), C.Oven, 0, 200);
 		Read(TEXT("HomeTax"), C.HomeTax, 0, 200);
 		Read(TEXT("Tithe"), C.Tithe, 0, 100);
+		Read(TEXT("Learning"), C.Learning, 0, 100);
+		Read(TEXT("Tolerance"), C.Tolerance, 0, 100);
+		Read(TEXT("Law"), C.Law, 0, 100);
 		Read(TEXT("UsuryTolerance"), C.UsuryTolerance, 0, 100);
 		Read(TEXT("Toll"), C.Toll, 0, 200);
 		Read(TEXT("Measure"), C.Measure, 500, 2000);
