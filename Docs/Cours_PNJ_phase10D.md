@@ -2443,6 +2443,31 @@ Version 20, dans sa propre fonction, et la caisse des villes dans le total de l'
  	if (Ar.IsLoading() && !Ar.IsError())
 ```
 
+### `Source/VoxelAISimulationModule/Private/Test/SimEmotionTest.cpp` (modifié)
+
+Cet essai fabrique à la main une vieille sauvegarde : il lui manquait les blocs de cette partie.
+
+```diff
+--- avant
++++ apres
+@@ -10,4 +10,7 @@
+ #include "Sim/SimUtility.h"
+ #include "Sim/SimEconomy.h"
++#include "Sim/SimAdventure.h"
++#include "Sim/SimJourney.h"
++#include "Sim/SimTown.h"
+ 
+ #if WITH_DEV_AUTOMATION_TESTS
+@@ -702,4 +705,7 @@
+ 		SerializeCrisisBlock(Writer, P6);
+ 		SerializeCountryBlock(Writer, P6);
++		SerializeTownBlock(Writer, P6);                           // la 10D
++		SerializeJourneyBlock(Writer, P6);
++		SerializeAdventureBlock(Writer, P6);
+ 		Bytes.SetNum(Bytes.Num() - Tail.Num());
+ 	}
+```
+
 ### `Source/VoxelAISimulationModule/Private/Test/SimJourneyTest.cpp` (nouveau fichier)
 
 Huit essais, dont un camp installé au bord d'une route : aucun des neuf villages du banc n'en avait.

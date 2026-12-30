@@ -824,6 +824,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	TownVillageDay(World, Date);                               // phase 10D : les autres villes
 	JourneyVillageDay(World);                                  // phase 10D : qui part, qui rentre
 	AdventureVillageDay(World);                                // apres : les gardes sont rentres avec lui
+	PlayerTradeDay(World);                                     // phase 10E : prets, taches et ateliers des joueurs
 	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs

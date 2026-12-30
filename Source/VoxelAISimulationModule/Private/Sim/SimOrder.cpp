@@ -1,6 +1,7 @@
 #include "Sim/SimOrder.h"
 #include "Sim/SimWorld.h"
 #include "Sim/SimDailyLife.h"
+#include "Sim/SimPlayerCrime.h"
 
 // Phase 10B : les commandes. Noms prefixes "Ord".
 namespace
@@ -134,6 +135,76 @@ bool PlaceOrder(FSimWorld& World, FSimLocation& Home, const FNpcRecord& Client, 
 	return true;
 }
 
+EOrderAnswer PlayerOrders(FSimWorld& World, FNpcRecord& Client, int32 Seller, int32 Quantity, int64 Offered, FOrderQuote& Out)
+{
+	const FOrderRules& Rules = World.Market.Order;
+	if (!Rules.bEnabled || !World.Sellers.IsValidIndex(Seller)) { return EOrderAnswer::No; }
+	const FSimSellerPrice& P = World.Sellers[Seller];
+	FSimLocation* Shop = SimStock::Find(World, P.Place);
+	const FSimJobCatalogDef* Job = Shop ? OrdJob(World, *Shop) : nullptr;
+	const FSimRecipeDef* Recipe = Job && Shop->Id != World.RelaxLocation ? OrdRecipe(World, *Job, P.Good) : nullptr;
+	if (!Recipe || (int64)P.Price * OrdOne < (int64)World.Market.SmallDeal * World.MarketLevel) { return EOrderAnswer::No; }
+	int32 Waiting = 0, Before = 0;
+	for (const FSimOrder& O : World.Orders)
+	{
+		if (O.Client == Client.Identity.Id && O.Good == P.Good) { return EOrderAnswer::No; }   // une a la fois
+		if (O.Workshop == Shop->Id) { ++Waiting; Before += O.State != (uint8)EOrderState::Ready ? O.Quantity : 0; }
+	}
+	FNpcId MakerId;
+	const int32 Workers = Waiting < Rules.MaxPerShop ? OrdWorkers(World, Shop->Id, &MakerId) : 0;
+	const FNpcRecord* Maker = Workers > 0 ? World.FindNpc(MakerId) : nullptr;
+	const int32 Opinion = Maker ? FMath::Clamp(GetOpinion(World, MakerId, Client.Identity.Id, World.Now), -100, 100) : -100;
+	if (!Maker || Opinion <= World.Market.RefuseOpinion) { return EOrderAnswer::No; }
+
+	Out.Quantity = FMath::Clamp(Quantity, 1, Rules.MaxQuantity);
+	const int64 Price = FMath::Max<int64>(1, (int64)P.Price * (OrdOne - 2 * Opinion) / OrdOne * 1200 / OrdOne) * Out.Quantity;   // un prix ferme, pas de marchandage
+	if (Price > MAX_int32 / 4) { return EOrderAnswer::No; }
+	Out.Price = (int32)Price;
+	Out.Advance = (int32)(Price * FMath::Clamp(Rules.AdvanceBase - 3 * Opinion, Rules.AdvanceMin, Rules.AdvanceMax) / OrdOne);
+	const int32 PieceMinutes = Recipe->DurationMinutes / OrdPerBatch(*Recipe, P.Good);
+	const int32 Bend = Rules.CharacterPerMille * (PersonalityAt(World, *Maker, EPersonalityAxis::Discipline) - PersonalityAt(World, *Maker, EPersonalityAxis::Ambition)) / 200;
+	Out.Days = FMath::Max(2, (Rules.Margin + FMath::DivideAndRoundUp((Before + Out.Quantity) * PieceMinutes, 480 * Workers)) * (OrdOne + Bend) / OrdOne);
+	if (Offered < Price) { return EOrderAnswer::Quote; }
+	if (Client.State.Money < Out.Advance) { return EOrderAnswer::Poor; }
+	FSimOrder O;
+	O.Client = Client.Identity.Id;
+	O.Maker = MakerId;
+	O.Workshop = Shop->Id;
+	O.Good = P.Good;
+	O.Quantity = (uint8)Out.Quantity;
+	O.Price = Out.Price;
+	O.Advance = Out.Advance;
+	O.DueDay = OrdToday(World) + Out.Days;
+	Client.State.Money -= O.Advance;
+	Shop->Money += O.Advance;
+	World.Orders.Add(O);
+	++World.OrderStats.Placed;
+	return EOrderAnswer::Done;
+}
+
+int32 PlayerFetchesOrders(FSimWorld& World, FNpcId Player, FLocationId Workshop)
+{
+	int32 Got = 0;
+	FSimLocation* Shop = SimStock::Find(World, Workshop);
+	FNpcRecord* Me = World.FindNpc(Player);
+	for (int32 i = 0; Shop && Me && IsPlayerCharacter(World, Player) && i < World.Orders.Num(); ++i)
+	{
+		const FSimOrder O = World.Orders[i];
+		if (O.State != (uint8)EOrderState::Ready || O.Workshop != Workshop || O.Client != Player || SimStock::Count(*Shop, O.Good) < O.Quantity) { continue; }
+		const int32 Owed = O.Price - O.Advance;
+		if (Me->State.Money < Owed) { continue; }              // il la garde, il reviendra
+		Me->State.Money -= Owed;
+		Shop->Money += Owed;
+		AddPlayerGood(World, Player, World.Catalog->Good(O.Good).Id, SimStock::Take(*Shop, O.Good, O.Quantity));
+		Got += O.Quantity;
+		++World.OrderStats.Done;
+		World.Orders.RemoveAt(i--);
+	}
+	return Got;
+}
+
+bool PlayerOrderReady(const FSimWorld& World, FNpcId Player) { return World.Orders.ContainsByPredicate([Player](const FSimOrder& O) { return O.Client == Player && O.State == (uint8)EOrderState::Ready; }); }
+
 int32 FetchOrders(FSimWorld& World, FSimLocation& Home, FLocationId Workshop)
 {
 	int32 Grams = 0;
@@ -169,7 +240,9 @@ void OrderVillageDay(FSimWorld& World)
 	{
 		FSimOrder& O = World.Orders[i];
 		FSimLocation* Shop = SimStock::Find(World, O.Workshop);
-		if (!OrdLive(World, O.Client))
+		FNpcRecord* Buyer = World.FindNpc(O.Client);
+		const bool bPlayer = Buyer && Buyer->Identity.Kind == ENpcKind::PlayerCharacter;   // phase 10E
+		if (!bPlayer && !OrdLive(World, O.Client))
 		{
 			const FNpcRecord* Was = World.FindNpc(O.Client);
 			const FNpcId Heir = Was ? HouseholdHead(World, Was->State.Home) : FNpcId();
@@ -210,6 +283,13 @@ void OrderVillageDay(FSimWorld& World)
 		World.Orders.RemoveAt(i--);
 		++Stats.Cancelled;
 		OrdGiveBack(World, Was);
+		if (bPlayer)                                               // un joueur : ce qu'il y a dans la caisse, tout de suite
+		{
+			const int64 Back = FMath::Clamp<int64>(Shop->Money, 0, Was.Advance);
+			Shop->Money -= Back;
+			Buyer->State.Money += Back;
+			continue;
+		}
 		FSimLocation* Home = SimStock::Find(World, OrdHome(World, Was));
 		if (!Home) { continue; }
 		const int32 Coins = (int32)FMath::Clamp<int64>(Shop->Money, 0, Was.Advance);

@@ -442,7 +442,10 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			if (FSimLocation* Home = bShop ? SimStock::Find(World, R->State.Home) : nullptr)
 			{
 				// Paye a la tache, sur la valeur qu'il vient de creer, dans la limite de la caisse.
-				PayMoney(*Loc, *Home, FMath::Clamp<int64>(Gain * World.Economy.WageSharePerMille / 1000, 0, FMath::Max<int64>(0, Loc->Money - (MarketOn(World) ? (int64)World.Economy.StartShopBox * World.MarketLevel / 2000 : 0))));
+				const FSimPlayerShop* Owned = FindPlayerShop(World, Loc->Id);   // phase 10E : un joueur paie jusqu'au dernier denier
+				const int64 Wage = FMath::Clamp<int64>(Gain * World.Economy.WageSharePerMille / 1000, 0, FMath::Max<int64>(0, Loc->Money - (MarketOn(World) && !Owned ? (int64)World.Economy.StartShopBox * World.MarketLevel / 2000 : 0)));
+				PayMoney(*Loc, *Home, Wage);
+				if (Owned) { PlayerShopPaid(World, Loc->Id, Wage); }
 			}
 			++World.DailyRecipes;
 			Detail = 1;
@@ -972,7 +975,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError) || !ValidatePlayerTrade(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;

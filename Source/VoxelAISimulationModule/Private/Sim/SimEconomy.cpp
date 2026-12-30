@@ -427,7 +427,8 @@ namespace
 	int32 EcoShopSurplus(const FSimWorld& World, const FSimLocation& Shop, const FSimJobCatalogDef& Job, FGoodIndex Good)
 	{
 		if (Shop.Id == World.RelaxLocation) { return 0; }       // la taverne sert sa biere sur place
-		return FMath::Max(0, SimStock::Count(Shop, Good) - EcoShopKeep(World, Shop, Job, Good) - (World.Orders.Num() > 0 ? OrdersFor(World, Shop.Id, Good) : 0));   // promis a un client
+		const FSimPlayerShop* Owned = FindPlayerShop(World, Shop.Id);   // phase 10E
+		return FMath::Max(0, SimStock::Count(Shop, Good) - EcoShopKeep(World, Shop, Job, Good) - (Owned ? Owned->Reserve : 0) - (World.Orders.Num() > 0 ? OrdersFor(World, Shop.Id, Good) : 0));   // promis a un client
 	}
 
 	void EcoShopWants(const FSimWorld& World, const FSimLocation& Shop, const FSimJobCatalogDef& Job, FEcoWants& Out)
@@ -847,6 +848,15 @@ FRecipeIndex FindShopRecipe(const FSimWorld& World, const FSimLocation& Shop)
 	FRecipeIndex Best;
 	int64 BestPerDay = 0;
 	const bool bMarket = MarketOn(World);
+	// Phase 10E : la consigne d'un joueur passe avant tout, tant que la matiere est la et que le rayon n'est pas plein.
+	const FSimPlayerShop* Owned = FindPlayerShop(World, Shop.Id);
+	if (const FGoodIndex Make = Owned && !Owned->Make.IsNone() ? World.Catalog->FindGood(Owned->Make) : FGoodIndex(); Make.IsValid() && Job && (Owned->UpTo == 0 || SimStock::Count(Shop, Make) < Owned->UpTo))
+	{
+		for (const FRecipeIndex RI : Job->Recipes)
+		{
+			if (World.Catalog->Recipe(RI).Outputs.ContainsByPredicate([Make](const FSimQuantity& Q) { return Q.Good == Make; }) && CanRunRecipe(World, Shop.Id, RI)) { return RI; }
+		}
+	}
 	int32 BestFill = EcoOne;                                   // phase 10B : quatre semaines d'avance, il s'arrete
 	for (int32 i = 0; Job && i < Job->Recipes.Num(); ++i)
 	{

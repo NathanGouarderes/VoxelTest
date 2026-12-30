@@ -14,6 +14,7 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Net/UnrealNetwork.h"
+#include "Player/NpcTrade.h"
 #include "Settlement/FSettlementPlan.h"
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimJustice.h"
@@ -217,6 +218,7 @@ void UNpcInsideSubsystem::TickServer(UNpcLandSubsystem& Land)
 	const FSettlementPlan& Plan = *M->SettlementPlan;
 	const double Vox = FMath::Max(1.0, (double)M->VoxelSize);
 	const TownPrison::FSite& Prison = Town->GetPrison(Fields->GetSiteId());
+	const UNpcTradeSubsystem* Trade = UNpcTradeSubsystem::Get(GetWorld());
 
 	TArray<FViewer> Old = MoveTemp(Viewers);
 	Viewers.Reset();
@@ -267,6 +269,7 @@ void UNpcInsideSubsystem::TickServer(UNpcLandSubsystem& Land)
 			R.BuildingId = N.Building;
 			R.Type = N.Type;
 			InteriorView::CollectInside(Village, FLocationId{ N.Place }, R.People);
+			if (Trade) { R.People.RemoveAll([Trade](const FSimInsideView& P) { return Trade->IsOutside(P.Npc); }); }   // phase 10E : il est derriere son etal, dehors
 			if (R.People.Num() > 0) { Rooms.Add(MoveTemp(R)); }
 		}
 		if (Viewers.Num() == 0) { TickWounded(Rooms); }

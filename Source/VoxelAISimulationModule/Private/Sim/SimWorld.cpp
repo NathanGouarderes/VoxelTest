@@ -44,6 +44,7 @@ namespace
 		SimWorldMarket = 18,                                  // + dettes
 		SimWorldLord = 19,                                    // + le seigneur, la crise, le pays
 		SimWorldTowns = 20,                                   // + les autres villes, les voyages
+		SimWorldPlayerTrade = 21,                             // + marchandages, taches, prets et ateliers des joueurs
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -1035,6 +1036,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 20 : la phase 10D. ---
 	if (Version >= SimWorldTowns) { SerializeTownBlock(Ar, World); SerializeJourneyBlock(Ar, World); SerializeAdventureBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.Towns.Empty(); World.Journeys.Empty(); World.PriceBeliefs.Empty(); World.SickWaits.Empty(); World.Adventurers.Empty(); World.Contracts.Empty(); World.Guild = FSimGuild(); }
+
+	// --- Version 21 : la phase 10E. ---
+	if (Version >= SimWorldPlayerTrade) { SerializePlayerTradeBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.PlayerDeals.Empty(); World.PlayerTasks.Empty(); World.PlayerLoans.Empty(); World.PlayerSeen.Empty(); World.PlayerShops.Empty(); }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

@@ -47,6 +47,7 @@ namespace
 		case EFactType::Killed:       return TEXT("meurtre");
 		case EFactType::Sabotaged:    return TEXT("saccage");
 		case EFactType::SetFire:      return TEXT("incendie");
+		case EFactType::DoesNotPay:   return TEXT("dette impayée");
 		case EFactType::FalseWitness: return TEXT("faux témoignage");
 		default:                      return TEXT("un acte grave");
 		}

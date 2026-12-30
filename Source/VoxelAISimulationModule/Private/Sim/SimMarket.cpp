@@ -61,6 +61,7 @@ namespace
 		}
 		Abundance = FMath::Clamp<int64>(Abundance, Rules.AbundanceMin, Rules.AbundanceMax);
 		P.Price = (int32)FMath::Max<int64>(1, MktBase(World, P.Good) * (1000000 / Abundance) / MktOne * P.Adjust / MktOne);
+		if (const FSimPlayerShop* Owned = FindPlayerShop(World, P.Place)) { P.Price = FMath::Max(1, (int32)((int64)P.Price * Owned->PricePerMille / MktOne)); }   // phase 10E : la consigne de son maitre
 		if (World.Domain.Choice == (uint8)EAlmsChoice::Cheap && P.Place == World.Eco.Hall && World.Eco.CropOf(P.Good) != ECrop::None) { P.Price = FMath::Max(1, P.Price * World.Lord.CheapPerMille / MktOne); }   // phase 10C
 	}
 
@@ -332,6 +333,7 @@ namespace
 		if (Spot.Stall == INDEX_NONE) { P.Offer = FMath::Max(0, P.Offer - Q); ++Stats.AtDoor; } else { ++Stats.AtMarket; }
 		++Stats.Sales;
 		Stats.SalesMoney += Q * Unit;
+		PlayerShopSold(World, P.Place, Q * Unit);
 
 		const int64 Going = GoingPrice(World, Good);
 		if (Seller && Buyer && Q * Unit * MktOne > (int64)Rules.SmallDeal * World.MarketLevel)
@@ -785,7 +787,7 @@ void MarketVillageDay(FSimWorld& World)
 		for (FSimLocation& L : World.Locations)
 		{
 			const TArray<uint32>* Homes = L.Kind == ELocationKind::Workplace ? Workers.Find(L.Id.Value) : nullptr;
-			if (!Homes) { continue; }
+			if (!Homes || FindPlayerShop(World, L.Id)) { continue; }   // phase 10E : la caisse d'un joueur est a lui
 			// Le grain recu en echange : chacun emporte sa part. Le brasseur garde celui dont il se sert.
 			if (Rules.bBarter)
 			{

@@ -1,6 +1,6 @@
 # Phase 10 — journal
 
-État : **10A à 10D faites ; 10E à faire**.
+État : **terminée**.
 
 ## 10A : biens, métiers, qualité, bêtes, besoins
 
@@ -135,4 +135,31 @@ Sauvegarde version 20. Interrupteurs : `-notown` (tout), `-nojourney`, `-noadven
 - les colporteurs ne portent pas de nouvelles, et un charretier ne travaille pas pour un autre ;
 - pas de bâtiment de guilde au village : elle est dans la plus grande ville du pays ;
 - en rentrant, le voyageur passe de sa charrette à sa maison sans marcher.
+
+## 10E : le joueur
+
+**Fait** : fenêtre de commerce (touche **T**), phrases libres ou boutons, marchandage, commandes, portage payé, prêts, carnet de prix, atelier à soi ; étals, enseignes et charrettes visibles ; cratère qui abîme une réserve.
+Sauvegarde version 21. Commandes `VoxelAI.TradeDesk` et `VoxelAI.CheckWorkshop`.
+
+**Vérifié** : 200 essais, 200 réussis, en un seul passage
+- **vrai jeu, solo** : la fenêtre s'ouvre avec les vrais rayons ; « combien coute ceci » est compris ; sans argent, « C'est 8 deniers. Tu ne les as pas. » ;
+- **vrai jeu, deux joueurs** : un hôte et un client sur la même machine. Le client ouvre la fenêtre et reçoit 23 lignes. Je n'ai pas conclu d'achat depuis le client dans le vrai jeu ; ce sont les essais qui le couvrent ;
+- **jour de marché** : 38 étals, 46 objets, 0,009 ms par image. La première image coûte jusqu'à 2,9 ms, au-dessus des 2 ms permis, une seule fois ;
+- **cratère** : 169 ‰ d'une réserve détruits, 20 villageois s'enfuient ; le même trou une seconde fois n'enlève rien ;
+- **sans joueur** : les neuf villages de vingt ans sont identiques à la 10D, 70 colonnes sur 70
+
+**Temps de calcul** : +12,1 % par rapport à la phase 9, toute la phase 10 comprise et sans joueur (31,01 s contre 27,65 s pour 2000 jours, médianes de six paires alternées)
+
+**Un défaut trouvé dans le cœur voxel, non corrigé.** Quand un joueur rejoint une partie, `AChunckManager` lui envoie ses journaux d'un seul bloc : 164 à 178 Ko, alors qu'Unreal refuse au-delà de 64 Ko (« Attempted to send bunch exceeding max allowed size »). Le client peut donc ne jamais recevoir les trous et les bâtiments ajoutés.
+Correction conseillée : envoyer `EditJournal`, `ZoneJournal` et `SettlementJournal` par morceaux de moins de 60 Ko, avec des appels RPC fiables, au lieu de propriétés répliquées. C'est ton code : je n'y ai pas touché.
+
+**Écarts avec le document**
+- les prêts d'un joueur ont leur propre liste au lieu de `FSimDebt` ;
+- on ne construit pas encore un atelier reconnu par la simulation : `CheckWorkshop` juge un bâtiment, et l'on achète un atelier existant ;
+- aucun habitant ne triche avec un joueur ; la qualité ne compte pas pour lui ; il n'achète pas de bêtes ;
+- pas d'embauche à la journée par un joueur, pas d'employé malhonnête ;
+- ce qu'un joueur extrait des voxels n'arrive pas encore dans sa réserve : la fonction existe (`PlayerExtracts`), il manque l'appel ;
+- le modèle de langage lit la phrase, mais n'écrit pas la réponse ; le prix d'une commande ne se discute pas ;
+- les étals sont dehors, autour de la halle ; peu de gestes nouveaux ;
+- un nouveau joueur a 0 denier : il commence en portant des sacs.
 

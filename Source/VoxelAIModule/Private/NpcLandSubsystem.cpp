@@ -1,6 +1,7 @@
 #include "NpcLandSubsystem.h"
 #include "VoxelAIModule.h"
 #include "NpcFieldViewActor.h"
+#include "Player/NpcTrade.h"
 #include "NpcTownRoads.h"
 #include "Components/InstancedStaticMeshComponent.h"   // ChunckManager.h le nomme sans le declarer
 #include "ChunckManager.h"
@@ -438,6 +439,7 @@ void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 {
 	if (!Village.IsValid()) { return; }
 	const int32 Touched = ApplyOp(Op);
+	if (UNpcTradeSubsystem* Trade = UNpcTradeSubsystem::Get(GetWorld())) { Trade->NoteHole(*this, Op); }   // phase 10E : ce qui etait dans ce batiment
 	if (Touched > 0)
 	{
 		UE_LOG(LogVoxelAI, Verbose, TEXT("VILLAGE SIMULE | trou de %d voxels : %d cellules de terre touchees"), Op.RadiusVoxels, Touched);

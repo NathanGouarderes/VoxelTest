@@ -45,6 +45,13 @@ struct FOrderStats { int64 Placed = 0, Done = 0, OnTime = 0, Late = 0, Cancelled
 
 /** Il n'en a plus : on lui en commande. Vrai si l'affaire est faite. */
 VOXELAISIMULATIONMODULE_API bool  PlaceOrder(FSimWorld& World, FSimLocation& Home, const FNpcRecord& Client, int32 Seller, int32 Quantity, int32 Urgency);
+// Phase 10E : un joueur commande. Offered = 0 : combien ? Sinon, la commande se fait si ce prix la couvre.
+struct FOrderQuote { int32 Quantity = 0, Price = 0, Advance = 0, Days = 0; };
+enum class EOrderAnswer : uint8 { No, Quote, Done, Poor };
+VOXELAISIMULATIONMODULE_API EOrderAnswer PlayerOrders(FSimWorld& World, FNpcRecord& Client, int32 Seller, int32 Quantity, int64 Offered, FOrderQuote& Out);
+/** Il vient chercher ce qui est pret. Renvoie le nombre d'objets. */
+VOXELAISIMULATIONMODULE_API int32 PlayerFetchesOrders(FSimWorld& World, FNpcId Player, FLocationId Workshop);
+VOXELAISIMULATIONMODULE_API bool  PlayerOrderReady(const FSimWorld& World, FNpcId Player);
 VOXELAISIMULATIONMODULE_API int32 OrdersFor(const FSimWorld& World, FLocationId Workshop, FGoodIndex Good);   // unites promises
 VOXELAISIMULATIONMODULE_API bool  HasOrder(const FSimWorld& World, FLocationId Home, FGoodIndex Good);
 VOXELAISIMULATIONMODULE_API FLocationId OrderToFetch(const FSimWorld& World, FLocationId Home);

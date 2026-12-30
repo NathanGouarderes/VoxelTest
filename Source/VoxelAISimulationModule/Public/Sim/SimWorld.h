@@ -37,6 +37,8 @@
 #include "Sim/SimAdventure.h"
 #include "Sim/SimCrisis.h"
 #include "Sim/SimCountry.h"
+#include "Sim/SimPlayerTrade.h"
+#include "Sim/SimPlayerShop.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -168,6 +170,8 @@ struct FSimWorld
 	FJusticeRules        Justice;
 	FOutlawRules         Outlaw;
 	FPlayerRules         Players;
+	FPlayerTradeRules    PlayerTrade;       // phase 10E
+	FPlayerShopRules     PlayerShopRules;   // phase 10E
 	FCraftRules          Craft;
 	FAnimalRules         Beasts;
 	FTradeRules          Trade;
@@ -266,6 +270,12 @@ struct FSimWorld
 	TArray<FSimOutlaw>           Outlaws;           // phase 9C : au camp, ou partis
 	TArray<FSimPlayerLaw>        PlayerLaw;         // phase 9C : joueurs sommes, au cachot ou hors-la-loi
 	TArray<FSimPlayerGood>       PlayerGoods;       // phase 9C : ce que les joueurs portent
+	TArray<FSimPlayerDeal>       PlayerDeals;       // phase 10E : marchandages du jour
+	TArray<FSimPlayerTask>       PlayerTasks;       // phase 10E : un chargement a porter
+	TArray<FSimPlayerLoan>       PlayerLoans;       // phase 10E : prets entre un joueur et un habitant
+	TArray<FSimPlayerSeen>       PlayerSeen;        // phase 10E : dernier jour connecte
+	TArray<FSimPlayerShop>       PlayerShops;       // phase 10E : leurs ateliers
+	FPlayerTradeStats            PlayerTradeStats;  // jamais sauvegarde
 	TArray<FSimAnimal>           Animals;           // phase 10A : les grosses betes, triees par numero
 	TArray<FSimFlock>            Flocks;            // phase 10A : les petites, par maison et par espece
 	FSimCommons                  Commons;
