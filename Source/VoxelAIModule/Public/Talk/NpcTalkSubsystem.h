@@ -103,6 +103,7 @@ private:
 		bool   bForced = false;
 		int32  MouthLine = INDEX_NONE;       // la replique pour laquelle MouthZ est calcule
 		double MouthZ = 0.0;
+		double FloorZ = -1.0e9;              // a l'interieur : le plancher (phase 9D)
 	};
 
 	// Une conversation dont le texte s'ecrit : les deux ne se mettent en route qu'une fois le texte pret.

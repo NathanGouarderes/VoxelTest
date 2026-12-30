@@ -18,6 +18,8 @@ struct FTownAct
 {
 	ETownGesture Gesture = ETownGesture::None;
 	bool bMug = false;                       // une chope a la main
+	bool bSit = false;                       // assis sur un tabouret (phase 9D)
+	bool bLie = false;                       // couche sur le dos : Feet = ses pieds, Yaw = ou ils pointent
 	bool bLook = false;                      // il tourne la tete vers LookAt
 	FVector LookAt = FVector::ZeroVector;    // cm, monde
 };
@@ -58,11 +60,16 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Vie des villes") int32 GetResidentIndex() const { return ResidentIndex; }
 	USkeletalMeshComponent* GetBody() const { return Body; }
+	// Phase 9D : un bandage par partie du corps blessee (2 bits par EFightPart). 0 : aucun.
+	void SetWounds(uint8 Wounds);
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Vie des villes") TObjectPtr<USkeletalMeshComponent> Body;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> PropShaft;   // le manche, la hampe ou la chope
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> PropTip;     // le fer
+
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Bandages[4];
+	uint8 WoundsShown = 0;
 
 	enum class EGait : uint8 { Idle, Walk, Run };   // dans l'ordre des animations de UTownAnimInstance
 

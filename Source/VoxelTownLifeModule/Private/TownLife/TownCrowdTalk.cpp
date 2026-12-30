@@ -27,6 +27,7 @@ void ATownCrowdActor::UpdateSimTalks(const TArray<FSimTalkView>& Talks, const AC
 		{
 			for (int32 w = 0; w < 2; ++w)
 			{
+				if (V.Who[w].In.Num() == 1) { continue; }        // a l'interieur : TownCrowdInside.cpp
 				FPick Pick;
 				if (!TalkView::PoseAt(V, w, GameSeconds, TimeScale, Pick.Pose)) { continue; }
 				double Dist = TNumericLimits<double>::Max();
@@ -72,6 +73,7 @@ void ATownCrowdActor::UpdateSimTalks(const TArray<FSimTalkView>& Talks, const AC
 bool ATownCrowdActor::GetTalkerHead(uint32 Npc, FVector& OutCm) const
 {
 	const FVector* Head = TalkFeet.Find(Npc);
+	if (!Head) { Head = InsideHeads.Find(Npc); }
 	if (Head) { OutCm = *Head; }
 	return Head != nullptr;
 }

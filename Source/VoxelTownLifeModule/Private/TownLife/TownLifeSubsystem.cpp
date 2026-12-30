@@ -23,6 +23,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
+#include "Tasks/Task.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -132,6 +133,12 @@ void UTownLifeSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 {
 	const float HoleM = Op.RadiusVoxels * VoxelSizeCm / 100.f;
 	if (FieldsView) FieldsView->NoteDig(Population, FVector(Op.CenterVoxel) * (double)VoxelSizeCm, HoleM * 100.f);
+	// Un trou touche ce batiment : ses places se recalculent (phase 9D).
+	const FVector HoleCm = FVector(Op.CenterVoxel) * (double)VoxelSizeCm;
+	for (auto It = RoomCache.CreateIterator(); It; ++It)
+	{
+		if (It.Value().BoxCm.IsValid && It.Value().BoxCm.ComputeSquaredDistanceToPoint(HoleCm) <= FMath::Square(HoleM * 100.0 + 50.0)) It.RemoveCurrent();
+	}
 	if (HoleM <= DangerMinHoleM) return;
 	ReportDanger(FVector(Op.CenterVoxel) * (double)VoxelSizeCm, FMath::Min(DangerBaseCm + DangerPerHoleMCm * HoleM, DangerMaxCm));
 }
@@ -576,6 +583,7 @@ void UTownLifeSubsystem::TickCrowd()
 	Crowd->UpdateCrowd(Population, *BuiltFrom, *M, GameSeconds, Viewers, Players, ClaimedSeeds);
 	Crowd->UpdateSimTalks(SimTalks, *M, GameSeconds, Population.TimeScale, Viewers);   // d'abord : un paysan qui parle quitte son sillon
 	Crowd->UpdateSimWorkers(SimView, *M, GameSeconds, Population.TimeScale, Viewers);
+	Crowd->UpdateInside(SimRooms, [this](int32 Id) { return GetRoom(Id); }, GetPrison(SimSiteId), SimTalks, *M, GameSeconds, Population.TimeScale, Viewers);
 }
 
 void UTownLifeSubsystem::SetSimVillage(int32 SiteId, const FSimFieldView& View)
@@ -589,6 +597,65 @@ void UTownLifeSubsystem::ClearSimVillage()
 	SimSiteId = INDEX_NONE;
 	SimView = FSimFieldView();
 	SimTalks.Reset();
+	SimRooms.Reset();
+}
+
+const FTownRoom* UTownLifeSubsystem::GetRoom(int32 BuildingId)
+{
+	if (!BuiltFrom.IsValid()) return nullptr;
+	if (RoomPlan != BuiltFrom.Get()) { RoomPlan = BuiltFrom.Get(); RoomCache.Reset(); RoomJob.Reset(); }
+	if (RoomJob.IsValid() && RoomJob->bDone)
+	{
+		FTownRoom Done = MoveTemp(RoomJob->Room);
+		UE_LOG(LogTownLife, Verbose, TEXT("INTERIEURS | batiment %d : %d places, %.2f ms hors du fil principal"), Done.BuildingId, Done.Spots.Num(), RoomJob->Ms);
+		const int32 Planned = Done.Spots.Num();
+		RoomJob.Reset();
+		// Le plan ne connait pas les trous des joueurs : une place sans sol ne sert plus.
+		if (const AChunckManager* M = Manager.Get())
+		{
+			Done.Spots.RemoveAll([M](const FTownSpot& S) { float Z = 0.f; return !M->FindVoxelGroundZ(S.Cm + FVector(0.0, 0.0, 5.0), 3, 6, Z) || FMath::Abs(Z - S.Cm.Z) > 25.0; });
+		}
+		if (Planned > 0 && Done.Spots.Num() < Planned) UE_LOG(LogTownLife, Display, TEXT("INTERIEURS | batiment %d : %d places sur %d gardent leur sol"), Done.BuildingId, Done.Spots.Num(), Planned);
+		RoomCache.Add(Done.BuildingId, MoveTemp(Done));
+	}
+	if (const FTownRoom* R = RoomCache.Find(BuildingId)) return R;
+	const int32 Index = BuiltFrom->FindBuildingIndex(BuildingId);
+	if (RoomJob.IsValid() || Index == INDEX_NONE) return nullptr;
+	RoomJob = MakeShared<FRoomJob, ESPMode::ThreadSafe>();
+	RoomJob->Room.BuildingId = BuildingId;
+	UE::Tasks::Launch(UE_SOURCE_LOCATION, [Job = RoomJob, Plan = BuiltFrom, Index, Vox = VoxelSizeCm]()
+	{
+		const double T0 = FPlatformTime::Seconds();
+		TownInterior::BuildRoom(*Plan, Index, Vox, Job->Room);
+		Job->Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+		Job->bDone = true;
+	});
+	return nullptr;
+}
+
+const TownPrison::FSite& UTownLifeSubsystem::GetPrison(int32 SiteId)
+{
+	if (SiteId != PrisonFor && BuiltFrom.IsValid())
+	{
+		PrisonFor = SiteId;
+		// Les rivieres : le plan des rues ne les connait pas, et le decor se posait dans l'eau.
+		TArray<FVector> Wet;
+		if (const AChunckManager* M = Manager.Get())
+		{
+			const double Half = 0.5 * FMath::Max(TownPrison::WidthCm, TownPrison::DepthCm) * UE_SQRT_2;
+			for (const FRiverTrace& R : M->GetGeneratedRivers())
+			{
+				for (int32 k = 0; k < R.Points.Num(); ++k)
+				{
+					const double Bed = R.WidthM.IsValidIndex(k) ? R.WidthM[k] * 50.0 : 500.0;
+					Wet.Emplace(R.Points[k].X * (double)VoxelSizeCm, R.Points[k].Y * (double)VoxelSizeCm, Bed + Half + 600.0);
+				}
+			}
+		}
+		PrisonSite = SiteId == INDEX_NONE ? TownPrison::FSite() : TownPrison::FindSite(*BuiltFrom, SiteId, VoxelSizeCm, Wet);
+		if (PrisonSite.bFound) UE_LOG(LogTownLife, Display, TEXT("INTERIEURS | decor du prevot en (%.0f m, %.0f m)"), PrisonSite.Cm.X / 100.0, PrisonSite.Cm.Y / 100.0);
+	}
+	return PrisonSite;
 }
 
 void UTownLifeSubsystem::RefreshSimClaims()

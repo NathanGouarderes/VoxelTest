@@ -1,4 +1,5 @@
 #include "Talk/NpcTalkSubsystem.h"
+#include "NpcInside.h"
 #include "Talk/DialogueWriter.h"
 #include "Talk/LlamaServer.h"
 #include "Talk/NpcEarActor.h"
@@ -344,7 +345,23 @@ bool UNpcTalkSubsystem::PlanTalk(UNpcLandSubsystem& Land, const FSimScene& Sourc
 			Worker[w] = FieldView.Workers.IndexOfByPredicate([&](const FSimFieldWorkerView& X) { return X.Npc == V.Who[w].Npc && GameSeconds >= (double)X.Arrive && GameSeconds < (double)X.End; });
 			if (Worker[w] != INDEX_NONE && !ATownCrowdActor::GetSimWorkerPose(FieldView, Worker[w], GameSeconds, Scale, From[w], Yaw)) { Worker[w] = INDEX_NONE; }
 		}
-		if (Worker[0] == INDEX_NONE || Worker[1] == INDEX_NONE) { OutWhy = TEXT("a l'interieur"); return false; }    // [D] on ne voit pas dans les maisons
+		if (Worker[0] == INDEX_NONE || Worker[1] == INDEX_NONE)
+		{
+			// Phase 9D : sous le meme toit, chacun a sa place. Ils se parlent de la ; un mur empeche toujours d'entendre.
+			const UNpcInsideSubsystem* Inside = UNpcInsideSubsystem::Get(GetWorld());
+			FVector Seat[2];
+			if (!Inside || R[0]->State.Activity.Location != R[1]->State.Activity.Location || !Inside->SpotOf(Land, Source.A, Seat[0]) || !Inside->SpotOf(Land, Source.B, Seat[1])) { OutWhy = TEXT("a l'interieur"); return false; }
+			for (int32 w = 0; w < 2; ++w) { V.Who[w].In = { FVector2D(Seat[w]) }; V.Who[w].Out = { FVector2D(Seat[w]) }; }
+			Talk.FloorZ = Seat[0].Z;
+			V.Meet = (FSimTime)(GameSeconds + 2.0 * Scale);
+			V.End = V.Meet + (FSimTime)V.Slot * V.Lines;
+			Talk.Voices.Init(TalkHearing::EVoice::Normal, V.Lines);
+			Live.Add(MoveTemp(Talk));
+			++Shown;
+			if (bForced && !Ready) { AskModel(Live.Last(), Live.Last().View.Who[0].In.Last()); }
+			PublishViews(Land);
+			return true;
+		}
 		const double Apart = FVector2D::Distance(From[0], From[1]);
 		if (Apart > 2.0 * NpcTalkWalkCm) { OutWhy = TEXT("trop loin l'un de l'autre"); return false; }
 		const FVector2D Middle = (From[0] + From[1]) * 0.5;
@@ -494,6 +511,7 @@ void UNpcTalkSubsystem::SpeakLine(UNpcLandSubsystem& Land, FLive& Talk, int32 Li
 		const double VoxCm = FMath::Max((double)Manager->VoxelSize, 1.0);
 		Talk.MouthLine = Line;
 		Talk.MouthZ = Manager->TerrainGenerator.ComputeHeight((float)(Spot[L.Who].X / VoxCm), (float)(Spot[L.Who].Y / VoxCm)) * VoxCm + 155.0;
+		if (Talk.FloorZ > -1.0e8) { Talk.MouthZ = Talk.FloorZ + 120.0; }     // le plancher de la maison, pas le terrain
 	}
 	const double MouthZ = Talk.MouthZ;
 	for (const FListener& P : Listeners)

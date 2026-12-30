@@ -5,6 +5,7 @@
 #include "TownLife/TownPopulation.h"
 #include "Sim/SimFieldView.h"
 #include "Sim/SimTalkView.h"
+#include "TownLife/TownInterior.h"
 #include "TownLifeSubsystem.generated.h"
 
 class AChunckManager;
@@ -89,6 +90,13 @@ public:
 	// Phase 8D : les conversations a montrer (sans texte), donnees par VoxelAIModule a chaque changement.
 	void SetSimTalks(const TArray<FSimTalkView>& Talks) { SimTalks = Talks; }
 	int32 GetSimSiteId() const { return SimSiteId; }
+	// Phase 9D : les batiments proches de CE joueur et ceux qui y sont (ANpcInsideActor).
+	void SetSimRooms(const TArray<FTownRoomView>& Rooms) { SimRooms = Rooms; }
+	const TArray<FTownRoomView>& GetSimRooms() const { return SimRooms; }
+	// Les places d'un batiment. Nul tant qu'elles se calculent (hors du fil principal, un batiment a la fois). Marche aussi
+	// sur un serveur sans ecran : c'est la qu'il choisit qui se parle ou.
+	const FTownRoom* GetRoom(int32 BuildingId);
+	const TownPrison::FSite& GetPrison(int32 SiteId);
 	const FSimFieldView& GetSimView() const { return SimView; }
 
 protected:
@@ -133,6 +141,13 @@ private:
 	FSimFieldView SimView;
 	TArray<FSimTalkView> SimTalks;
 	int32 SimSiteId = INDEX_NONE;
+	TArray<FTownRoomView> SimRooms;
+	struct FRoomJob { FTownRoom Room; double Ms = 0.0; TAtomic<bool> bDone{ false }; };
+	TSharedPtr<FRoomJob, ESPMode::ThreadSafe> RoomJob;
+	TMap<int32, FTownRoom> RoomCache;
+	const FSettlementPlan* RoomPlan = nullptr;               // le plan d'ou viennent ces places
+	TownPrison::FSite PrisonSite;
+	int32 PrisonFor = INDEX_NONE;
 	TArray<uint32> SimClaimed;                               // paysans du site caches par nous (pas ceux d'un combattant)
 	int32 SimClaimedSite = INDEX_NONE;
 	const FSettlementPlan* SimClaimedPlan = nullptr;         // la population d'ou viennent ces graines

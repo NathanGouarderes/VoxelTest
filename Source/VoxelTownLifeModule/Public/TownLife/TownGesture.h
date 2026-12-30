@@ -34,6 +34,12 @@ enum class ETownGesture : uint8
 	Weed,        // sarcle : petits coups de houe au ras du sol
 	Reap,        // moissonne a la faucille, courbe
 	SheafCarry,  // rentre de la moisson, une gerbe sur l'epaule
+	// Phase 9D, dans les batiments :
+	Eat,         // assis, porte le pain a sa bouche
+	Craft,       // travaille sur un etabli
+	Nurse,       // penche sur un malade
+	Slump,       // assis, abattu
+	Pilloried,   // debout, les mains a hauteur du cou, tete basse
 };
 
 enum class ETownProp : uint8 { None, Hoe, Spear, Mug, SeedBag, Sickle, Sheaf };
@@ -42,6 +48,7 @@ struct FTownGesturePose
 {
 	float Bend = 0.f;        // degres : dos penche en avant
 	float Twist = 0.f;       // degres : buste tourne vers la droite
+	float Sit = 0.f;         // 1 : assis sur un tabouret de 45 cm
 	float HeadYaw = 0.f;     // degres, vers la droite
 	float HeadPitch = 0.f;   // degres, vers le haut
 	FVector Hand[2] = { FVector(0.0, 25.0, 90.0), FVector(0.0, -25.0, 90.0) };   // paumes : droite, gauche

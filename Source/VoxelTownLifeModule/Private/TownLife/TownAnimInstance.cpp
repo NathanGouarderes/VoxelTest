@@ -15,6 +15,8 @@ namespace
 
 	constexpr int32 NumSpine = 4;
 	const FName SpineNames[NumSpine] = { "spine_01", "spine_02", "spine_03", "spine_04" };
+	const FName LegNames[2][3] = { { "thigh_r", "calf_r", "foot_r" }, { "thigh_l", "calf_l", "foot_l" } };
+	constexpr float SeatCm = 45.f;       // le tabouret (TownCrowdInside.cpp)
 	const FName NeckNames[2] = { "neck_01", "head" };
 	const FName ArmNames[2][3] = { { "upperarm_r", "lowerarm_r", "hand_r" }, { "upperarm_l", "lowerarm_l", "hand_l" } };
 	const TCHAR* FingerNames[4] = { TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
@@ -66,6 +68,7 @@ struct FTownAnimProxy : public FAnimInstanceProxy
 private:
 	// Os utiles, cherches par leur nom une fois par maillage (indices dans le squelette de reference).
 	TWeakObjectPtr<const USkeletalMesh> CachedFor;
+	int32 Pelvis = INDEX_NONE, Legs[2][3];
 	int32 Spine[NumSpine], Neck[2], Arms[2][3], Fingers[2][4][3];
 
 	void CacheIndices(const FBoneContainer& Bones)
@@ -76,8 +79,10 @@ private:
 		auto Find = [&Bones](const FName& Name) { return Bones.GetPoseBoneIndexForBoneName(Name); };
 		for (int32 k = 0; k < NumSpine; ++k) Spine[k] = Find(SpineNames[k]);
 		for (int32 k = 0; k < 2; ++k) Neck[k] = Find(NeckNames[k]);
+		Pelvis = Find("pelvis");
 		for (int32 s = 0; s < 2; ++s)
 		{
+			for (int32 k = 0; k < 3; ++k) Legs[s][k] = Find(LegNames[s][k]);
 			for (int32 k = 0; k < 3; ++k) Arms[s][k] = Find(ArmNames[s][k]);
 			for (int32 f = 0; f < 4; ++f)
 			{
@@ -91,7 +96,7 @@ private:
 		const FTownGesturePose& G = Gesture;
 		const bool bBody = FMath::Abs(G.Bend) > 0.1f || FMath::Abs(G.Twist) > 0.1f || FMath::Abs(G.HeadYaw) > 0.1f || FMath::Abs(G.HeadPitch) > 0.1f;
 		const bool bHands = G.HandAlpha[0] > 0.01f || G.HandAlpha[1] > 0.01f;
-		if (!bBody && !bHands) return;
+		if (!bBody && !bHands && G.Sit <= 0.01f) return;
 
 		const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 		CacheIndices(Bones);
@@ -117,6 +122,30 @@ private:
 			Xf.SetRotation((By * Xf.GetRotation()).GetNormalized());
 			CS.SetComponentSpaceTransform(Bone, Xf);
 		};
+		// Assis : le bassin descend sur le siege, les pieds restent au sol, un peu devant. Avant tout le reste : le dos suit.
+		const FCompactPoseBoneIndex Hip = Compact(Pelvis);
+		if (G.Sit > 0.01f && Hip != INDEX_NONE)
+		{
+			FTransform P = CS.GetComponentSpaceTransform(Hip);
+			FVector At = P.GetLocation();
+			At.Z = FMath::Lerp(At.Z, (double)SeatCm + 12.0, (double)G.Sit);
+			P.SetLocation(At);
+			CS.SetComponentSpaceTransform(Hip, P);
+			for (int32 s = 0; s < 2; ++s)
+			{
+				const FCompactPoseBoneIndex L0 = Compact(Legs[s][0]), L1 = Compact(Legs[s][1]), L2 = Compact(Legs[s][2]);
+				if (L0 == INDEX_NONE || L1 == INDEX_NONE || L2 == INDEX_NONE) continue;
+				FTransform Thigh = CS.GetComponentSpaceTransform(L0), Knee = CS.GetComponentSpaceTransform(L1), Foot = CS.GetComponentSpaceTransform(L2);
+				const FQuat FootTurn = Foot.GetRotation();
+				const FVector Ground = Fwd * 44.f + Right * (s == 0 ? 13.f : -13.f) + Up * 9.f;
+				const FVector Effector = FMath::Lerp(Foot.GetLocation(), Ground, (double)G.Sit);
+				AnimationCore::SolveTwoBoneIK(Thigh, Knee, Foot, Thigh.GetLocation() + Fwd * 80.f + Up * 25.f, Effector, false, 1.0, 1.0);
+				Foot.SetRotation(FootTurn);
+				CS.SetComponentSpaceTransform(L0, Thigh);
+				CS.SetComponentSpaceTransform(L1, Knee);
+				CS.SetComponentSpaceTransform(L2, Foot);
+			}
+		}
 		if (bBody)
 		{
 			const FQuat BackStep = FQuat(Up, FMath::DegreesToRadians(G.Twist / NumSpine)) * FQuat(Right, FMath::DegreesToRadians(G.Bend / NumSpine));

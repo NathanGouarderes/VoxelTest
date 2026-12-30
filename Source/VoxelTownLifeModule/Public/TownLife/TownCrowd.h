@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TownLife/TownIdle.h"
+#include "TownLife/TownInterior.h"
 #include "TownLife/TownPopulation.h"
 #include "TownLife/TownResidentActor.h"
 #include "TownCrowd.generated.h"
@@ -72,7 +73,7 @@ struct FTownCrowdStats
 };
 
 UCLASS(NotPlaceable, Transient)
-class VOXELTOWNLIFEMODULE_API ATownCrowdActor : public AActor
+class VOXELTOWNLIFEMODULE_API ATownCrowdActor : public AActor, public IBodyWoundView
 {
 	GENERATED_BODY()
 
@@ -109,6 +110,13 @@ public:
 	// PNJ, phase 8D (TownCrowdTalk.cpp) : les habitants du village simule qui se parlent, ou marchent l'un vers l'autre.
 	void UpdateSimTalks(const TArray<FSimTalkView>& Talks, const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
 	int32 NumSimTalkersShown() const { return TalkBodies.Num(); }
+	// PNJ, phase 9D (TownCrowdInside.cpp) : ceux qui sont dans les batiments proches, et le batiment du prevot.
+	void UpdateInside(const TArray<FTownRoomView>& Rooms, TFunctionRef<const FTownRoom*(int32)> RoomOf, const TownPrison::FSite& Prison, const TArray<FSimTalkView>& Talks,
+		const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
+	void ReleaseInside();
+	virtual void ShowWound(uint32 Npc, uint8 Part, uint8 Severity, uint8 Weapon) override;
+	FString DescribeInside() const;
+	void ResetInsideWorst() { InsideStats.WorstMs = 0.0; }
 	// Le haut de la tete de celui qui parle, sur cette machine (faux s'il n'est pas dessine) : pour y ecrire ce qu'il dit.
 	bool GetTalkerHead(uint32 Npc, FVector& OutCm) const;
 	// Parmi eux, ceux qui ont le corps de femme (TownLife.SimFields : verifier que chacun a le corps de son sexe).
@@ -246,6 +254,17 @@ private:
 	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> TalkBodies; // habitant en conversation (FNpcId) -> son personnage
 	TMap<uint32, FVector> TalkFeet;                                      // le haut de sa tete, cm
 	double TalkLastReal = 0.0;
+	// Phase 9D : dans les batiments.
+	struct FInsideStats { int32 Known = 0, Rooms = 0, People = 0, Simple = 0, Hidden = 0; double AvgMs = 0.0, WorstMs = 0.0; };
+	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> InsideBodies;
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Furniture;
+	TMap<uint32, FVector> InsideHeads;                                   // ceux qui se parlent a l'interieur : haut de la tete
+	TMap<uint32, uint8> ShownWounds;
+	TMap<int32, double> InsideSeen;                                      // batiment -> visible jusqu'a (secondes reelles)
+	FInsideStats InsideStats;
+	uint32 FurnitureKey = 0, InsideTurn = 0;
+	double InsideLastReal = 0.0;
+	void EnsureFurniture();
 	void GiveBack(ATownResidentActor* Actor);                           // rendu a la reserve de son sexe
 	bool bCharactersLoaded = false;
 	double LastFrameReal = 0.0;

@@ -1,6 +1,6 @@
 # Phase 9 — journal
 
-État : **9A, 9B et 9C finies**.
+État : **phase 9 finie**.
 
 **Interrupteurs** : `-noconflict` redonne la 8D, `-nojustice` la 9A, `-nooutlaw` la 9B. Vérifié ligne à ligne sur neuf villages de vingt ans.
 
@@ -52,3 +52,24 @@ la part de récidive n'est pas mesurée.
 
 **`BP_BaseCharacter` n'a pas été modifié.** Seules lignes ajoutées hors des modules des PNJ : un `#include` et un appel dans `MeleeComponent.cpp`.
 
+## 9D : l'intérieur, le cachot
+
+**Fait** : les habitants se voient chez eux, à la taverne et au cachot, avec leurs postures et leurs meubles ; scènes dures réglables par joueur ; pansements ; corps voxel d'un blessé,
+éteint par défaut ; casier connu dans la fiche. La 9D ne sauvegarde rien.
+
+**Dans le vrai jeu**, ville 8 :
+- taverne à 19 h : 24 personnages dessinés ; prévôt à midi : 21 à 25 personnages, avec les spectateurs ;
+- 0,08 à 0,14 ms par image en moyenne, 5,3 ms au pire (une image, à l'arrivée). Ce temps ne compte ni l'animation ni le dessin.
+
+**Trouvé par les images, pas par les tests** : la prison posée dans une rivière, un village sans bâtiment de taverne, un enfant enfoncé dans un tabouret. Corrigés.
+
+**Limites** : une pièce montre 24 personnes au plus ; un soir plein, 16 clients n'étaient pas dessinés. La prison est un décor simple, sans toit. **Pas essayé à deux joueurs en réseau.**
+
+**Forme sombre à l'écran** : elle garde la même place sur toutes les images. Elle est donc attachée à la caméra ou au personnage du joueur, pas au ciel. Pas touchée.
+
+**Temps de calcul de toute la phase 9**, cinq paires alternées, un village de 20 ans, médianes : 109,1 s sans, 115,9 s avec, soit **+6,2 %**. La limite était 5 % : dépassée de peu.
+Part de chacune, une mesure chacune : 9A +2,1 %, 9B +3,3 %, 9C +0,7 %. Aucune optimisation essayée.
+
+
+**Vérifications finales** : 151 tests sur 151 sur le code final. Interrupteurs : 27 villages identiques sur 27. La 9D redonne la 9C, neuf sur neuf.
+Un banc de 200 villages de vingt ans tourne après cet envoi : son résultat viendra dans le prochain.

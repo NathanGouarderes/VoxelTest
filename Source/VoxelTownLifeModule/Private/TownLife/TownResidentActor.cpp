@@ -108,7 +108,9 @@ void ATownResidentActor::Release()
 
 void ATownResidentActor::Place(const FVector& Feet, float Yaw, float SpeedCmS, const FTownAct& Act, double RealSeconds, float Dt)
 {
-	SetActorTransform(FTransform(FRotator(0.f, Yaw + MeshYaw, 0.f), Feet, FVector(Scale)), false, nullptr, ETeleportType::TeleportPhysics);
+	// Couche : le corps bascule sur le dos, la tete a l'oppose de Yaw.
+	const FQuat Turn = Act.bLie ? FRotator(90.f, Yaw, 0.f).Quaternion() * FRotator(0.f, MeshYaw, 0.f).Quaternion() : FRotator(0.f, Yaw + MeshYaw, 0.f).Quaternion();
+	SetActorTransform(FTransform(Turn, Feet, FVector(Scale)), false, nullptr, ETeleportType::TeleportPhysics);
 
 	// Un petit personnage fait de plus petits pas : pour lui, la meme vitesse est deja une course.
 	const float Size = FMath::Max(Scale, 0.1f);
@@ -124,6 +126,11 @@ void ATownResidentActor::Place(const FVector& Feet, float Yaw, float SpeedCmS, c
 	else if (Gait == EGait::Run) Rate = FMath::Clamp(SpeedCmS / (RunAnimSpeed * Size), MinRunRate, MaxWalkRate);
 
 	FTownGesturePose Target = TownGesture::Sample(Act.Gesture, RealSeconds, Seed, Act.bMug);
+	if (Act.bSit)
+	{
+		Target.Sit = 1.f;
+		for (int32 s = 0; s < 2; ++s) Target.Hand[s].Z -= 38.0;   // les gestes sont decrits debout
+	}
 	if (Act.bLook)
 	{
 		const FVector To = Act.LookAt - (Feet + FVector(0.0, 0.0, 0.9 * MeshHeight * Scale));
@@ -153,6 +160,7 @@ void ATownResidentActor::Follow(const FTownGesturePose& Want, float Dt)
 	const float KBody = Share(BodyFollow), KHand = Share(HandFollow), KAlpha = Share(AlphaFollow);
 	Pose.Bend = FMath::Lerp(Pose.Bend, Want.Bend, KBody);
 	Pose.Twist = FMath::Lerp(Pose.Twist, Want.Twist, KBody);
+	Pose.Sit = FMath::Lerp(Pose.Sit, Want.Sit, KBody);
 	Pose.HeadYaw = FMath::Lerp(Pose.HeadYaw, Want.HeadYaw, KBody);
 	Pose.HeadPitch = FMath::Lerp(Pose.HeadPitch, Want.HeadPitch, KBody);
 	for (int32 s = 0; s < 2; ++s)
@@ -165,6 +173,32 @@ void ATownResidentActor::Follow(const FTownGesturePose& Want, float Dt)
 	}
 	Pose.PropDir = (Pose.Prop == Want.Prop) ? FMath::Lerp(Pose.PropDir, Want.PropDir, (double)KHand).GetSafeNormal(UE_SMALL_NUMBER, Want.PropDir) : Want.PropDir;
 	Pose.Prop = Want.Prop;
+}
+
+void ATownResidentActor::SetWounds(uint8 Wounds)
+{
+	if (Wounds == WoundsShown) return;
+	WoundsShown = Wounds;
+	// Tete, torse, bras, jambe (EFightPart) : une bande de toile autour de l'os. Une egratignure ne se voit pas.
+	static const FName Bones[4] = { "head", "spine_03", "lowerarm_l", "calf_l" };
+	static const FVector Sizes[4] = { FVector(19.0, 21.0, 5.0), FVector(34.0, 40.0, 13.0), FVector(11.0, 11.0, 12.0), FVector(14.0, 14.0, 15.0) };
+	for (int32 k = 0; k < 4; ++k)
+	{
+		const int32 Severity = (Wounds >> (2 * k)) & 3;
+		if (Severity >= 2 && !Bandages[k] && Body->GetBoneIndex(Bones[k]) != INDEX_NONE)
+		{
+			UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetStaticMesh(PropLook.Cylinder);
+			C->SetMaterial(0, PropLook.Cloth);
+			C->SetupAttachment(Body, Bones[k]);
+			C->RegisterComponent();
+			// Les os d'Unreal ont leur longueur sur X : la bande tourne autour.
+			C->SetRelativeTransform(FTransform(FRotator(90.f, 0.f, 0.f), FVector(k == 0 ? 11.0 : 8.0, 0.0, 0.0), Sizes[k] / 100.0));
+			Bandages[k] = C;
+		}
+		if (Bandages[k]) Bandages[k]->SetVisibility(Severity >= 2);
+	}
 }
 
 void ATownResidentActor::UpdateProp()

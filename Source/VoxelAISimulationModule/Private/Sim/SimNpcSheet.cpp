@@ -4,6 +4,9 @@
 #include "Sim/SimEmotion.h"
 #include "Sim/SimUtility.h"
 #include "Sim/SimCalendar.h"
+#include "Sim/SimJustice.h"
+#include "Sim/SimOutlaw.h"
+#include "Sim/SimPlot.h"
 
 namespace
 {
@@ -132,6 +135,23 @@ namespace
 	}
 }
 
+// Le casier TEL QUE CONNU : les affaires jugees. La verite n'est pas ici, elle est dans VoxelAI.Truth.
+static FString SheetRecord(const FSimWorld& World, FNpcId Id)
+{
+	FString Text;
+	if (const FSimPlot* P = FindPlot(World, Id)) { Text += FString::Printf(TEXT("  Projet : contre %u, etape %d, %d essais, depuis le jour %d\n"), P->Target.Value, (int32)P->Stage, P->Tries, P->StartDay); }
+	int32 Guilty = 0, Freed = 0, Open = 0;
+	for (const FSimCase& C : World.Cases)
+	{
+		if (C.Verdict == (uint8)EVerdict::Open) { Open += C.Suspects.ContainsByPredicate([Id](const FSimSuspect& S) { return S.Npc == Id; }) ? 1 : 0; }
+		else if (C.Accused == Id) { (C.Verdict == (uint8)EVerdict::Guilty ? Guilty : Freed) += 1; }
+	}
+	if (Guilty + Freed + Open > 0) { Text += FString::Printf(TEXT("  Casier connu : %d condamnations, %d relaxes, suspect dans %d affaires ouvertes\n"), Guilty, Freed, Open); }
+	if (const FSimSentence* S = FindHeld(World, Id)) { Text += FString::Printf(TEXT("  Peine en cours : %s, jusqu'au jour %d\n"), S->Kind == (uint8)ESentence::Pillory ? TEXT("pilori") : TEXT("cachot"), S->UntilDay); }
+	if (const FSimOutlaw* O = FindOutlaw(World, Id)) { Text += FString::Printf(TEXT("  Hors-la-loi depuis le jour %d%s\n"), O->SinceDay, O->bKilled ? TEXT(", pour un meurtre") : TEXT("")); }
+	return Text;
+}
+
 FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 {
 	const FNpcRecord* R = World.FindNpc(Id);
@@ -166,7 +186,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	if (FamilyOn(World)) { Text += FormatFamilySheet(World, Id) + TEXT("\n"); }
 	if (HealthOn(World)) { Text += FormatHealthSheet(World, Id) + TEXT("\n"); }
 	if (TalkOn(World)) { Text += FormatTalkSheet(World, Id) + TEXT("\n"); }
-	if (ConflictOn(World)) { Text += FormatConflictSheet(World, Id) + TEXT("\n") + FormatInjurySheet(World, Id); }   // phase 9
+	if (ConflictOn(World)) { Text += FormatConflictSheet(World, Id) + TEXT("\n") + FormatInjurySheet(World, Id) + SheetRecord(World, Id); }   // phase 9
 	SheetAppendHousehold(World, *R, Text);
 	SheetAppendLand(World, *R, Text);
 	SheetAppendOptions(World, *R, Text);

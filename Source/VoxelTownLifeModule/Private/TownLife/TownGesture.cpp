@@ -53,6 +53,11 @@ const TCHAR* TownGesture::Name(ETownGesture Gesture)
 	case ETownGesture::Weed:       return TEXT("sarcle");
 	case ETownGesture::Reap:       return TEXT("moissonne");
 	case ETownGesture::SheafCarry: return TEXT("rentre une gerbe");
+	case ETownGesture::Eat:        return TEXT("mange");
+	case ETownGesture::Craft:      return TEXT("travaille a l'etabli");
+	case ETownGesture::Nurse:      return TEXT("soigne");
+	case ETownGesture::Slump:      return TEXT("abattu");
+	case ETownGesture::Pilloried:  return TEXT("au pilori");
 	default:                       return TEXT("?");
 	}
 }
@@ -209,6 +214,40 @@ FTownGesturePose TownGesture::Sample(ETownGesture Gesture, double RealSeconds, u
 		SetHand(P, 0, FVector(27.f, 13.f, 74.f), 0.3f);
 		SetHand(P, 1, FVector(27.f, -13.f, 74.f), 0.3f);
 		P.HeadPitch = 24.f;
+		break;
+
+	case ETownGesture::Eat:
+	{
+		const float Up = FMath::Clamp(1.6f * Wave01(T, 0.22, 0.f), 0.f, 1.f);   // une bouchee, puis il mache
+		SetHand(P, 0, FMath::Lerp(FVector(40.f, 14.f, 104.f), FVector(17.f, 4.f, 150.f), Up), 0.6f);
+		SetHand(P, 1, FVector(38.f, -16.f, 104.f), 0.3f);
+		P.Bend = 9.f;
+		P.HeadPitch = -8.f * (1.f - Up);
+		break;
+	}
+	case ETownGesture::Craft:
+		SetHand(P, 0, FVector(42.f + 9.f * Wave01(T, 0.9, 0.f), 12.f, 104.f + 6.f * Wave01(T, 1.8, 0.2f)), 0.8f);
+		SetHand(P, 1, FVector(44.f, -14.f + 4.f * Wave01(T, 0.31, 0.5f), 102.f), 0.6f);
+		P.Bend = 16.f;
+		P.HeadPitch = -16.f;
+		break;
+	case ETownGesture::Nurse:
+		SetHand(P, 0, FVector(48.f, 10.f + 6.f * Wave01(T, 0.27, 0.f), 88.f));
+		SetHand(P, 1, FVector(46.f, -12.f, 86.f));
+		P.Bend = 32.f;
+		P.HeadPitch = -14.f;
+		break;
+	case ETownGesture::Slump:
+		SetHand(P, 0, FVector(34.f, 9.f, 78.f), 0.3f);
+		SetHand(P, 1, FVector(34.f, -9.f, 78.f), 0.3f);
+		P.Bend = 26.f + 1.5f * Wave01(T, 0.24, 0.f);                            // il respire
+		P.HeadPitch = -26.f;
+		break;
+	case ETownGesture::Pilloried:
+		SetHand(P, 0, FVector(20.f, 38.f, 142.f), 0.7f);
+		SetHand(P, 1, FVector(20.f, -38.f, 142.f), 0.7f);
+		P.Bend = 14.f;
+		P.HeadPitch = -24.f + 4.f * Wave01(T, 0.13, 0.f);
 		break;
 
 	case ETownGesture::Cower:
