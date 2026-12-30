@@ -49,7 +49,7 @@ FArchive& operator<<(FArchive& Ar, FSimCrimeBook& Book) { FCrimeTruth::Serialize
 
 const TCHAR* CrimeKindName(ECrimeKind Kind)
 {
-	static const TCHAR* Names[] = { TEXT("?"), TEXT("vol"), TEXT("sabotage"), TEXT("incendie"), TEXT("agression"), TEXT("meurtre") };
+	static const TCHAR* Names[] = { TEXT("?"), TEXT("vol"), TEXT("sabotage"), TEXT("incendie"), TEXT("agression"), TEXT("meurtre"), TEXT("tromperie") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)ECrimeKind::Count, "un nom par crime");
 	return (int32)Kind < (int32)ECrimeKind::Count ? Names[(int32)Kind] : TEXT("?");
 }

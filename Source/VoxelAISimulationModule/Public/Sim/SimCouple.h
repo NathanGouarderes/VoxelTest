@@ -53,6 +53,9 @@ struct FSimHelpRequest
 	int32        Urgency = 0;   // 0..1000
 };
 
+/** Les maisons a qui l'on peut demander quelque chose : famille, amis, voisins. Jamais tout le village. */
+VOXELAISIMULATIONMODULE_API void HomesToAsk(const FSimWorld& World, const FNpcRecord& Asker, TArray<FLocationId>& Out);
+
 // ---------- Couple ----------
 // Valeurs SAUVEGARDEES.
 enum class ECourtshipKind : uint8 { Courting = 0, Unrecognised = 1, Affair = 2, Count };   // Affair : phase 8C

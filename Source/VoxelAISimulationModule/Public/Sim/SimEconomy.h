@@ -100,6 +100,8 @@ struct FSimEconomyIndex
 	TArray<int32> HallValue;             // par marchandise : valeur, en pour mille de la reference du catalogue
 	FGoodIndex   LackGood[5];            // phase 10A : dans l'ordre des bits de HomeLack
 	FGoodIndex   Bread, Meat, SaltMeat, Cheese, Eggs, Soup, Salt, Hay, Straw, Wool, Hide;
+	TArray<int64> BasePrice;             // phase 10B : ce que chaque bien coute a faire
+	TArray<FGoodIndex> HomeSells;        // phase 10B : ce qu'un foyer peut vendre
 	TArray<int8> FoodRole;               // par marchandise : 0 rien, 1 a 4 un grain (ECrop), 10 un plat pret. Un seul parcours du stock suffit
 	TArray<FGoodIndex> BeastGood;        // phase 10A : la marchandise de chaque espece (invalide : une petite bete). Vide : phase coupee
 	int32        TeamBit = INDEX_NONE;   // bit d'outil « attelage »
@@ -188,6 +190,24 @@ struct FSimErrand
 	int32        Urgency = 0;            // 0 a 1000
 	const TCHAR* Why = TEXT("");
 };
+// Ce qu'un lieu voudrait acheter. Good invalide : « de quoi manger », n'importe quel grain.
+struct FSimWant
+{
+	FGoodIndex Good;
+	int32 Quantity = 0;
+	int32 Urgency = 0;
+	bool  bCredit = false;               // on fait credit pour survivre, pas pour s'equiper
+	const TCHAR* Why = TEXT("");
+};
+using FSimWants = TArray<FSimWant, TInlineAllocator<12>>;
+VOXELAISIMULATIONMODULE_API void HomeWants(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, FSimWants& Out);
+VOXELAISIMULATIONMODULE_API void ShopWants(const FSimWorld& World, const FSimLocation& Shop, FSimWants& Out);
+/** Ce qu'un lieu peut vendre sans se mettre en danger. */
+VOXELAISIMULATIONMODULE_API void PlaceOffers(const FSimWorld& World, const FSimLocation& Place, TArray<FSimQuantity>& Out);
+VOXELAISIMULATIONMODULE_API bool HomeHasCart(const FSimWorld& World, const FSimLocation& Home);
+/** Ce que l'intendant du domaine donnerait, d'apres sa reserve et sa caisse. Sans la phase 10B, c'est LE prix (HallPrice). */
+VOXELAISIMULATIONMODULE_API int64 HallQuote(const FSimWorld& World, FGoodIndex Good, int32 Extra = 0);
+
 /** La course la plus utile pour cette personne : rentrer le grain, vendre, acheter, approvisionner l'atelier. */
 VOXELAISIMULATIONMODULE_API FSimErrand FindErrand(const FSimWorld& World, const FNpcRecord& Record, const FHomeFood& Food);
 /** Fin d'une course : les biens et l'argent changent de place. Renvoie le poids deplace, en grammes. */

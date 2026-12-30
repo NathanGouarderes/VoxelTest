@@ -697,6 +697,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		TArray<uint8> Tail;                                       // d'abord la phase 10A : sa taille depend du nombre de lignes de stock
 		FMemoryWriter Writer(Tail, true);
 		SerializeCraftBlock(Writer, P6);
+		SerializeMarketBlock(Writer, P6);
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

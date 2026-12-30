@@ -29,6 +29,8 @@
 #include "Sim/SimCraft.h"
 #include "Sim/SimAnimals.h"
 #include "Sim/SimTrade.h"
+#include "Sim/SimMarket.h"
+#include "Sim/SimHire.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -78,6 +80,8 @@ struct FSimWorldConfig
 	FCraftRules        Craft;
 	FAnimalRules       Beasts;
 	FTradeRules        Trade;
+	FMarketRules       Market;
+	FHireRules         Hire;
 	// La meteo vue par les champs. Nulle = FSimSimpleWeather, tiree de la graine du monde.
 	TSharedPtr<const ISimWeather> Weather;
 };
@@ -152,6 +156,8 @@ struct FSimWorld
 	FCraftRules          Craft;
 	FAnimalRules         Beasts;
 	FTradeRules          Trade;
+	FMarketRules         Market;
+	FHireRules           Hire;
 	TSharedPtr<const ISimWeather> Weather;   // meme jour = meme reponse : rien a sauvegarder
 
 	// ---------- Etat : sauvegarde ----------
@@ -244,6 +250,18 @@ struct FSimWorld
 	TArray<FSimShop>             Shops;             // phase 10A : les ateliers ouverts chez soi
 	TArray<FSimTownDuty>         TownDuties;        // phase 10A : fossoyeur, bourreau, crieur, visites du guerisseur
 	bool                         bTradesSeeded = false;
+	TArray<FSimDebt>             Debts;             // phase 10B : les contrats, tries par debiteur
+	TArray<FSimPledge>           Pledges;
+	TArray<FSimSellerPrice>      Sellers;           // phase 10B : tries par (bien, lieu)
+	TArray<FSimHire>             Hires;             // phase 10B : tries par employe
+	TArray<FSimOrder>            Orders;            // les commandes, par ordre d'arrivee
+	TArray<FSimFault>            Faults;            // ce qui cloche chez les gens, sans nom de coupable
+	TArray<FSimBought>           Bought;            // le dernier vendeur, tries par (lieu, bien)
+	TArray<FSimSeeker>           Seekers;           // ce matin : qui cherche une journee
+	TArray<FSimWanted>           Wanted;            // et qui veut des bras
+	TArray<FSimStall>            Stalls;            // les biens en route vers le marche, ou sur la place
+	TArray<int32>                Going;             // le prix ordinaire de chaque bien, refait chaque semaine
+	int32                        MarketLevel = 1000;// l'argent du village par bouche, pour mille du depart
 	TMap<uint32, int32>          HerdWinterKg;      // DERIVE : ration d'un mois d'hiver, par maison. Recherche seulement
 	TArray<FSimHomeNeeds>        HomeNeeds;         // phase 10A : ce qui s'use et manque, trie par maison
 	int64                        MoneyAway = 0;     // phase 9C : l'argent emporte par ceux qui sont partis
@@ -313,6 +331,10 @@ struct FSimWorld
 	FCraftStats                  CraftStats;
 	FAnimalStats                 AnimalStats;
 	FTradeStats                  TradeStats;
+	FDebtStats                   DebtStats;
+	FMarketStats                 MarketStats;
+	FHireStats                   HireStats;
+	FOrderStats                  OrderStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire
@@ -345,7 +367,9 @@ VOXELAISIMULATIONMODULE_API bool    IsDeathHidden(const FSimWorld& World, FNpcId
 /** Ce que les AUTRES croient. Pour ce qui se passe vraiment, lire State.bAlive. */
 inline bool IsBelievedAlive(const FSimWorld& World, const FNpcRecord& R) { return R.State.bAlive || (World.HiddenDeaths.Num() > 0 && IsDeathHidden(World, R.Identity.Id)); }
 inline bool IsBelievedNpc(const FSimWorld& World, const FNpcRecord& R) { return R.Identity.Kind == ENpcKind::Npc && IsBelievedAlive(World, R); }
-/** Le bloc de la version 17, le dernier du fichier. A part : un essai fabrique de vieilles sauvegardes en le retirant. */
+/** Le bloc de la version 17. A part : un essai fabrique de vieilles sauvegardes en le retirant. */
 VOXELAISIMULATIONMODULE_API void SerializeCraftBlock(FArchive& Ar, FSimWorld& World);
+/** Le bloc de la version 18, apres lui. */
+VOXELAISIMULATIONMODULE_API void SerializeMarketBlock(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool    SerializeSimWorld(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API FString FormatChronicle(const FSimWorld& World, int32 MaxLines);

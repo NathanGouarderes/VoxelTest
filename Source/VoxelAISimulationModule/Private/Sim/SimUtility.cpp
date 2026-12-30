@@ -303,6 +303,8 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	AddHealthOptions(World, R, Options);
 	AddInjuryOptions(World, R, Options);                       // phase 9 : blesse au lit, ou veiller un blesse
 	if (!IsBedridden(World, R.Identity.Id)) { AddTheftOptions(World, R, Food, Options); }
+	if (MarketOn(World) && !IsBedridden(World, R.Identity.Id)) { AddMarketOptions(World, R, Food, Options); }
+	if (HiresOn(World) && !IsBedridden(World, R.Identity.Id)) { AddHireOptions(World, R, Options); }
 
 	// --- Ne rien faire : le plancher ---
 	{
@@ -321,7 +323,8 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		Options.RemoveAll([](const FActivityOption& O)
 		{
 			return O.Option == EActivityOption::Craft || O.Option == EActivityOption::Field || O.Option == EActivityOption::Help
-				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry;
+				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry || O.Option == EActivityOption::Trade
+				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve;
 		});
 	}
 
@@ -332,6 +335,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 		if (O.Choice.Type == R.State.Activity.Type) { UtilApply(O, EScoreTerm::Inertia, One + Rules.InertiaBonus); }
 		const int32 Habit = HabitBonus(World, Mind, O.Choice.Type, Now);
 		if (Habit > 0) { UtilApply(O, EScoreTerm::Habit, One + Habit); }
+		if (const int32 Rest = RestDayPerMille(World, R, O); Rest != One) { UtilApply(O, EScoreTerm::Rest, Rest); }
 		if (World.Grievances.Num() > 0) { UtilApply(O, EScoreTerm::Avoid, ConflictPlacePerMille(World, R.Identity.Id, O.Choice.Location)); }   // phase 9 : celui qu'il evite y est
 	}
 }

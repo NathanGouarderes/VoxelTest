@@ -69,6 +69,7 @@ enum class ESeedDomain : uint64
 	CraftWork = 30,          // phase 10A : qualite d'une piece
 	Animals = 31,            // phase 10A : betes
 	Trade = 32,              // phase 10A : choix du metier
+	Debt = 33,               // phase 10B : dettes
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

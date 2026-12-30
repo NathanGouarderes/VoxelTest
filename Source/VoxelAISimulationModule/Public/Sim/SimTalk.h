@@ -46,6 +46,16 @@ enum class EFactType : uint8
 	JudgedGuilty = 27,        // Object : 0
 	Outlaw = 28,              // Object : 0
 	HelpsOutlaw = 29,         // Object : le hors-la-loi
+	// Phase 10B.
+	Owes = 30,                // Object : celui a qui il doit
+	DoesNotPay = 31,          // Object : celui qui attend son du
+	Usury = 32,               // Object : celui qui a rendu trop
+	Cheated = 33,             // Object : celui qui a ete trompe
+	GoodMaker = 34,           // Object : 0
+	HoardsGrain = 35,         // Object : 0
+	DearSeller = 36,          // Object : celui qui a paye trop cher
+	SeeksWork = 37,           // Object : 0
+	SeeksHands = 38,          // Object : 0
 	Count
 };
 

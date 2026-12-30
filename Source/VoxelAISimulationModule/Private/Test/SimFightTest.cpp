@@ -142,6 +142,7 @@ bool FSimInjuryLifeTest::RunTest(const FString&)
 	// Beaucoup de blesses graves : combien meurent, combien gardent une marque ? Et la sauvegarde au milieu.
 	int32 Hurt = 0;
 	for (const FNpcRecord& R : World.Population) { if (IsSimulatedNpc(R) && R.GetAgeYears(World.Now) >= 16 && R.Identity.Id != A) { Hurt += AddInjury(World, R.Identity.Id, (EFightPart)(Hurt % 4), EWoundSeverity::Grave, EFightWeapon::Knife) ? 1 : 0; } }
+	const int32 WoundedAt = (int32)(World.Now / 60);               // les plaies posees par l'essai datent de cette minute au plus tard
 	AdvanceSimTo(World, World.Now + 30 * SimTime::Day);
 	TArray<uint8> Bytes;
 	{ FMemoryWriter W(Bytes, true); SerializeSimWorld(W, World); }
@@ -153,7 +154,14 @@ bool FSimInjuryLifeTest::RunTest(const FString&)
 	AdvanceSimTo(Loaded, World.Now);
 	TestEqual(TEXT("meme empreinte soixante jours apres"), ComputeSimWorldFingerprint(Loaded), ComputeSimWorldFingerprint(World));
 	TestTrue(FString::Printf(TEXT("monde coherent %s"), *Error), CheckSimInvariants(World, Error));
-	TestEqual(TEXT("plus aucune plaie ouverte"), World.Injuries.Num(), 0);
+	// Le village continue de vivre : une bagarre peut faire une plaie NEUVE pendant ces quatre-vingt-dix jours. Seules les anciennes doivent etre finies.
+	int32 StillOpen = 0;
+	for (const FSimInjury& I : World.Injuries)
+	{
+		StillOpen += I.StartMinute <= WoundedAt ? 1 : 0;
+		AddInfo(FString::Printf(TEXT("plaie ouverte : %u, gravite %d, ouverte %d jours apres le debut, finit dans %d jours"), I.Npc.Value, (int32)I.Severity, (I.StartMinute - WoundedAt) / 1440, (I.EndMinute - (int32)(World.Now / 60)) / 1440));
+	}
+	TestEqual(TEXT("plus aucune des plaies du debut"), StillOpen, 0);
 	AddInfo(FString::Printf(TEXT("%d blesses graves ; %s"), Hurt, *DescribeInjuries(World)));
 	TestTrue(TEXT("des morts, mais pas la moitie"), World.InjuryStats.DiedOfWounds > 0 && 2 * World.InjuryStats.DiedOfWounds < Hurt);
 	TestTrue(TEXT("des marques"), World.InjuryStats.Marks > 0);
@@ -230,11 +238,11 @@ bool FSimTheftMovesTest::RunTest(const FString&)
 		const FLocationId Other = World.Locations[(i * 7) % World.Locations.Num()].Id;
 		FSimLocation* Victim = SimStock::Find(World, Other);
 		if (Other == Mine || Victim->Kind != ELocationKind::House) { continue; }
-		if (Done % 5 == 0) { FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall); PayMoney(*Victim, *Hall, FMath::Max<int64>(0, Victim->Money) + 50); ++Debts; }   // une dette : il n'y a rien a prendre
+		if (Done % 5 == 0) { FSimLocation* Hall = SimStock::Find(World, World.Eco.Hall); PayMoney(*Victim, *Hall, FMath::Max<int64>(0, Victim->Money)); ++Debts; }   // une bourse vide : il n'y a pas d'argent a prendre
 		const int64 Before = Victim->Money;
 		ExecuteStealEnd(World, Me, Other, false);
 		const int64 After = SimStock::Find(World, Other)->Money;
-		if (Before < 0) { TestEqual(TEXT("une dette ne se vole pas"), After, Before); }
+		if (Before <= 0) { TestEqual(TEXT("une bourse vide ne se vole pas"), After, Before); }
 		++Done;
 		if (!CheckSimInvariants(World, Error)) { AddError(Error); return false; }
 	}
@@ -267,7 +275,7 @@ bool FSimTruthLockedTest::RunTest(const FString&)
 	const FString Root = FPaths::Combine(FPaths::ProjectDir(), TEXT("Source"));
 	TArray<FString> Files;
 	IFileManager::Get().FindFilesRecursive(Files, *Root, TEXT("*.*"), true, false);
-	const TArray<FString> Allowed = { TEXT("SimCrimeTruth.cpp"), TEXT("SimTheft.cpp"), TEXT("SimPlot.cpp"), TEXT("NpcCrimeCommands.cpp") };   // l'acte et la sauvegarde ; les essais sont dans Test/
+	const TArray<FString> Allowed = { TEXT("SimCrimeTruth.cpp"), TEXT("SimTheft.cpp"), TEXT("SimPlot.cpp"), TEXT("SimFraud.cpp"), TEXT("NpcCrimeCommands.cpp") };   // l'acte et la sauvegarde ; les essais sont dans Test/
 	int32 Seen = 0;
 	for (const FString& F : Files)
 	{
@@ -294,7 +302,11 @@ bool FSimHungryStealTest::RunTest(const FString&)
 	const FHomeFood Food = CountHomeFood(World, Home);
 	for (int32 c = 1; c < (int32)ECrop::Count; ++c) { SimStock::Destroy(World, Home, World.Eco.Crop[c], Food.FreeKg[c]); }
 	for (const FGoodIndex Good : World.Eco.Foods) { SimStock::Destroy(World, Home, Good, MAX_int32); }
-	PayMoney(Home, *SimStock::Find(World, World.Eco.Hall), FMath::Max<int64>(0, Home.Money) + 2 * HomeCredit(World, Home.Mouths));
+	World.Market.Debt.AskHomes = 0;                                // ni pret de voisin, ni troc, ni journee payee : vraiment sans secours
+	World.Market.bBarter = false;
+	World.Market.bHire = false;
+	World.Economy.CreditKgPerMouth = 0;                            // phase 10B : une bourse ne descend plus sous zero, c'est le credit qui se ferme
+	PayMoney(Home, *SimStock::Find(World, World.Eco.Hall), FMath::Max<int64>(0, Home.Money));
 	AdvanceSimTo(World, World.Now + 40 * SimTime::Day);
 	AddInfo(DescribeTheft(World));
 	TestTrue(TEXT("la faim fait voler"), World.TheftStats.ByHunger > 0);

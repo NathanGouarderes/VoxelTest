@@ -352,6 +352,10 @@ namespace
 			Kind = bHungry && Severity < 500 ? ESentence::Restore : Severity < 600 ? ESentence::Fine : ESentence::Pillory;
 			Days = 1 + Severity / 400;
 			break;
+		case EFactType::Cheated:                                // phase 10B : il rend, il paie, ou on l'expose avec sa balance
+			Kind = Severity < 350 ? ESentence::Restore : Severity < 700 ? ESentence::Fine : ESentence::Pillory;
+			Days = 1;
+			break;
 		case EFactType::Killed:
 			Kind = Severity < 500 ? ESentence::Banish : ESentence::Death;
 			break;
@@ -369,7 +373,9 @@ namespace
 		JstClose(World, *C, EVerdict::Guilty);
 		if (Kind == ESentence::Restore || Kind == ESentence::Fine)
 		{
-			if (!JstFine(World, *C, Kind == ESentence::Restore ? C->Value : C->Value + JstPriceDays(World, 10 + Severity / 50))) { Kind = ESentence::Pillory; Days = 1; }
+			const int64 Fine = Kind == ESentence::Restore ? C->Value : C->Value + JstPriceDays(World, 10 + Severity / 50);
+			// Phase 10B : pas un sou aujourd'hui. Un juge sans durete accepte une dette, au lieu du pilori.
+			if (!JstFine(World, *C, Fine) && !(Severity < 600 && DebtFromFine(World, Accused, C->Victim, Fine))) { Kind = ESentence::Pillory; Days = 1; }
 			else { JstRelease(World, Accused); }
 		}
 		C->Sentence = (uint8)Kind;

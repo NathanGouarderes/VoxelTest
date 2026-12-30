@@ -4,6 +4,7 @@
 #include "Sim/SimCraft.h"
 #include "Sim/SimAnimals.h"
 #include "Sim/SimTrade.h"
+#include "Sim/SimMarket.h"
 
 
 // =====================================================================
@@ -219,16 +220,23 @@ namespace
 	int32 EcoDailyGrams(const FSimWorld& World, int32 Mouths) { return FMath::Max(1, Mouths * World.Economy.FoodGramsPerDay); }
 
 
-	// Ce qu'un lieu voudrait acheter, par ordre d'importance.
-	struct FEcoWant
+	using FEcoWant = FSimWant;
+	using FEcoWants = FSimWants;
+
+	// Quelqu'un en vend-il ? Avant la phase 10B : la halle. Ensuite : l'un des quatre vendeurs qu'il regarde.
+	int32 EcoFound(const FSimWorld& World, const FSimLocation& Buyer, FGoodIndex Good)
 	{
-		FGoodIndex Good;                                       // invalide : « de quoi manger », n'importe quel grain
-		int32 Quantity = 0;
-		int32 Urgency = 0;
-		bool  bCredit = false;                                 // la halle fait credit pour survivre, pas pour s'equiper
-		const TCHAR* Why = TEXT("");
-	};
-	using FEcoWants = TArray<FEcoWant, TInlineAllocator<12>>;
+		if (!MarketOn(World)) { return SimStock::Count(*EcoHall(World), Good); }
+		const FMarketFind F = MarketFind(World, Buyer.Id, Good, false);
+		if (F.Offer > 0 || World.Stalls.Num() == 0 || !IsMarketDay(World, World.Now / SimTime::Day)) { return F.Offer; }
+		return MarketFind(World, Buyer.Id, Good, true).Offer;
+	}
+	bool EcoFoundGrain(const FSimWorld& World, const FSimLocation& Buyer)
+	{
+		if (!MarketOn(World)) { return EcoHallEdibleKg(World) > 0; }
+		for (int32 c = 1; c < (int32)ECrop::Count; ++c) { if (EcoFound(World, Buyer, World.Eco.Crop[c]) > 0) { return true; } }
+		return false;
+	}
 
 	int32 EcoTeams(const FSimWorld& World, const FSimLocation& Home) { return SimStock::Count(Home, World.Eco.Team); }
 	// Une bete pour tirer la charrette : un boeuf, ou un cheval (phase 10A).
@@ -240,14 +248,13 @@ namespace
 	void EcoHomeWants(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, FEcoWants& Out)
 	{
 		const FEconomyRules& E = World.Economy;
-		const FSimLocation& Hall = *EcoHall(World);
 		const FSimParcel* Parcel = FindParcel(World, Home.Id);
 		const int64 Purse = Home.Money;
 
 		// 1) Manger. Le grain encore au champ compte : on ira le battre plutot que d'acheter.
 		const int32 FieldKg = Parcel ? FieldGrainKg(World, *Parcel) : 0;
 		const int32 Days = Food.DaysLeft + (int32)((int64)FieldKg * 1000 / EcoDailyGrams(World, Food.Mouths));
-		if (Days < E.FoodLowDays && EcoHallEdibleKg(World) > 0)
+		if (Days < E.FoodLowDays && EcoFoundGrain(World, Home))
 		{
 			FEcoWant& W = Out.AddDefaulted_GetRef();
 			W.Quantity = (int32)((int64)EcoDailyGrams(World, Food.Mouths) * (E.FoodHighDays - Days) / 1000) + 1;
@@ -261,7 +268,7 @@ namespace
 		const int32 Month = CraftOn(World) ? SimCalendar::ToDate(World.Now).Month : 6;
 		const int32 HeatPerDay = Month <= 3 || Month >= 9 ? World.Craft.HeatWood : 0;
 		const int32 WoodLow = 3 + Food.Mouths * E.WoodPer100MouthsDay * E.WoodLowDays / 100 + (CraftOn(World) ? HeatPerDay * E.WoodLowDays : 0);
-		if (Wood < WoodLow && SimStock::Count(Hall, World.Eco.Wood) > 0)
+		if (Wood < WoodLow && (MarketOn(World) || EcoFound(World, Home, World.Eco.Wood) > 0))
 		{
 			FEcoWant& W = Out.AddDefaulted_GetRef();
 			W.Good = World.Eco.Wood;
@@ -274,7 +281,7 @@ namespace
 		{
 			auto Want = [&](FGoodIndex Good, int32 Quantity, int32 Urgency, int32 Keep, const TCHAR* Why)
 			{
-				if (!Good.IsValid() || SimStock::Count(Hall, Good) <= 0 || Purse < (int64)Keep * Quantity * EcoSellPrice(World, HallPrice(World, Good))) { return; }
+				if (!Good.IsValid() || Purse < (int64)Keep * Quantity * EcoSellPrice(World, HallPrice(World, Good)) || (!MarketOn(World) && EcoFound(World, Home, Good) <= 0)) { return; }   // phase 10B : il demande quand meme, et l'artisan le retient
 				FEcoWant& W = Out.AddDefaulted_GetRef();
 				W.Good = Good;
 				W.Quantity = Quantity;
@@ -311,7 +318,7 @@ namespace
 		for (int32 c = 1; c < (int32)ECrop::Count; ++c)
 		{
 			const int32 Missing = SeedReserveKg(World, *Parcel, (ECrop)c, /*bOnlySoon*/ true) - SimStock::Count(Home, World.Eco.Crop[c]);
-			if (Missing <= 0 || SimStock::Count(Hall, World.Eco.Crop[c]) <= 0) { continue; }
+			if (Missing <= 0 || EcoFound(World, Home, World.Eco.Crop[c]) <= 0) { continue; }
 			FEcoWant& W = Out.AddDefaulted_GetRef();
 			W.Good = World.Eco.Crop[c];
 			W.Quantity = Missing;
@@ -323,7 +330,7 @@ namespace
 		const FSimLocation* Place = FindLocation(World, Parcel->Place);
 		for (const FGoodIndex Tool : World.Eco.FarmTools)
 		{
-			if (SimStock::Count(Home, Tool) + (Place ? SimStock::Count(*Place, Tool) : 0) > 0 || SimStock::Count(Hall, Tool) <= 0) { continue; }
+			if (SimStock::Count(Home, Tool) + (Place ? SimStock::Count(*Place, Tool) : 0) > 0 || EcoFound(World, Home, Tool) <= 0) { continue; }
 			if (Purse < EcoSellPrice(World, HallPrice(World, Tool))) { continue; }
 			FEcoWant& W = Out.AddDefaulted_GetRef();
 			W.Good = Tool;
@@ -332,8 +339,8 @@ namespace
 			W.Why = TEXT("acheter un outil");
 		}
 		// 5) Une bete de trait : seulement si la bourse reste pleine apres.
-		if (World.Eco.Team.IsValid() && SimStock::Count(Hall, World.Eco.Team) > 0 && EcoTeams(World, Home) < World.Farm.KeepAnimals
-			&& Purse > 2 * EcoSellPrice(World, HallPrice(World, World.Eco.Team)))
+		if (World.Eco.Team.IsValid() && EcoTeams(World, Home) < World.Farm.KeepAnimals
+			&& Purse > 2 * EcoSellPrice(World, HallPrice(World, World.Eco.Team)) && EcoFound(World, Home, World.Eco.Team) > 0)
 		{
 			FEcoWant& W = Out.AddDefaulted_GetRef();
 			W.Good = World.Eco.Team;
@@ -363,10 +370,34 @@ namespace
 		return (Job && !Job->bWorksLand && Job->CatalogJobIndex.IsValid()) ? &World.Catalog->Job(Job->CatalogJobIndex) : nullptr;
 	}
 
+	// Phase 10B : le drap que le tisserand fait lui-meme lui revient a son cout, meme si plus personne n'en vend et que le prix s'envole.
+	int64 EcoInputPrice(const FSimWorld& World, const FSimLocation& Shop, FGoodIndex Good)
+	{
+		const int64 Price = EcoSellPrice(World, HallPrice(World, Good));
+		const FSimJobCatalogDef* Job = MarketOn(World) ? EcoShopJob(World, Shop) : nullptr;
+		for (int32 i = 0; Job && i < Job->Recipes.Num(); ++i)
+		{
+			if (World.Catalog->Recipe(Job->Recipes[i]).Outputs.ContainsByPredicate([Good](const FSimQuantity& Out) { return Out.Good == Good; }))
+			{
+				return FMath::Min<int64>(Price, World.Eco.BasePrice[Good.Value] * World.MarketLevel / EcoOne);
+			}
+		}
+		return Price;
+	}
+
 	bool EcoWorthIt(const FSimWorld& World, int64 Gain, const FSimRecipeDef& Recipe)
 	{
 		return Gain * 60 * EcoOne >= (int64)World.Economy.MinGainPerHour * Recipe.DurationMinutes * PriceLevel(World);
 	}
+
+	// Phase 10B : l'etabli vide, tout gain est bon a prendre. Le coffre presque plein, il faut que cela paie vraiment.
+	bool EcoWorthDoing(const FSimWorld& World, int64 Gain, const FSimRecipeDef& Recipe, int32 Fill)
+	{
+		return Gain > 0 && Gain * 60 * EcoOne >= (int64)World.Economy.MinGainPerHour * Recipe.DurationMinutes * World.MarketLevel * Fill / EcoOne;
+	}
+
+	// Le marche n'a lieu qu'une fois par semaine : il faut y prendre de quoi travailler jusqu'au suivant.
+	int32 EcoBatches(const FSimWorld& World) { return World.Economy.ShopBatches * (MarketOn(World) ? 2 : 1); }
 
 	// Ce qu'un atelier garde d'une marchandise : de quoi travailler quelques jours, et un outil de chaque sorte.
 	int32 EcoShopKeep(const FSimWorld& World, const FSimLocation& Shop, const FSimJobCatalogDef& Job, FGoodIndex Good)
@@ -378,7 +409,7 @@ namespace
 			const FSimRecipeDef& R = World.Catalog->Recipe(RI);
 			for (const FSimQuantity& In : R.Inputs)
 			{
-				if (In.Good == Good) { Keep = FMath::Max(Keep, In.Quantity * World.Economy.ShopBatches); }
+				if (In.Good == Good) { Keep = FMath::Max(Keep, In.Quantity * EcoBatches(World)); }
 			}
 			for (const FSimToolNeed& T : R.Tools)
 			{
@@ -391,7 +422,7 @@ namespace
 	int32 EcoShopSurplus(const FSimWorld& World, const FSimLocation& Shop, const FSimJobCatalogDef& Job, FGoodIndex Good)
 	{
 		if (Shop.Id == World.RelaxLocation) { return 0; }       // la taverne sert sa biere sur place
-		return FMath::Max(0, SimStock::Count(Shop, Good) - EcoShopKeep(World, Shop, Job, Good));
+		return FMath::Max(0, SimStock::Count(Shop, Good) - EcoShopKeep(World, Shop, Job, Good) - (World.Orders.Num() > 0 ? OrdersFor(World, Shop.Id, Good) : 0));   // promis a un client
 	}
 
 	void EcoShopWants(const FSimWorld& World, const FSimLocation& Shop, const FSimJobCatalogDef& Job, FEcoWants& Out)
@@ -401,13 +432,25 @@ namespace
 		for (const FRecipeIndex RI : Job.Recipes)
 		{
 			const FSimRecipeDef& R = World.Catalog->Recipe(RI);
-			if (!EcoWorthIt(World, RecipeGain(World, Shop, R), R)) { continue; }   // pas rentable : pas d'achat
+			if (MarketOn(World))                                    // phase 10B : pas s'il en a deja d'avance
+			{
+				const int32 Fill = ShopFillPerMille(World, Shop, Job, R);
+				if (Fill >= EcoOne || !EcoWorthDoing(World, RecipeGain(World, Shop, R), R, Fill)) { continue; }
+			}
+			else if (!EcoWorthIt(World, RecipeGain(World, Shop, R), R)) { continue; }   // pas rentable : pas d'achat
 			for (const FSimToolNeed& T : R.Tools)
 			{
 				if (SimStock::FindTool(World, Shop, T.TagBit) != INDEX_NONE) { continue; }
-				const int32 Line = SimStock::FindTool(World, Hall, T.TagBit);
-				if (Line == INDEX_NONE) { continue; }
-				const FGoodIndex Good = Hall.Stock[Line].GoodIndex;
+				FGoodIndex Good;
+				if (MarketOn(World))
+				{
+					for (int32 g = 0; g < World.Catalog->Goods.Num() && !Good.IsValid(); ++g)
+					{
+						if ((World.Catalog->Goods[g].ToolMask & (uint64(1) << T.TagBit)) != 0 && EcoFound(World, Shop, FGoodIndex::Make(g)) > 0) { Good = FGoodIndex::Make(g); }
+					}
+				}
+				else if (const int32 Line = SimStock::FindTool(World, Hall, T.TagBit); Line != INDEX_NONE) { Good = Hall.Stock[Line].GoodIndex; }
+				if (!Good.IsValid()) { continue; }
 				if (Out.ContainsByPredicate([Good](const FEcoWant& W) { return W.Good == Good; })) { continue; }
 				FEcoWant& W = Out.AddDefaulted_GetRef();
 				W.Good = Good;
@@ -418,11 +461,11 @@ namespace
 			for (const FSimQuantity& In : R.Inputs)
 			{
 				const int32 Have = SimStock::Count(Shop, In.Good);
-				if (Have >= In.Quantity * 2 || SimStock::Count(Hall, In.Good) <= 0) { continue; }
+				if (Have >= In.Quantity * (MarketOn(World) ? 6 : 2) || (!MarketOn(World) && EcoFound(World, Shop, In.Good) <= 0)) { continue; }
 				if (Out.ContainsByPredicate([&In](const FEcoWant& W) { return W.Good == In.Good; })) { continue; }
 				FEcoWant& W = Out.AddDefaulted_GetRef();
 				W.Good = In.Good;
-				W.Quantity = In.Quantity * World.Economy.ShopBatches - Have;
+				W.Quantity = In.Quantity * EcoBatches(World) - Have;
 				W.Urgency = bIdle ? 750 : 450;
 				W.Why = TEXT("approvisionner l'atelier");
 			}
@@ -440,6 +483,13 @@ namespace
 		const int64 Unit = FMath::Max<int64>(1, EcoSellPrice(World, HallPrice(World, Good, -Q / 2)) * QualityPricePerMille(World, Hall, Good, Q) / EcoOne);
 		Q = (int32)FMath::Min<int64>(Q, (To.Money + Credit) / Unit);
 		if (Q <= 0) { return 0; }
+		// Phase 10B : le credit est un vrai pret. L'argent entre dans la bourse avant d'en sortir : elle ne passe jamais sous zero.
+		if (DebtsOn(World) && To.Money < Q * Unit)
+		{
+			DomainLend(World, To.Id, Q * Unit - To.Money);
+			Q = (int32)FMath::Min<int64>(Q, FMath::Max<int64>(0, To.Money) / Unit);
+			if (Q <= 0) { return 0; }
+		}
 		Q = SimStock::Move(World, Hall, To, Good, Q);
 		PayMoney(To, Hall, Q * Unit);
 		return Q * WeightG;
@@ -506,12 +556,12 @@ namespace
 			Room -= Given * 1000;
 			World.LastErrandAlmsKg += Given;                    // phase 7 : le porteur le saura en rentrant (honte)
 		}
-		const int64 Credit = HomeCredit(World, Food.Mouths);
 		for (const FEcoWant& W : Wants)
 		{
+			const int64 Credit = W.bCredit ? CreditLeft(World, Home, Food.Mouths) : 0;
 			if (W.Good.IsValid())
 			{
-				Room -= EcoBuy(World, Hall, Home, W.Good, W.Quantity, W.bCredit ? Credit : 0, Room);
+				Room -= EcoBuy(World, Hall, Home, W.Good, W.Quantity, Credit, Room);
 				continue;
 			}
 			int32 Kg = W.Quantity;                              // de quoi manger : le moins cher d'abord
@@ -522,7 +572,7 @@ namespace
 			Order.StableSort([&Price](int32 A, int32 B) { return Price[A] < Price[B]; });
 			for (const int32 c : Order)
 			{
-				const int32 G = EcoBuy(World, Hall, Home, World.Eco.Crop[c], Kg, Credit, Room);
+				const int32 G = EcoBuy(World, Hall, Home, World.Eco.Crop[c], Kg, CreditLeft(World, Home, Food.Mouths), Room);
 				Kg -= G / 1000;
 				Room -= G;
 				if (Kg <= 0 || Room <= 0) { break; }
@@ -548,7 +598,7 @@ namespace
 		FEcoWants Wants;
 		EcoShopWants(World, Shop, *Job, Wants);
 		Wants.StableSort([](const FEcoWant& A, const FEcoWant& B) { return A.Urgency > B.Urgency; });
-		for (const FEcoWant& W : Wants) { Room -= EcoBuy(World, Hall, Shop, W.Good, W.Quantity, World.Economy.ShopCredit, Room); }
+		for (const FEcoWant& W : Wants) { Room -= EcoBuy(World, Hall, Shop, W.Good, W.Quantity, CreditLeft(World, Shop, 0), Room); }
 		OutG += LoadG - Room;
 	}
 
@@ -559,6 +609,89 @@ namespace
 		Best.Destination = Destination;
 		Best.Urgency = FMath::Min(Urgency, EcoOne);
 		Best.Why = Why;
+	}
+
+	// Phase 10B : rapporter l'etal, ou aller chez un vendeur. Ce qui peut attendre le marche attend le marche.
+	void EcoMarketErrand(const FSimWorld& World, const FNpcRecord& Record, const FSimLocation& To, const FHomeFood& Food, FSimErrand& Best)
+	{
+		if (World.Stalls.Num() > 0 && StallToFetch(World, To.Id)) { EcoConsider(Best, World.Eco.Hall, To.Id, EcoOne, TEXT("rentrer du marche")); return; }
+		const int64 Day = World.Now / SimTime::Day;
+		const int32 Minute = (int32)((World.Now % SimTime::Day) / (SimTime::Day / 1440));
+		if (Minute < 5 * 60 || Minute > 20 * 60) { return; }      // on ne frappe pas chez un marchand la nuit
+		const bool bMorning = Minute < World.Market.LeaveToMinute && Record.GetAgeYears(World.Now) >= World.Market.MinAge && IsMarketDay(World, Day);
+		FEcoWants Wants;
+		if (To.Kind == ELocationKind::House) { EcoHomeWants(World, To, Food, Wants); }
+		else { ShopWants(World, To, Wants); }
+		if (const FLocationId Ready = World.Orders.Num() > 0 && To.Kind == ELocationKind::House ? OrderToFetch(World, To.Id) : FLocationId(); Ready.IsValid()) { EcoConsider(Best, Ready, To.Id, 700, TEXT("chercher sa commande")); }
+		int64 Credit = -1;
+		for (const FEcoWant& W : Wants)
+		{
+			if (W.Good.IsValid() && World.Orders.Num() > 0 && To.Kind == ELocationKind::House && HasOrder(World, To.Id, W.Good)) { continue; }   // commande : il attend
+			// Le bois ne s'achete pas au panier : on va le chercher au chantier, un autre jour.
+			if (W.Urgency < (bMorning ? 800 : W.Good.IsValid() && W.Good == World.Eco.Wood ? 0 : World.Market.DoorUrgency)) { continue; }
+			const int32 Urgency = IsMarketDay(World, Day + 1) ? W.Urgency * 6 / 10 : W.Urgency;
+			if (Urgency <= Best.Urgency) { continue; }
+			FMarketFind F;
+			if (W.Good.IsValid()) { F = MarketFind(World, To.Id, W.Good, false); }
+			else
+			{
+				for (int32 c = 1; c < (int32)ECrop::Count; ++c)
+				{
+					const FMarketFind G = MarketFind(World, To.Id, World.Eco.Crop[c], false);
+					if (G.Offer > 0 && (F.Offer <= 0 || G.Ask < F.Ask)) { F = G; }
+				}
+			}
+			if (F.Offer <= 0 || F.Ask > BuyerLimit(World, W.Good.IsValid() ? W.Good : World.Eco.Crop[(int32)ECrop::Wheat], W.Urgency)) { continue; }   // trop cher : il reste chez lui
+			if (To.Money < F.Ask)
+			{
+				if (W.bCredit && Credit < 0) { Credit = CreditLeft(World, To, Food.Mouths); }
+				if (!W.bCredit || To.Money + Credit < F.Ask) { continue; }
+			}
+			EcoConsider(Best, F.Place, To.Id, Urgency, W.Why);
+		}
+	}
+}
+
+void HomeWants(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& Food, FSimWants& Out) { EcoHomeWants(World, Home, Food, Out); }
+void ShopWants(const FSimWorld& World, const FSimLocation& Shop, FSimWants& Out) { if (const FSimJobCatalogDef* Job = EcoShopJob(World, Shop)) { EcoShopWants(World, Shop, *Job, Out); } }
+bool HomeHasCart(const FSimWorld& World, const FSimLocation& Home) { return EcoHasCart(World, Home); }
+
+void PlaceOffers(const FSimWorld& World, const FSimLocation& L, TArray<FSimQuantity>& Out)
+{
+	auto Offer = [&Out](FGoodIndex Good, int32 Quantity) { if (Good.IsValid() && Quantity > 0) { FSimQuantity& Q = Out.AddDefaulted_GetRef(); Q.Good = Good; Q.Quantity = Quantity; } };
+	if (L.Kind == ELocationKind::House)
+	{
+		if (L.Mouths == 0 || L.Stock.Num() == 0) { return; }
+		const FHomeFood Food = CountHomeFood(World, L);
+		int32 Surplus = EcoHomeGrainSurplus(World, L, Food);
+		int32 FreeKg[(int32)ECrop::Count];
+		FMemory::Memcpy(FreeKg, Food.FreeKg, sizeof(FreeKg));
+		while (Surplus > 0)
+		{
+			int32 Most = 1;
+			for (int32 c = 2; c < (int32)ECrop::Count; ++c) { if (FreeKg[c] > FreeKg[Most]) { Most = c; } }
+			const int32 Kg = FMath::Min(Surplus, FreeKg[Most]);
+			if (Kg <= 0) { break; }
+			Offer(World.Eco.Crop[Most], Kg);
+			FreeKg[Most] = 0;
+			Surplus -= Kg;
+		}
+		Offer(World.Eco.Team, EcoTeams(World, L) - World.Farm.KeepAnimals);
+		if (!AnimalsOn(World)) { return; }
+		Offer(World.Eco.BeastGood[EBeast::Cow], SimStock::Count(L, World.Eco.BeastGood[EBeast::Cow]) - 1);
+		for (const FGoodIndex Good : { World.Eco.Wool, World.Eco.Hide }) { Offer(Good, SimStock::Count(L, Good)); }
+		for (const FGoodIndex Good : { World.Eco.Cheese, World.Eco.Eggs, World.Eco.Meat, World.Eco.SaltMeat }) { Offer(Good, SimStock::Count(L, Good) - 7 * Food.Mouths); }
+		return;
+	}
+	const bool bHall = L.Id == World.Eco.Hall;
+	const FSimJobCatalogDef* Job = bHall ? nullptr : EcoShopJob(World, L);
+	if (!bHall && !Job) { return; }
+	TArray<FGoodIndex, TInlineAllocator<16>> Seen;
+	for (const FSimStockLine& Line : L.Stock)
+	{
+		if (Seen.Contains(Line.GoodIndex)) { continue; }
+		Seen.Add(Line.GoodIndex);
+		Offer(Line.GoodIndex, bHall ? SimStock::Count(L, Line.GoodIndex) : EcoShopSurplus(World, L, *Job, Line.GoodIndex));
 	}
 }
 
@@ -576,6 +709,7 @@ ECrop FSimEconomyIndex::CropOf(FGoodIndex Good) const
 // =====================================================================
 int64 PriceLevel(const FSimWorld& World)
 {
+	if (MarketOn(World)) { return World.MarketLevel; }         // phase 10B : l'argent du village par bouche, pas la caisse de la halle
 	const FSimLocation* Hall = EcoHall(World);
 	const int64 Normal = FMath::Max<int64>(1, (int64)World.Economy.StartHallPerMouth * World.MouthsTotal);
 	return Hall ? FMath::Clamp<int64>(Hall->Money * EcoOne / Normal, 50, 1500) : EcoOne;
@@ -609,12 +743,18 @@ int32 AlmsKg(const FSimWorld& World, const FSimLocation& Home, const FHomeFood& 
 	const FEconomyRules& E = World.Economy;
 	if (Food.Mouths == 0 || Food.DaysLeft >= E.FoodLowDays || GrainPlenty(World) < E.AlmsFromPerMille) { return 0; }
 	const int64 Price = EcoSellPrice(World, HallPrice(World, World.Eco.Crop[(int32)ECrop::Wheat]));
-	if (Home.Money + HomeCredit(World, Food.Mouths) >= E.CookBatchKg * Price) { return 0; }   // il peut encore payer, ou s'endetter
+	if (Home.Money >= E.CookBatchKg * Price || Home.Money + CreditLeft(World, Home, Food.Mouths) >= E.CookBatchKg * Price) { return 0; }   // il peut encore payer, ou s'endetter
 	return FMath::Max<int32>(E.CookBatchKg, (int32)((int64)EcoDailyGrams(World, Food.Mouths) * E.FoodLowDays / 1000));
 }
 
 bool IsRationing(const FSimWorld& World, const FHomeFood& Food)
 {
+	// Phase 10B : il ne compte plus le grain du village. Il voit que le pain est cher, et que son coffre est bas.
+	if (MarketOn(World))
+	{
+		const FGoodIndex Wheat = World.Eco.Crop[(int32)ECrop::Wheat];
+		return Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now) && GoingPrice(World, Wheat) * EcoOne > World.Eco.BasePrice[Wheat.Value] * World.MarketLevel * 17 / 10;
+	}
 	return GrainPlenty(World) < EcoOne && Food.DaysLeft < DaysToNewGrain(World.Farm, World.Now);
 }
 
@@ -629,6 +769,11 @@ int64 HomeCredit(const FSimWorld& World, int32 Mouths)
 }
 
 int64 HallPrice(const FSimWorld& World, FGoodIndex Good, int32 Extra)
+{
+	return MarketOn(World) ? GoingPrice(World, Good) : HallQuote(World, Good, Extra);
+}
+
+int64 HallQuote(const FSimWorld& World, FGoodIndex Good, int32 Extra)
 {
 	const FSimLocation* Hall = EcoHall(World);
 	if (!Hall || !World.Catalog.IsValid() || !Good.IsValid()) { return 0; }
@@ -675,7 +820,7 @@ int64 RecipeGain(const FSimWorld& World, const FSimLocation& Location, const FSi
 	}
 	for (const FSimQuantity& In : Recipe.Inputs)
 	{
-		Gain -= In.Quantity * EcoSellPrice(World, HallPrice(World, In.Good));
+		Gain -= In.Quantity * EcoInputPrice(World, Location, In.Good);
 	}
 	return Gain;
 }
@@ -685,15 +830,41 @@ FRecipeIndex FindShopRecipe(const FSimWorld& World, const FSimLocation& Shop)
 	const FSimJobCatalogDef* Job = EcoShopJob(World, Shop);
 	FRecipeIndex Best;
 	int64 BestPerDay = 0;
+	const bool bMarket = MarketOn(World);
+	int32 BestFill = EcoOne;                                   // phase 10B : quatre semaines d'avance, il s'arrete
 	for (int32 i = 0; Job && i < Job->Recipes.Num(); ++i)
 	{
 		const FSimRecipeDef& R = World.Catalog->Recipe(Job->Recipes[i]);
 		const int64 Gain = RecipeGain(World, Shop, R);
+		if (bMarket)
+		{
+			// Le stock le plus vide d'abord. Le gain ne departage plus que deux stocks egalement vides.
+			const int32 Fill = ShopFillPerMille(World, Shop, *Job, R) / 100 * 100;
+			const int64 Each = Gain * 1440 / FMath::Max(1, R.DurationMinutes);
+			if (Fill > BestFill || Fill >= EcoOne || (Fill == BestFill && Each <= BestPerDay) || !EcoWorthDoing(World, Gain, R, Fill) || !CanRunRecipe(World, Shop.Id, Job->Recipes[i])) { continue; }
+			BestFill = Fill;
+			BestPerDay = Each;
+			Best = Job->Recipes[i];
+			continue;
+		}
 		const int64 PerDay = Gain * 1440 / FMath::Max(1, R.DurationMinutes);
 		if (!EcoWorthIt(World, Gain, R) || PerDay <= BestPerDay) { continue; }
 		if (!CanRunRecipe(World, Shop.Id, Job->Recipes[i])) { continue; }
 		BestPerDay = PerDay;
 		Best = Job->Recipes[i];
+	}
+	// Phase 10B : plus de hache, donc plus de bois ; plus de bois, donc plus de manche pour une hache. Le bucheron ramasse
+	// alors le bois mort, a la main : peu, mais assez pour que la forge reparte.
+	if (bMarket && !Best.IsValid() && Job && World.Eco.DeadWood.IsValid())
+	{
+		for (const FRecipeIndex RI : Job->Recipes)
+		{
+			const FSimRecipeDef& R = World.Catalog->Recipe(RI);
+			if (!R.Outputs.ContainsByPredicate([&World](const FSimQuantity& Out) { return Out.Good == World.Eco.Wood; })) { continue; }
+			bool bTool = true;
+			for (const FSimToolNeed& T : R.Tools) { bTool &= SimStock::FindTool(World, Shop, T.TagBit) != INDEX_NONE; }
+			if (!bTool && ShopFillPerMille(World, Shop, *Job, R) < EcoOne) { return World.Eco.DeadWood; }
+		}
 	}
 	return Best;
 }
@@ -770,14 +941,14 @@ FRecipeIndex FindCooking(const FSimWorld& World, const FNpcRecord& Record, const
 	if (bNoWood && World.Eco.DeadWood.IsValid())
 	{
 		const FSimLocation* Hall = EcoHall(World);
-		const bool bCanBuyWood = Hall && SimStock::Count(*Hall, World.Eco.Wood) >= E.WoodPerCooking
+		const bool bCanBuyWood = Hall && EcoFound(World, *Home, World.Eco.Wood) >= E.WoodPerCooking
 			&& Home->Money >= E.WoodPerCooking * EcoSellPrice(World, HallPrice(World, World.Eco.Wood));
 		if (!bCanBuyWood) { return World.Eco.DeadWood; }
 	}
 	if (Recipe.IsValid() || Food.Portions > 0 || Record.Needs[(int32)ENeed::Hunger].ValueAt(World.Now) < E.SeedHunger) { return Recipe; }
 	// Plus rien de pret, plus de grain a soi. Peut-on encore acheter ? Sinon, on mange l'annee prochaine.
 	const int64 Price = EcoSellPrice(World, HallPrice(World, World.Eco.Crop[(int32)ECrop::Wheat]));
-	const bool bCanBuy = EcoHallEdibleKg(World) > 0 && (Home->Money + HomeCredit(World, Food.Mouths) >= E.CookBatchKg * Price || AlmsKg(World, *Home, Food) > 0);
+	const bool bCanBuy = EcoFoundGrain(World, *Home) && (Home->Money + CreditLeft(World, *Home, Food.Mouths) >= E.CookBatchKg * Price || AlmsKg(World, *Home, Food) > 0);
 	return bCanBuy ? FRecipeIndex() : FindHomeRecipe(World, *Home, Food, true);
 }
 
@@ -808,19 +979,31 @@ FSimErrand FindErrand(const FSimWorld& World, const FNpcRecord& Record, const FH
 		}
 		if (Home->Errands < 1)
 		{
+			if (MarketOn(World))
+			{
+				EcoMarketErrand(World, Record, *Home, Food, Best);
+				if (AlmsKg(World, *Home, Food) > 0) { EcoConsider(Best, Hall->Id, Home->Id, AlmsUrgency(World, Record, 900), TEXT("demander l'aumone")); }
+			}
+			else
+			{
 			FEcoWants Wants;
 			EcoHomeWants(World, *Home, Food, Wants);
-			const int64 Credit = HomeCredit(World, Food.Mouths);
+			int64 Credit = -1;                                  // calcule une seule fois, et seulement si la bourse ne suffit pas
 			for (const FEcoWant& W : Wants)
 			{
 				const FGoodIndex Good = W.Good.IsValid() ? W.Good : World.Eco.Crop[(int32)ECrop::Wheat];
-				if (Home->Money + (W.bCredit ? Credit : 0) < EcoSellPrice(World, HallPrice(World, Good))) { continue; }   // rien dans la bourse
+				const int64 One = EcoSellPrice(World, HallPrice(World, Good));
+				if (Home->Money < One)                          // rien dans la bourse
+				{
+					if (W.bCredit && Credit < 0) { Credit = CreditLeft(World, *Home, Food.Mouths); }
+					if (!W.bCredit || Home->Money + Credit < One) { continue; }
+				}
 				EcoConsider(Best, Hall->Id, Home->Id, W.Urgency, W.Why);
 			}
 			// L'honneur freine la demande (phase 7) : avec 100 d'honneur, il reste 70 % de l'attrait. Sans la phase 7 : 900.
 			if (AlmsKg(World, *Home, Food) > 0) { EcoConsider(Best, Hall->Id, Home->Id, AlmsUrgency(World, Record, 900), TEXT("demander l'aumone")); }
 			const int32 SurplusG = EcoHomeGrainSurplus(World, *Home, Food) * 1000;
-			if (SurplusG >= LoadG / 2 && Hall->Money > 0) { EcoConsider(Best, Hall->Id, Home->Id, Home->Money < 0 ? 600 : 350, TEXT("vendre du grain")); }
+			if (SurplusG >= LoadG / 2 && Hall->Money > 0) { EcoConsider(Best, Hall->Id, Home->Id, Home->Money < 0 || (DebtsOn(World) && DebtOfHome(World, Home->Id, false) > 0) ? 600 : 350, TEXT("vendre du grain")); }
 			if (EcoTeams(World, *Home) > World.Farm.KeepAnimals && HallPrice(World, World.Eco.Team) > 0)
 			{
 				EcoConsider(Best, Hall->Id, Home->Id, 250, TEXT("vendre une bete"));
@@ -829,19 +1012,22 @@ FSimErrand FindErrand(const FSimWorld& World, const FNpcRecord& Record, const FH
 			{
 				EcoConsider(Best, Hall->Id, Home->Id, 260, TEXT("vendre de la laine et des peaux"));
 			}
+			}
 		}
 	}
 
 	// L'atelier, pour ceux qui y travaillent.
 	const FSimLocation* Shop = FindLocation(World, FindWorkplaceOf(World, Record));
 	const FSimJobCatalogDef* Job = Shop ? EcoShopJob(World, *Shop) : nullptr;
-	if (Job && Shop->Errands < 2)
+	if (Job && Shop->Errands < 1 && MarketOn(World)) { EcoMarketErrand(World, Record, *Shop, FHomeFood(), Best); }
+	else if (Job && Shop->Errands < 2 && !MarketOn(World))
 	{
 		FEcoWants Wants;
 		EcoShopWants(World, *Shop, *Job, Wants);
 		for (const FEcoWant& W : Wants)
 		{
-			if (Shop->Money + E.ShopCredit >= EcoSellPrice(World, HallPrice(World, W.Good))) { EcoConsider(Best, Hall->Id, Shop->Id, W.Urgency, W.Why); }
+			const int64 One = EcoSellPrice(World, HallPrice(World, W.Good));
+			if (Shop->Money >= One || Shop->Money + CreditLeft(World, *Shop, 0) >= One) { EcoConsider(Best, Hall->Id, Shop->Id, W.Urgency, W.Why); }
 		}
 		int64 SurplusG = 0;
 		bool bTool = false;
@@ -868,6 +1054,24 @@ int32 ExecuteErrand(FSimWorld& World, FLocationId Via, FLocationId Destination)
 	const int32 LoadG = To->Kind == ELocationKind::House && EcoHasCart(World, *To) ? World.Economy.CartLoadG : World.Economy.PersonLoadG;
 
 	int32 Grams = 0;
+	const bool bField = To->Kind == ELocationKind::House && FindParcel(World, To->Id) && FindParcel(World, To->Id)->Place == From->Id;
+	if (MarketOn(World) && !bField)
+	{
+		// L'aumone d'abord : du grain contre rien.
+		if (From->Id == World.Eco.Hall && To->Kind == ELocationKind::House && !StallToFetch(World, To->Id))
+		{
+			int32 Room = LoadG;
+			for (int32 c = 1, Kg = AlmsKg(World, *To, CountHomeFood(World, *To)); c < (int32)ECrop::Count && Kg >= World.Economy.CookBatchKg; ++c)
+			{
+				const int32 Given = SimStock::Move(World, *From, *To, World.Eco.Crop[c], FMath::Min(Kg, Room / 1000));
+				Kg -= Given;
+				Room -= Given * 1000;
+				World.LastErrandAlmsKg += Given;
+			}
+			Grams = LoadG - Room;
+		}
+		return Grams + MarketErrand(World, Via, Destination, LoadG - Grams);
+	}
 	if (From->Id == World.Eco.Hall)
 	{
 		if (To->Kind == ELocationKind::House) { EcoTradeHome(World, *To, *From, LoadG, Grams); }
@@ -963,6 +1167,10 @@ void RebuildEconomyIndex(FSimWorld& World)
 	E.FoodRole.Init(0, Cat->Goods.Num());
 	for (int32 c = 1; c < (int32)ECrop::Count; ++c) { if (E.Crop[c].IsValid()) { E.FoodRole[E.Crop[c].Value] = (int8)c; } }
 	for (const FGoodIndex Food : E.Foods) { E.FoodRole[Food.Value] = 10; }
+	for (int32 c = 1; c < (int32)ECrop::Count; ++c) { E.HomeSells.Add(E.Crop[c]); }
+	for (const FGoodIndex Good : { E.Team, E.Wool, E.Hide, E.Cheese, E.Eggs, E.Meat, E.SaltMeat }) { if (Good.IsValid()) { E.HomeSells.Add(Good); } }
+	if (E.BeastGood.IsValidIndex(EBeast::Cow) && E.BeastGood[EBeast::Cow].IsValid()) { E.HomeSells.Add(E.BeastGood[EBeast::Cow]); }
+	RebuildBasePrices(World);
 	RebuildHerds(World);
 	for (const FSimLocation& L : World.Locations)
 	{

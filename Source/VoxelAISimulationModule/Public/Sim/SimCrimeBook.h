@@ -13,7 +13,7 @@
 // =====================================================================
 
 // Valeurs SAUVEGARDEES : ajouter avant Count.
-enum class ECrimeKind : uint8 { None = 0, Theft = 1, Sabotage = 2, Arson = 3, Assault = 4, Murder = 5, Count };
+enum class ECrimeKind : uint8 { None = 0, Theft = 1, Sabotage = 2, Arson = 3, Assault = 4, Murder = 5, Fraud = 6, Count };
 
 struct FSimCrime
 {

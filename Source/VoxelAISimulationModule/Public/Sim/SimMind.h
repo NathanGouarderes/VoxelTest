@@ -34,6 +34,8 @@ enum class EActivityOption : uint8
 	Mourn, Binge, Quarrel, RunAway, Collapse,   // phase 7
 	Play, Care,                                 // phase 8
 	Steal,                                      // phase 9 : seulement avec un motif (SimTheft.h)
+	Trade,                                      // phase 10B : aller au marche
+	HireWait, Serve,                            // phase 10B : chercher une journee, servir
 	Count
 };
 
@@ -61,6 +63,7 @@ enum class EScoreTerm : uint8
 	Bond,        // phase 8 : des proches a la taverne, un ami dont on aide le champ
 	Avoid,       // phase 9 : quelqu'un qu'il evite y est
 	Moral,       // phase 9 : ce que sa morale et sa peur laissent passer
+	Rest,        // phase 10B : un jour de repos, on vous regarde
 	Count
 };
 

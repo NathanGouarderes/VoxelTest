@@ -50,6 +50,15 @@ namespace
 		{ TEXT("a ete juge coupable"),      -20,  100,  900,  7300, ESimValue::Honour, false, false, false },
 		{ TEXT("est hors la loi"),          -20,  100,  900,  7300, ESimValue::Count,  false, false, false },
 		{ TEXT("aide le hors-la-loi"),      -15,  700,  800,  3650, ESimValue::Count,  false, false, false },
+		{ TEXT("doit de l'argent a"),         0,  400,  350,   365, ESimValue::Count,  false, false, false },
+		{ TEXT("ne paie pas sa dette a"),   -12,  200,  650,  1825, ESimValue::Honour, false, false, false },
+		{ TEXT("a prete avec usure a"),     -15,  400,  700,  1825, ESimValue::Faith,  false, false, false },
+		{ TEXT("a trompe a la vente"),      -20,  200,  800,  1825, ESimValue::Honour, false, false, false },
+		{ TEXT("fait de bons objets"),        8,    0,  400,  1095, ESimValue::Count,  false, false, false },
+		{ TEXT("garde son grain"),          -15,  300,  800,   365, ESimValue::Faith,  false, false, false },
+		{ TEXT("vend trop cher a"),          -6,  100,  450,   365, ESimValue::Money,  false, false, false },
+		{ TEXT("cherche du travail"),         0,    0,  300,    60, ESimValue::Count,  false, false, false },
+		{ TEXT("cherche des bras"),           0,    0,  300,    60, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

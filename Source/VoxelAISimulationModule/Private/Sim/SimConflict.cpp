@@ -592,7 +592,7 @@ bool ValidateConflicts(const FSimWorld& World, FString& OutError)
 const TCHAR* GrievanceCauseName(EGrievanceCause Cause)
 {
 	static const TCHAR* Names[] = { TEXT("rien"), TEXT("envie"), TEXT("terre perdue"), TEXT("vol"), TEXT("rival en amour"), TEXT("coups"), TEXT("sabotage"),
-		TEXT("proche tue"), TEXT("menace"), TEXT("heritage"), TEXT("commande") };
+		TEXT("proche tue"), TEXT("menace"), TEXT("heritage"), TEXT("commande"), TEXT("tromperie") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EGrievanceCause::Count, "un nom par cause");
 	return (int32)Cause < (int32)EGrievanceCause::Count ? Names[(int32)Cause] : TEXT("?");
 }

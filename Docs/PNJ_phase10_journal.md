@@ -1,6 +1,6 @@
 # Phase 10 — journal
 
-État : **10A faite ; 10B, 10C, 10D et 10E à faire**.
+État : **10A et 10B faites ; 10C, 10D et 10E à faire**.
 
 ## 10A : biens, métiers, qualité, bêtes, besoins
 
@@ -25,4 +25,35 @@ Population −0,2 % au total sur neuf villages, argent constant, aucun mort de f
 rater un soin n'abîme pas la réputation du guérisseur ; l'accord du seigneur est approché jusqu'à 10C ; épargner pour l'école, une terre ou une dot reste surtout une intention ; l'atelier d'une maison n'est pas dessiné.
 
 **À savoir avant un jeu livré** : `Content/SimCatalog` et `Countries.json` ne sont pas encore inclus dans un jeu empaqueté. Pas essayé.
+
+## 10B : marché, marchandage, dettes, embauche
+
+**Fait** : prix par vendeur, jour de marché avec étals, marchandage en trois tours au plus, troc, dettes et gages, usure cachée, embauche à l'aube et domestiques, tromperies, commandes avec avance, jour de repos.
+Neuf faits de conversation. Commandes `VoxelAI.Market`, `Haggle`, `Debts`, `Money`, `Jobs`. Sauvegarde version 18. Interrupteurs : `-nomarket`, `-nostall`, `-nohire`, `-nobarter`, `-nofraud`, `-noorder`.
+
+**Vérifié** : `-nomarket` redonne la 10A et `-nocraft` la phase 9, neuf villages sur neuf. Soixante ans sur vingt villages : population dans la cible vingt fois sur vingt, argent constant, aucun mort de faim.
+169 essais : 168 au premier passage de cette version. Le dernier, `InjuryLife`, a été corrigé puis relancé seul : il passe. La suite complète n'a pas été relancée après cette correction, qui ne touche que l'essai.
+
+**Mesuré** : 74 723 trocs conclus sur 100 000 essayés, personne n'y perd ; 87, 93 et 96 % d'accords en 2, 3 et 4 tours ; journée de moisson à 707 deniers contre 369 le reste de l'année ;
+507 à 928 prêts entre voisins par village en vingt ans ; 12 à 23 tromperies ; 565 à 879 commandes, 0 à 6 en retard ; 18 à 29 % de foyers endettés.
+
+**Temps de calcul** : 10A et 10B ensemble coûtent **+4,9 %** par rapport à la phase 9 (`-nocraft`), six paires alternées, un village sans terrain. La limite est de +15 % pour les parties A à D. Avec la 10A seule, on était à +37,5 %.
+
+**Le blé vaut trop peu.** Entre 0,37 et 0,68 fois son prix normal au milieu des soixante ans, en baisse de 41 à 70 %. L'ensemble des biens, lui, reste entre −4 et +12 %. Deux réglages ont été essayés.
+Le village a trop de grain et aucun client au dehors : à remesurer avec les exports de la 10D.
+
+**Essais existants modifiés**
+- `HabitsAndProjects` : **seuil abaissé.** Il demandait plus de 50 % d'adultes à heure de coucher régulière après 30 jours. Le marché dérange les soirées (48 % contre 56 %). Il demande maintenant plus de 40 %, sur quatre villages et 60 jours ;
+- `InjuryLife` : il comptait aussi les plaies reçues après le début. Il ne compte plus que celles du début ;
+- `HungryStealBeforeSeeds`, `TheftMovesNothingLost`, `OffIsPhase8` : mise en scène adaptée ; `SeedsEaten` a trouvé un vrai défaut, corrigé (`DebtsOn` ignorait `-nocraft`).
+
+**Écarts avec le document**
+- un habitant ordinaire ne garde aucun prix en mémoire : seuls les vendeurs en ont. Le fait « prix de X chez Y » est remplacé par « vend trop cher » ;
+- le gage reste chez le débiteur ; la halle reste l'intendant du seigneur jusqu'à 10C ; les outils du colporteur arrivent seuls jusqu'à 10D ;
+- le grain du troc est partagé chaque semaine entre les foyers de l'atelier, sans trajet ;
+- l'événement 14 existe déjà (bagarre) : les échéances des commandes sont lues chaque nuit ;
+- `FSimOrder` fait 36 octets et `FSimSellerPrice` 32 ; travailler le jour de repos change une opinion, sans créer de fait ;
+- règle ajoutée : le grain de plus d'un an pourrit plus vite.
+
+**Limites** : les apprentis ne sont pas embauchés, les soldats viennent en 10C, la qualité demandée dans une commande ne change rien, la part de grain des aides à la moisson reste à part.
 

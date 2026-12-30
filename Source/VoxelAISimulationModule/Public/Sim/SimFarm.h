@@ -253,6 +253,8 @@ VOXELAISIMULATIONMODULE_API int32 DaysToNewGrain(const FFarmRules& Rules, FSimTi
 
 // ---------- Le travail ----------
 /** Le travail le plus pressant pour cette personne : chez elle d'abord, sinon chez un voisin qui a besoin d'aide. */
+/** Ce que rapporte la journee d'une personne de plus sur ce champ, en deniers. Late : le retard, pour mille. Need : les bras qui manquent. */
+VOXELAISIMULATIONMODULE_API int64 FarmDayWorth(const FSimWorld& World, const FSimParcel& Parcel, int32 Hands, int32& Late, int32& Need);
 VOXELAISIMULATIONMODULE_API FFarmTask FindFarmTask(const FSimWorld& World, const FNpcRecord& Record);
 /** Fin d'une seance au lieu Activity.Location : avance la sole, use les outils, paie l'aide. Faux si le travail n'existait plus. */
 VOXELAISIMULATIONMODULE_API bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Recipe, int32 Minutes);

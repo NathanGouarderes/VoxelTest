@@ -16,7 +16,8 @@ namespace
 		case EFactType::HeirQuarrel: case EFactType::DefiedFamily: case EFactType::Affair: case EFactType::UnrecognisedCouple:
 		case EFactType::UnrecognisedChild: case EFactType::Birth: case EFactType::Marriage: case EFactType::Killed:
 		case EFactType::Stole: case EFactType::Threatened: case EFactType::Sabotaged: case EFactType::Struck: case EFactType::SetFire:
-		case EFactType::FalseWitness: case EFactType::PaidJudge: case EFactType::HelpsOutlaw: return true;
+		case EFactType::FalseWitness: case EFactType::PaidJudge: case EFactType::HelpsOutlaw:
+		case EFactType::Owes: case EFactType::DoesNotPay: case EFactType::Usury: case EFactType::Cheated: case EFactType::DearSeller: return true;
 		default: return false;      // une maison, une maladie, une cellule, ou rien
 		}
 	}

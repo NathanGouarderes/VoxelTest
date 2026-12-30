@@ -467,9 +467,55 @@ bool FindFarmStep(const FSimWorld& World, FRecipeIndex Recipe, EFarmStep& OutSte
 	return false;
 }
 
+int64 FarmDayWorth(const FSimWorld& World, const FSimParcel& P, int32 Hands, int32& Late, int32& Need)
+{
+	const FFarmRules& Rules = World.Farm;
+	Late = Need = 0;
+	int64 BestWorth = 0;
+	const FSimLocation* Place = FindLocation(World, P.Place);
+	const FSimLocation* Owner = FindLocation(World, P.Home);
+	if (!Place || !Owner || P.PrepMinutesLeft > 0) { return 0; }
+	const FSimLocation* const Where[3] = { Place, Owner, nullptr };
+	const int32 Day = FarmDayOfYear(World.Now);
+	for (int32 s = 0; s < FFarmRules::NumSoles; ++s)
+	{
+		const FSimSole& S = P.Soles[s];
+		const FFarmStageRule& Rule = Rules.Year[S.Stage];
+		const FRecipeIndex Recipe = World.Eco.FarmRecipe[(int32)Rule.Step];
+		const int32 PerHa = Rules.Steps[(int32)Rule.Step].MinutesPerHectare;
+		if (!Recipe.IsValid() || PerHa <= 0 || Rule.Step == EFarmStep::Glean || !FarmInWindow(Rule, Day) || (FarmIsGrowth(Rule.Step) && S.Sown == 0)) { continue; }
+		const int32 Left = FarmMinutesLeft(Rules, P, s, Rule.Step, FarmSpeed(World, Recipe, Where));
+		// Mur, le ble tombe et l'orage menace : on compte dix jours, pas toute la saison.
+		const int64 Can = (int64)FMath::Clamp(Rule.End - Day + 1, 1, Rule.Step == EFarmStep::Harvest ? World.Hire.RipeDays : 366) * Rules.FullDayMinutes;
+		const int32 L = (int32)FMath::Min<int64>((int64)Left * FarmOne / (Can * FMath::Max(1, Hands)), 4 * FarmOne);
+		const ECrop Crop = S.Crop != ECrop::None && S.Sown > 0 ? S.Crop : Rule.bWinter ? P.WinterCrop : P.SpringCrop;
+		if (Crop == ECrop::None) { continue; }
+		const int64 KgPerHa = S.Sown > 0 ? (int64)SoleYieldKg(Rules, P, s) * 10000 / FMath::Max(1, SoleAreaM2(P, s)) : (int64)Rules.Crops[(int32)Crop].YieldPerHectare * S.QualityPerMille / FarmOne * S.Soil / FarmOne;
+		const int64 Worth = KgPerHa * Rules.FullDayMinutes / PerHa * GoingPrice(World, World.Eco.Crop[(int32)Crop]) * Rules.Steps[(int32)Rule.Step].StakePerMille / FarmOne
+			* (FarmOne - World.Tenure.RentPerMille) / FarmOne;
+		if (Worth * L <= BestWorth * Late) { continue; }
+		BestWorth = Worth;
+		Late = L;
+		Need = (int32)((Left + Can - 1) / Can) - Hands;
+	}
+	return BestWorth;
+}
+
 FFarmTask FindFarmTask(const FSimWorld& World, const FNpcRecord& Record)
 {
 	FFarmPick Best;
+	// Phase 10B : embauche, il va d'abord la ou on le paie.
+	if (const FSimHire* Hire = FindHire(World, Record.Identity.Id))
+	{
+		const FNpcRecord* Boss = World.FindNpc(Hire->Boss);
+		const FSimParcel* Field = Boss && Boss->State.bAlive ? FindParcel(World, Boss->State.Home) : nullptr;
+		if (Field && FarmCanWork(World, Record, World.Farm.MinWorkAge))
+		{
+			FarmBestOnParcel(World, *Field, Record, 0, Best);
+			if (Best.Place.IsValid() && Best.Step != EFarmStep::Glean) { Best.Urgency = FMath::Max(Best.Urgency, 700); return Best; }
+			Best = FFarmPick();
+		}
+	}
 	const FSimLocation* Home = FindLocation(World, Record.State.Home);
 	if (!World.Eco.IsReady() || !Home || World.Parcels.Num() == 0
 		|| (!FarmCanWork(World, Record, World.Farm.MinWorkAge) && !IsLightWorker(World, Record))) { return Best; }
@@ -504,7 +550,9 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 	FSimLocation* Owner = SimStock::Find(World, P.Home);
 	FSimLocation* Mine = SimStock::Find(World, Record.State.Home);
 	if (!Place || !Owner || !Mine) { return false; }
-	const bool bOwner = P.Home == Record.State.Home;
+	const bool bHired = P.Home != Record.State.Home && IsHiredBy(World, Record.Identity.Id, P.Home);
+	const bool bOwner = P.Home == Record.State.Home || bHired;   // paye a la journee : la gerbe reste au patron
+	if (bHired) { HireWorked(World, Record.Identity.Id); }
 	const int32 Day = FarmDayOfYear(World.Now);
 	FSimLocation* const Where[3] = { Place, Owner, bOwner ? nullptr : Mine };
 	const FSimLocation* const Look[3] = { Where[0], Where[1], Where[2] };
@@ -598,7 +646,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 		}
 		else if (Step == EFarmStep::Glean)
 		{
-			SimStock::Produce(World, *Mine, World.Eco.Crop[(int32)S.Crop], Yield * Rules.GleanPerMille / FarmOne * Part / FarmOne);
+			SimStock::Produce(World, bHired ? *Owner : *Mine, World.Eco.Crop[(int32)S.Crop], Yield * Rules.GleanPerMille / FarmOne * Part / FarmOne);
 		}
 		else if (Step == EFarmStep::Plough && !bOwner)
 		{
@@ -738,10 +786,19 @@ void ExecuteVillageDay(FSimWorld& World)
 	{
 		for (FSimLocation& L : World.Locations)
 		{
+			// Phase 10B : sans cela, trois ans de grain s'entassent en trente ans, et il ne vaut plus rien.
+			int64 Old = 0, All = 0;
+			if (MarketOn(World))
+			{
+				for (int32 c = 1; c < (int32)ECrop::Count; ++c) { All += SimStock::Count(L, World.Eco.Crop[c]); }
+				const bool bHall = L.Id == World.Eco.Hall;
+				Old = FMath::Max<int64>(0, All - (int64)(bHall ? World.MouthsTotal : L.Mouths) * World.Economy.FoodGramsPerDay * (bHall ? World.Market.OldGrainHallDays : DaysToNewGrain(World.Farm, World.Now) + World.Market.OldGrainDays) / 1000);
+			}
 			for (int32 c = 1; c < (int32)ECrop::Count; ++c)
 			{
-				const int32 Lost = SimStock::Count(L, World.Eco.Crop[c]) * World.Economy.GrainLossPerMilleMonth / FarmOne;
-				if (Lost > 0) { CurrentFarmYear(World).StoreLossKg += SimStock::Destroy(World, L, World.Eco.Crop[c], Lost); }
+				int64 Lost = (int64)SimStock::Count(L, World.Eco.Crop[c]) * World.Economy.GrainLossPerMilleMonth / FarmOne;
+				if (Old > 0) { Lost += SimStock::Count(L, World.Eco.Crop[c]) * Old / All * (World.Market.OldGrainLoss - World.Economy.GrainLossPerMilleMonth) / FarmOne; }
+				if (Lost > 0) { CurrentFarmYear(World).StoreLossKg += SimStock::Destroy(World, L, World.Eco.Crop[c], (int32)Lost); }
 			}
 		}
 	}
@@ -757,6 +814,10 @@ void ExecuteVillageDay(FSimWorld& World)
 	TheftVillageDay(World);                                    // phase 9 : les foyers constatent ce qui manque
 	PlotVillageDay(World);                                     // phase 9 : recherches, aveux
 	JusticeVillageDay(World);                                  // phase 9B : plaintes, enquetes, peines
+	if (MarketOn(World)) { OrderVillageDay(World); FraudVillageDay(World); }
+	HireVillageDay(World);                                     // phase 10B : la paie d'hier, les bras d'aujourd'hui
+	MarketVillageDay(World);                                   // phase 10B : ce que chacun a a vendre, et a quel prix
+	DebtVillageDay(World, Date);                               // phase 10B : rendre, demander, juger
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
 	TradeVillageDay(World, Date);                              // phase 10A : metiers, ateliers, projets

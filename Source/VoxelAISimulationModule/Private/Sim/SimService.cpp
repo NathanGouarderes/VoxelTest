@@ -135,6 +135,8 @@ namespace
 	}
 }
 
+void HomesToAsk(const FSimWorld& World, const FNpcRecord& Asker, TArray<FLocationId>& Out) { ServHomesToAsk(World, Asker, Out); }
+
 bool ServicesOn(const FSimWorld& World) { return World.Bond.bEnabled && World.Bond.bServices && World.bDailyLifeEnabled; }
 
 int32 ServiceImportance(const FSimService& S, FSimTime Now) { return (int32)S.Weight * 4 * ServLeftPerMille(S, Now) / 1000; }

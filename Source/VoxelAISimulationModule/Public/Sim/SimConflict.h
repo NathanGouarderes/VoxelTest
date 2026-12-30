@@ -36,7 +36,7 @@ VOXELAISIMULATIONMODULE_API bool IsAllowedTarget(const FSimWorld& World, FNpcId 
 // Pourquoi il lui en veut. Valeurs SAUVEGARDEES : ajouter a la fin. 31 au plus (cinq bits, voir GrievanceBit).
 enum class EGrievanceCause : uint8
 {
-	None = 0, Envy = 1, Land = 2, Theft = 3, Love = 4, Blows = 5, Sabotage = 6, KinKilled = 7, Threat = 8, Inheritance = 9, Command = 10,
+	None = 0, Envy = 1, Land = 2, Theft = 3, Love = 4, Blows = 5, Sabotage = 6, KinKilled = 7, Threat = 8, Inheritance = 9, Command = 10, Cheated = 11,
 	Count
 };
 

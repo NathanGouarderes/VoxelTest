@@ -41,6 +41,7 @@ namespace
 		SimWorldJustice = 15,                                 // + indices, prevot, affaires, peines
 		SimWorldOutlaw = 16,                                  // + hors-la-loi, argent parti
 		SimWorldCraft = 17,                                   // + ce qui s'use dans les maisons
+		SimWorldMarket = 18,                                  // + dettes
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -395,6 +396,8 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Craft = Config.Craft;
 	World.Beasts = Config.Beasts;
 	World.Trade = Config.Trade;
+	World.Market = Config.Market;
+	World.Hire = Config.Hire;
 	World.WorldSeed = Params.WorldSeed;
 	World.Now = Params.Now;
 	World.Weather = Config.Weather.IsValid() ? Config.Weather : MakeShared<FSimSimpleWeather>(World.WorldSeed);
@@ -583,6 +586,54 @@ void SerializeCraftBlock(FArchive& Ar, FSimWorld& World)
 	Ar << World.HousePlans << World.Shops << World.TownDuties << World.bTradesSeeded;
 	// La qualite, a part : le format des lignes de stock n'a pas change depuis la version 3.
 	for (FSimLocation& L : World.Locations) { for (FSimStockLine& Line : L.Stock) { Ar << Line.Quality; } }
+}
+
+void SerializeMarketBlock(FArchive& Ar, FSimWorld& World)
+{
+	Ar << World.Debts << World.Pledges << World.MarketLevel << World.Stalls << World.Hires << World.Seekers << World.Wanted;
+	// Les biens par leur NOM : l'indice change quand on ajoute une marchandise.
+	const FSimCatalog* Cat = World.Catalog.Get();
+	auto Good = [&](FGoodIndex& Index)
+	{
+		FName Name = Ar.IsSaving() && Cat && Index.IsValid() ? Cat->Good(Index).Id : FName();
+		SimArchive::SerializeName(Ar, Name);
+		if (Ar.IsLoading()) { Index = Cat ? Cat->FindGood(Name) : FGoodIndex(); }
+	};
+	auto Row = [&](auto& Rows, auto&& Fields)
+	{
+		int32 N = Rows.Num();
+		Ar << N;
+		if (Ar.IsLoading()) { Rows.Reset(); Rows.SetNum(FMath::Clamp(N, 0, 1000000)); }
+		for (auto& X : Rows) { if (Ar.IsError()) { break; } Good(X.Good); Fields(X); }
+		if (Ar.IsLoading()) { Rows.RemoveAll([](const auto& X) { return !X.Good.IsValid(); }); }
+	};
+	Row(World.Orders, [&](FSimOrder& O) { Good(O.MaterialGood); Ar << O.Client << O.Maker << O.Workshop << O.Price << O.Advance << O.DueDay << O.Quantity << O.Quality << O.State << O.Material; });
+	Row(World.Faults, [&](FSimFault& F) { Ar << F.Place << F.Day << F.Value << F.Means; });
+	Row(World.Bought, [&](FSimBought& B) { Ar << B.Place << B.Seller << B.Day; });
+	if (Ar.IsLoading()) { World.Bought.Sort([](const FSimBought& A, const FSimBought& B) { return A.Place.Value != B.Place.Value ? A.Place.Value < B.Place.Value : A.Good.Value < B.Good.Value; }); }
+	int32 Num = World.Sellers.Num();
+	Ar << Num;
+	if (Ar.IsLoading()) { World.Sellers.Reset(); }
+	for (int32 i = 0; i < Num && !Ar.IsError(); ++i)
+	{
+		FSimSellerPrice P;
+		if (Ar.IsSaving()) { P = World.Sellers[i]; }
+		Good(P.Good);
+		Ar << P;
+		if (Ar.IsLoading() && P.Good.IsValid()) { World.Sellers.Add(P); }
+	}
+	int32 NumGoing = World.Going.Num();
+	Ar << NumGoing;
+	if (Ar.IsLoading()) { World.Going.Reset(); if (Cat && NumGoing > 0) { World.Going.SetNumZeroed(Cat->Goods.Num()); } }
+	for (int32 g = 0; g < NumGoing && !Ar.IsError(); ++g)
+	{
+		FGoodIndex Index = Ar.IsSaving() ? FGoodIndex::Make(g) : FGoodIndex();
+		int32 Price = Ar.IsSaving() ? World.Going[g] : 0;
+		Good(Index);
+		Ar << Price;
+		if (Ar.IsLoading() && Index.IsValid()) { World.Going[Index.Value] = Price; }
+	}
+	if (Ar.IsLoading()) { World.Sellers.Sort([](const FSimSellerPrice& A, const FSimSellerPrice& B) { return A.Good.Value != B.Good.Value ? A.Good.Value < B.Good.Value : A.Place.Value < B.Place.Value; }); }
 }
 
 bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
@@ -897,6 +948,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	}
 	else if (Ar.IsLoading()) { World.HomeNeeds.Empty(); World.Animals.Empty(); World.Flocks.Empty(); World.Commons = FSimCommons(); World.NextAnimalId = 0; World.HousePlans.Empty(); World.Shops.Empty(); World.TownDuties.Empty(); World.bTradesSeeded = false; }
 
+	// --- Version 18 : la phase 10B. ---
+	if (Version >= SimWorldMarket) { SerializeMarketBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.Debts.Empty(); World.Pledges.Empty(); World.Sellers.Empty(); World.Stalls.Empty(); World.Hires.Empty(); World.Orders.Empty(); World.Faults.Empty(); World.Bought.Empty(); World.Seekers.Empty(); World.Wanted.Empty(); World.Going.Empty(); World.MarketLevel = 1000; }
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -926,6 +981,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 			if (AnimalsOn(World)) { SeedAnimals(World); }
 			if (TradeOn(World)) { AddMissingWorkplaces(World); SeedTrades(World); }
 		}
+		if (Version < SimWorldMarket && World.bStocksSeeded) { AdoptNegativePurses(World); }   // une bourse negative devient un contrat
 		if (World.Emotion.bEnabled && !World.Cemetery.IsValid()) { EnsureCemetery(World); }   // ancienne sauvegarde : le village se donne un cimetiere
 		if (Version < SimWorldFarm)
 		{

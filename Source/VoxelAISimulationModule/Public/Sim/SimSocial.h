@@ -36,6 +36,14 @@ enum class EOpinionReason : uint8
 	Envy          = 18,  // phase 9 : "il a tout, et moi rien"
 	Slander       = 19,  // phase 9 : "on m'en a dit du mal"
 	Blows         = 20,  // phase 9 : "il m'a frappe"
+	GoodDeal      = 21,  // phase 10 : "il m'a fait un bon prix"
+	CheatedMe     = 22,  // phase 10 : "il m'a trompe"
+	UnpaidDebt    = 23,  // phase 10 : une dette pas rendue, vue des deux cotes
+	DebtPaid      = 24,  // phase 10 : "il a rendu ce qu'il devait"
+	GoodBoss      = 25,  // phase 10
+	BadBoss       = 26,  // phase 10
+	WorkedHoliday = 27,  // phase 10 : "il a travaille un jour saint"
+	OrderLate     = 28,  // phase 10B : "sa commande n'arrive pas"
 	Count
 };
 

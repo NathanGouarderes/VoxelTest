@@ -738,14 +738,13 @@ void FamilyOnDeath(FSimWorld& World, FNpcId Dead, uint8 Cause)
 	if (World.Apprentices.IsValidIndex(Trade) && World.Apprentices[Trade].Npc == Dead) { World.Apprentices.RemoveAt(Trade); }
 	const int32 Care = Algo::LowerBoundBy(World.Carers, Dead.Value, [](const FSimCarer& C) { return C.Npc.Value; });
 	if (World.Carers.IsValidIndex(Care) && World.Carers[Care].Npc == Dead) { World.Carers.RemoveAt(Care); }
-	if (!World.Family.bInheritance) { return; }
-
 	FSimLocation* House = SimStock::Find(World, D.State.Home);
-	if (!House) { return; }
-	const FLocationId HouseId = House->Id;
 	TArray<FNpcId> Heirs;
 	TArray<int32> Weights;
-	HeirsOf(World, Dead, Heirs, Weights);
+	if (World.Family.bInheritance && House) { HeirsOf(World, Dead, Heirs, Weights); }
+	DebtsOnDeath(World, Dead, Heirs);                          // phase 10B : jamais heritees, parfois rendues par honneur
+	if (!World.Family.bInheritance || !House) { return; }
+	const FLocationId HouseId = House->Id;
 
 	// 1) Son argent a lui : partage tout de suite. Il passe par la bourse de la maison, donc rien ne se perd.
 	const int64 Own = FMath::Max<int64>(0, D.State.Money);
@@ -801,7 +800,6 @@ void FamilyOnDeath(FSimWorld& World, FNpcId Dead, uint8 Cause)
 	TArray<int64> AdvMoney, AdvGrain;
 	for (int32 i = 0; i < Heirs.Num(); ++i)
 	{
-		// Phase 10 : c'est ici que les heritiers attaches a l'honneur choisiront de rembourser les dettes d'honneur du mort.
 		if (FamDefied(World, Dead, Heirs[i])) { W[i] /= 2; }
 		if (i == LandHeir && Heirs.Num() > 1) { W[i] = Custom == EInheritanceCustom::EqualShares ? W[i] / 2 : 0; }   // il a la terre : les autres ont plus d'argent
 		const FSimAdvance* A = World.Advances.FindByPredicate([&](const FSimAdvance& X) { return X.Npc == Heirs[i]; });

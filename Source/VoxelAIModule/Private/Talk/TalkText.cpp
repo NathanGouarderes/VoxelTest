@@ -198,6 +198,60 @@ namespace
 				{ TEXT("{S} donnerait asile à {O}, à ce qu'il paraît."), TEXT("They say {S} gives shelter to {O}.") },
 				{ TEXT("Je donne asile à {O}."), TEXT("I give shelter to {O}.") },
 				{ TEXT("On raconte que tu donnes asile à {O}."), TEXT("They say you give shelter to {O}.") } });
+			Add(EFactType::Owes, {
+				{ TEXT("{S} doit de l'argent à {O}, je l'ai vu de mes yeux."), TEXT("{S} owes money to {O}, I saw it myself.") },
+				{ TEXT("{S} doit de l'argent à {O}, on me l'a dit."), TEXT("{S} owes money to {O}, or so I was told.") },
+				{ TEXT("{S} devrait de l'argent à {O}, à ce qu'il paraît."), TEXT("They say {S} owes money to {O}.") },
+				{ TEXT("Je dois de l'argent à {O}."), TEXT("I owe money to {O}.") },
+				{ TEXT("Tu dois de l'argent à {O}."), TEXT("You owe money to {O}.") } });
+			Add(EFactType::DoesNotPay, {
+				{ TEXT("{S} ne paie pas ce qui est dû à {O}, je l'ai vu de mes yeux."), TEXT("{S} does not pay what is owed to {O}, I saw it myself.") },
+				{ TEXT("{S} ne paie pas ce qui est dû à {O}, on me l'a dit."), TEXT("{S} does not pay what is owed to {O}, or so I was told.") },
+				{ TEXT("{S} ne paierait pas ce qui est dû à {O}, à ce qu'il paraît."), TEXT("They say {S} does not pay what is owed to {O}.") },
+				{ TEXT("Je n'ai pas pu payer {O}."), TEXT("I could not pay {O}.") },
+				{ TEXT("On raconte que tu ne paies pas {O}."), TEXT("They say you do not pay {O}.") } });
+			Add(EFactType::Usury, {
+				{ TEXT("{S} a prêté à {O} avec usure, je l'ai vu de mes yeux."), TEXT("{S} lent to {O} at usury, I saw it myself.") },
+				{ TEXT("{S} a prêté à {O} avec usure, on me l'a dit."), TEXT("{S} lent to {O} at usury, or so I was told.") },
+				{ TEXT("{S} aurait prêté à {O} avec usure, à ce qu'il paraît."), TEXT("They say {S} lent to {O} at usury.") },
+				{ TEXT("J'ai prêté à {O}, et j'ai repris davantage."), TEXT("I lent to {O}, and took back more.") },
+				{ TEXT("On raconte que tu as prêté à {O} avec usure."), TEXT("They say you lent to {O} at usury.") } });
+			Add(EFactType::Cheated, {
+				{ TEXT("{S} a trompé {O} sur la marchandise, je l'ai vu de mes yeux."), TEXT("{S} cheated {O} on the goods, I saw it myself.") },
+				{ TEXT("{S} a trompé {O} sur la marchandise, on me l'a dit."), TEXT("{S} cheated {O} on the goods, or so I was told.") },
+				{ TEXT("{S} aurait trompé {O} sur la marchandise, à ce qu'il paraît."), TEXT("They say {S} cheated {O} on the goods.") },
+				{ TEXT("J'ai trompé {O} sur la marchandise."), TEXT("I cheated {O} on the goods.") },
+				{ TEXT("On raconte que tu as trompé {O} sur la marchandise."), TEXT("They say you cheated {O} on the goods.") } });
+			Add(EFactType::GoodMaker, {
+				{ TEXT("Ce que fabrique {S} est solide, je l'ai vu de mes yeux."), TEXT("What {S} makes is sound, I saw it myself.") },
+				{ TEXT("Ce que fabrique {S} est solide, on me l'a dit."), TEXT("What {S} makes is sound, or so I was told.") },
+				{ TEXT("Ce que fabrique {S} serait solide, à ce qu'il paraît."), TEXT("They say what {S} makes is sound.") },
+				{ TEXT("Ce que je fabrique est solide."), TEXT("What I make is sound.") },
+				{ TEXT("Ce que tu fabriques est solide, tout le monde le dit."), TEXT("What you make is sound, everyone says so.") } });
+			Add(EFactType::HoardsGrain, {
+				{ TEXT("{S} garde son grain pendant que d'autres ont faim, je l'ai vu de mes yeux."), TEXT("{S} keeps back grain while others go hungry, I saw it myself.") },
+				{ TEXT("{S} garde son grain pendant que d'autres ont faim, on me l'a dit."), TEXT("{S} keeps back grain while others go hungry, or so I was told.") },
+				{ TEXT("{S} garderait son grain pendant que d'autres ont faim, à ce qu'il paraît."), TEXT("They say {S} keeps back grain while others go hungry.") },
+				{ TEXT("Je garde mon grain. L'hiver sera long."), TEXT("I am keeping my grain. The winter will be long.") },
+				{ TEXT("On raconte que tu gardes ton grain pendant que d'autres ont faim."), TEXT("They say you keep back grain while others go hungry.") } });
+			Add(EFactType::DearSeller, {
+				{ TEXT("{S} a vendu bien trop cher à {O}, je l'ai vu de mes yeux."), TEXT("{S} sold far too dear to {O}, I saw it myself.") },
+				{ TEXT("{S} a vendu bien trop cher à {O}, on me l'a dit."), TEXT("{S} sold far too dear to {O}, or so I was told.") },
+				{ TEXT("{S} aurait vendu bien trop cher à {O}, à ce qu'il paraît."), TEXT("They say {S} sold far too dear to {O}.") },
+				{ TEXT("J'ai vendu cher à {O}, c'est vrai."), TEXT("I sold dear to {O}, it is true.") },
+				{ TEXT("On raconte que tu as vendu bien trop cher à {O}."), TEXT("They say you sold far too dear to {O}.") } });
+			Add(EFactType::SeeksWork, {
+				{ TEXT("{S} cherche du travail, je l'ai vu de mes yeux."), TEXT("{S} is looking for work, I saw it myself.") },
+				{ TEXT("{S} cherche du travail, on me l'a dit."), TEXT("{S} is looking for work, or so I was told.") },
+				{ TEXT("{S} chercherait du travail, à ce qu'il paraît."), TEXT("They say {S} is looking for work.") },
+				{ TEXT("Je cherche du travail."), TEXT("I am looking for work.") },
+				{ TEXT("Tu cherches du travail, je crois."), TEXT("You are looking for work, I think.") } });
+			Add(EFactType::SeeksHands, {
+				{ TEXT("{S} cherche des bras, je l'ai vu de mes yeux."), TEXT("{S} is looking for hands, I saw it myself.") },
+				{ TEXT("{S} cherche des bras, on me l'a dit."), TEXT("{S} is looking for hands, or so I was told.") },
+				{ TEXT("{S} chercherait des bras, à ce qu'il paraît."), TEXT("They say {S} is looking for hands.") },
+				{ TEXT("Je cherche des bras."), TEXT("I am looking for hands.") },
+				{ TEXT("Tu cherches des bras, je crois."), TEXT("You are looking for hands, I think.") } });
 		}
 		const FTalkFactText* Found = Table.Find((uint8)Type);
 		return Found ? *Found : None;
@@ -392,6 +446,31 @@ namespace
 				{ TEXT("{S} te donne asile, à ce qu'on dit."), TEXT("They say {S} gives you shelter.") },
 				{ TEXT("Je te donne asile, ne le dis pas."), TEXT("I give you shelter, do not say it.") },
 				{ TEXT("Tu me donnes asile, merci."), TEXT("You give me shelter, thank you.") } });
+			Table.Add((uint8)EFactType::Owes, {
+				{ TEXT("{S} me doit de l'argent."), TEXT("{S} owes me money.") },
+				{ TEXT("{S} te doit de l'argent, à ce qu'on dit."), TEXT("They say {S} owes you money.") },
+				{ TEXT("Je te dois de l'argent, je le sais."), TEXT("I owe you money, I know it.") },
+				{ TEXT("Tu me dois de l'argent."), TEXT("You owe me money.") } });
+			Table.Add((uint8)EFactType::DoesNotPay, {
+				{ TEXT("{S} ne me paie pas ce qui m'est dû."), TEXT("{S} does not pay what I am owed.") },
+				{ TEXT("{S} ne te paie pas ce qui t'est dû, à ce qu'on dit."), TEXT("They say {S} does not pay what you are owed.") },
+				{ TEXT("Je n'ai pas pu te payer, je le sais."), TEXT("I could not pay you, I know it.") },
+				{ TEXT("Tu ne m'as pas {H}|gender(payé,payée). Je ne l'oublie pas."), TEXT("You did not pay me. I do not forget it.") } });
+			Table.Add((uint8)EFactType::Usury, {
+				{ TEXT("{S} m'a prêté avec usure."), TEXT("{S} lent to me at usury.") },
+				{ TEXT("{S} t'a prêté avec usure, à ce qu'on dit."), TEXT("They say {S} lent to you at usury.") },
+				{ TEXT("Je t'ai prêté, et j'ai repris davantage."), TEXT("I lent to you, and took back more.") },
+				{ TEXT("Tu m'as prêté avec usure. Je ne l'oublie pas."), TEXT("You lent to me at usury. I do not forget it.") } });
+			Table.Add((uint8)EFactType::Cheated, {
+				{ TEXT("{S} m'a {H}|gender(trompé,trompée) sur la marchandise."), TEXT("{S} cheated me on the goods.") },
+				{ TEXT("{S} t'a {H}|gender(trompé,trompée) sur la marchandise, à ce qu'on dit."), TEXT("They say {S} cheated you on the goods.") },
+				{ TEXT("Je t'ai {H}|gender(trompé,trompée) sur la marchandise."), TEXT("I cheated you on the goods.") },
+				{ TEXT("Tu m'as {H}|gender(trompé,trompée) sur la marchandise. Je ne l'oublie pas."), TEXT("You cheated me on the goods. I do not forget it.") } });
+			Table.Add((uint8)EFactType::DearSeller, {
+				{ TEXT("{S} m'a vendu bien trop cher."), TEXT("{S} sold to me far too dear.") },
+				{ TEXT("{S} t'a vendu bien trop cher, à ce qu'on dit."), TEXT("They say {S} sold to you far too dear.") },
+				{ TEXT("Je t'ai vendu cher, je le sais."), TEXT("I sold to you dear, I know it.") },
+				{ TEXT("Tu m'as vendu bien trop cher."), TEXT("You sold to me far too dear.") } });
 		}
 		return Table.Find((uint8)Type);
 	}

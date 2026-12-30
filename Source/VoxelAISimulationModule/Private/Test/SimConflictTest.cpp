@@ -238,7 +238,7 @@ bool FSimConflictOffTest::RunTest(const FString&)
 	int32 Envy = 0;
 	for (const FSimMoodRecord& M : World.Moods) { for (const FSimFeeling& F : M.Slots) { Envy += F.Peak > 0 && F.Type == EEmotion::Envy ? 1 : 0; } }
 	TestEqual(TEXT("aucune envie"), Envy, 0);
-	for (const FOpinionModifier& O : World.Opinions) { if ((int32)O.Reason >= (int32)EOpinionReason::Envy) { AddError(TEXT("une opinion de la phase 9")); return false; } }
+	for (const FOpinionModifier& O : World.Opinions) { if ((int32)O.Reason >= (int32)EOpinionReason::Envy && (int32)O.Reason <= (int32)EOpinionReason::Blows) { AddError(TEXT("une opinion de la phase 9")); return false; } }
 	return true;
 }
 

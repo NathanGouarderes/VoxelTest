@@ -114,6 +114,11 @@ enum class ENpcActivity : uint8
 	Steal = 16,              // chez un autre, ou dans son champ (phase 9). Ne jamais l'envoyer tel quel a un client
 	Held = 17,               // au cachot ou au pilori (phase 9B)
 	Forage = 18,             // un hors-la-loi cherche a manger dans les bois (phase 9C)
+	Trade = 19,              // au marche ; Via : la maison ou l'atelier pour qui il vend et achete (phase 10B)
+	HireWait = 20,           // a l'aube, sur la place : il attend qu'un patron le prenne (phase 10B)
+	Travel = 21,             // sur la route (phase 10D)
+	School = 22,             // phase 10C
+	Serve = 23,              // domestique, dans la maison de son patron (phase 10B)
 	Count
 };
 

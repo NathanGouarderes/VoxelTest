@@ -82,6 +82,14 @@ namespace
 		case EOpinionReason::Envy:          return TEXT("Envy");
 		case EOpinionReason::Slander:       return TEXT("Slander");
 		case EOpinionReason::Blows:         return TEXT("Blows");
+		case EOpinionReason::GoodDeal:      return TEXT("GoodDeal");
+		case EOpinionReason::CheatedMe:     return TEXT("CheatedMe");
+		case EOpinionReason::UnpaidDebt:    return TEXT("UnpaidDebt");
+		case EOpinionReason::DebtPaid:      return TEXT("DebtPaid");
+		case EOpinionReason::GoodBoss:      return TEXT("GoodBoss");
+		case EOpinionReason::BadBoss:       return TEXT("BadBoss");
+		case EOpinionReason::WorkedHoliday: return TEXT("WorkedHoliday");
+		case EOpinionReason::OrderLate:     return TEXT("OrderLate");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");

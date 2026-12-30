@@ -43,6 +43,39 @@ namespace
 		return FString::Printf(TEXT("%lld;%s;%s;%u;%u;%s;%d\n"), E.Time, E.Kind == ESimLogKind::Start ? TEXT("debut") : TEXT("fin"),
 			ActivityName(E.Activity), E.Npc.Value, E.Location.Value, *Recipe, E.Detail);
 	}
+
+	// Phase 10 : un releve du village par mois. Prix en pour mille du cout, au niveau d'argent du moment.
+	FString SimBenchMarketRow(const FSimWorld& World, int32 Day, FSimTime Start)
+	{
+		auto Ratio = [&World](FGoodIndex G) { return (double)GoingPrice(World, G) * 1000000.0 / FMath::Max(1.0, (double)World.Eco.BasePrice[G.Value] * World.MarketLevel); };
+		double All = 0.0;
+		int32 Goods = 0;
+		for (int32 g = 0; g < World.Going.Num(); ++g) { if (World.Eco.BasePrice[g] > 0) { All += FMath::Loge(Ratio(FGoodIndex::Make(g))); ++Goods; } }
+		TArray<int64> Purses;
+		int64 Sum = 0, Top = 0, Hall = 0;
+		int32 Owing = 0, Jobs[3] = {}, Hunger = 0, Alive = 0;
+		for (const FSimLocation& L : World.Locations)
+		{
+			if (L.Id == World.Eco.Hall) { Hall = L.Money; }
+			if (L.Kind != ELocationKind::House || L.Mouths == 0) { continue; }
+			Purses.Add(L.Money);
+			Sum += L.Money;
+			Owing += DebtOfHome(World, L.Id, false) > 0 ? 1 : 0;
+		}
+		Purses.Sort();
+		for (int32 i = Purses.Num() - FMath::Max(1, Purses.Num() / 10); i >= 0 && i < Purses.Num(); ++i) { Top += Purses[i]; }
+		for (const FNpcRecord& R : World.Population)
+		{
+			if (!IsSimulatedNpc(R)) { continue; }
+			++Alive;
+			const FSimJobDef* J = FindJob(World, R.State.Job);
+			if (J) { Jobs[0] += J->Name == TEXT("Miller") ? 1 : 0; Jobs[1] += J->Name == TEXT("Smith") ? 1 : 0; Jobs[2] += J->bWorksLand ? 1 : 0; }
+		}
+		for (const FChronicleEntry& E : World.Chronicle) { Hunger += E.Time > Start && E.Type == EChronicleType::Famine ? 1 : 0; }
+		const int64 Village = FMath::Max<int64>(1, TotalMoney(World) - World.MoneyAway);
+		return FString::Printf(TEXT("%d;%d;%.0f;%.0f;%d;%d;%lld;%lld;%lld;%d;%d;%d;%d\n"), Day, Alive, Ratio(World.Eco.Crop[(int32)ECrop::Wheat]), Goods > 0 ? FMath::Exp(All / Goods) : 0.0, World.MarketLevel,
+			Purses.Num() > 0 ? Owing * 1000 / Purses.Num() : 0, (long long)(Top * 1000 / FMath::Max<int64>(1, Sum)), (long long)(Purses.Num() > 0 ? Purses.Last() * 1000 / Village : 0), (long long)(Hall * 1000 / Village), Jobs[0], Jobs[1], Jobs[2], Hunger);
+	}
 }
 
 int32 USimBenchCommandlet::Main(const FString& Params)
@@ -114,6 +147,12 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Conflict.bEnabled = !FParse::Param(*Params, TEXT("noconflict"));        // -noconflict : la phase 9A coupee (doit refaire la 8D)
 	Config.Justice.bEnabled = !FParse::Param(*Params, TEXT("nojustice"));          // -nojustice : la phase 9B coupee (doit refaire la 9A)
 	Config.Craft.bEnabled = !FParse::Param(*Params, TEXT("nocraft"));              // -nocraft : la phase 10A coupee (doit refaire la 9)
+	Config.Market.bEnabled = !FParse::Param(*Params, TEXT("nomarket"));            // -nomarket : la phase 10B coupee (doit refaire la 10A)
+	Config.Market.bStalls = !FParse::Param(*Params, TEXT("nostall"));
+	Config.Market.Fraud.bEnabled = !FParse::Param(*Params, TEXT("nofraud"));
+	Config.Market.Order.bEnabled = !FParse::Param(*Params, TEXT("noorder"));
+	Config.Market.bHire = !FParse::Param(*Params, TEXT("nohire"));
+	Config.Market.bBarter = !FParse::Param(*Params, TEXT("nobarter"));
 	Config.Outlaw.bEnabled = !FParse::Param(*Params, TEXT("nooutlaw"));            // -nooutlaw : la phase 9C coupee (doit refaire la 9B)
 	Config.Talk.bAffairs = !FParse::Param(*Params, TEXT("noaffair"));
 	Config.Talk.bLies = !FParse::Param(*Params, TEXT("nolie"));
@@ -159,6 +198,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	IFileManager::Get().MakeDirectory(*FPaths::Combine(SeedDir, TEXT("journal")), /*Tree*/ true);
 
 	FString Summary = DailySummaryCsvHeader(World) + TEXT("\n");
+	FString MarketRows = TEXT("Jour;Vivants;Ble;Tous;Niveau;Endettes;Dixieme;PlusRiche;Domaine;Meuniers;Forgerons;Paysans;MortsDeFaim\n");   // phase 10 : un releve par mois
 	FString Fingerprints;
 	FString Journal;
 	int64 JournalBytes = 0;
@@ -194,6 +234,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 			Fingerprints += FString::Printf(TEXT("%d;%016llx\n"), Day, ComputeSimWorldFingerprint(World));
 		}
 		Summary += DailySummaryCsvRow(World, Day) + TEXT("\n");
+		if (Day % 30 == 0 && MarketOn(World)) { MarketRows += SimBenchMarketRow(World, Day, PresentStart); }
 		if (Day % 30 == 0 && Day / 30 <= EconomyMonths)
 		{
 			UE_LOG(LogSimBench, Display, TEXT("MOIS %d (%s) : %d bouches\n%s"), Day / 30, *SimCalendar::FormatDate(World.Now), World.MouthsTotal, *DescribeEconomy(World));
@@ -249,6 +290,11 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeCraft(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeAnimals(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeTrades(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeDebts(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeMarket(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeHires(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));
 		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);
 		if (Config.Talk.bRecordTalks) { UE_LOG(LogSimBench, Display, TEXT("%s"), *ListRumours(World, 30)); }
 		int32 Counts[(int32)EChronicleType::Count] = {};                              // depuis le present : naissances, morts, mariages, morts de faim
@@ -276,6 +322,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("summary.csv")), Summary);
 	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("fingerprints.txt")), Fingerprints);
 	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("timings.txt")), Timings);
+	bWritten &= SimBenchWrite(FPaths::Combine(SeedDir, TEXT("market.csv")), MarketRows);
 
 	UE_LOG(LogSimBench, Display, TEXT("Graine %llu : %d jours en %.2f s (%.1f jours de jeu par seconde), resultats dans %s"),
 		Seed, Days, SimSeconds, DaysPerSecond, *SeedDir);

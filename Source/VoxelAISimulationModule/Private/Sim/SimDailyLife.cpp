@@ -33,6 +33,8 @@ namespace
 		case ENpcActivity::Work:  return Rules.RatesWork;
 		case ENpcActivity::Eat:   return Rules.RatesEat;
 		case ENpcActivity::Relax: return Rules.RatesRelax;
+		case ENpcActivity::Serve: return Rules.RatesWork;
+		case ENpcActivity::Trade: return Rules.RatesRelax;     // phase 10B : debout, mais l'on parle
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
 		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
 		case ENpcActivity::Flee:  return Rules.RatesWork;      // courir se mettre a l'abri
@@ -86,6 +88,11 @@ namespace
 		const int32 Walk = MoodWalkPerMille(W, R) * InjuryWalkPerMille(W, R.Identity.Id) / 1000;   // phase 9 : un blesse a la jambe boite
 		auto Walked = [Walk](FSimTime T) { return Walk == 1000 ? T : T * 1000 / FMath::Max(1, Walk); };
 		A.Arrive = W.Now + Walked(TravelTime(W, A.From, A.Location));
+		if (A.Type == ENpcActivity::Trade)
+		{
+			A.Via = Choice.Via;
+			MarketLeave(W, R.Identity.Id, A.Via);                  // il charge et il part
+		}
 		if (A.Type == ENpcActivity::Carry)
 		{
 			// Une course a deux trajets : jusqu'a ce qu'on charge, puis jusqu'a la maison ou l'atelier.
@@ -401,7 +408,8 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				const FLocationId FieldHome = Field ? Field->Home : FLocationId();
 				Detail = ApplyFarmWork(World, *R, A.RecipeIndex, Minutes) ? 1 : 0;
 				World.DailyRecipes += Detail;
-				if (Detail && FieldHome.IsValid() && FieldHome != R->State.Home) 
+				if (Detail) { RestDaySeen(World, Event.Primary, A.RecipeIndex, FinishedAt); }
+				if (Detail && FieldHome.IsValid() && FieldHome != R->State.Home && !IsHiredBy(World, Event.Primary, FieldHome))   // paye, ce n'est pas un service
 				{
 					EmotionHelped(World, FieldHome, Event.Primary);   // il a aide un voisin
 					ServiceFieldHelp(World, FieldHome, Event.Primary, Minutes);   // phase 8 : le voisin s'en souviendra
@@ -415,7 +423,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			{
 				SimStock::ProduceMade(World, *Loc, Out.Good, Out.Quantity, bShop ? (uint8)CraftQuality(World, *Loc, *R, Recipe, Out.Good) : 0);
 			}
-			if (bShop) { TradePractice(World, *R, Recipe.DurationMinutes); TradeShopGain(World, Loc->Id); }
+			if (bShop) { TradePractice(World, *R, Recipe.DurationMinutes); TradeShopGain(World, Loc->Id); RestDaySeen(World, Event.Primary, A.RecipeIndex, Loc->Id); }
 			for (const FSimToolNeed& Tool : Recipe.Tools)      // outils uses, PAS consommes. L'outil a pu casser entre-temps : rien a user.
 			{
 				const int32 Line = SimStock::FindTool(World, *Loc, Tool.TagBit);
@@ -424,7 +432,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 			if (FSimLocation* Home = bShop ? SimStock::Find(World, R->State.Home) : nullptr)
 			{
 				// Paye a la tache, sur la valeur qu'il vient de creer, dans la limite de la caisse.
-				PayMoney(*Loc, *Home, FMath::Clamp<int64>(Gain * World.Economy.WageSharePerMille / 1000, 0, FMath::Max<int64>(0, Loc->Money)));
+				PayMoney(*Loc, *Home, FMath::Clamp<int64>(Gain * World.Economy.WageSharePerMille / 1000, 0, FMath::Max<int64>(0, Loc->Money - (MarketOn(World) ? (int64)World.Economy.StartShopBox * World.MarketLevel / 2000 : 0))));
 			}
 			++World.DailyRecipes;
 			Detail = 1;
@@ -474,6 +482,22 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 		Detail = ExecuteErrand(World, A.Via, A.Location);      // grammes deplaces ; 0 = le marche n'a pas pu se faire
 		if (World.LastErrandAlmsKg > 0) { EmotionAlms(World, Event.Primary); }   // il est revenu avec l'aumone
 		World.LastErrandAlmsKg = 0;
+		break;
+
+	case ENpcActivity::Trade:
+		Detail = MarketShop(World, Event.Primary, A.Via);
+		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::HireWait:
+		Detail = HireAtDawn(World, Event.Primary) ? 1 : 0;
+		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::Serve:
+		Detail = ServeEnd(World, Event.Primary, FinishedAt);
+		RestDaySeen(World, Event.Primary, FRecipeIndex(), FinishedAt);
+		R = World.FindNpc(Event.Primary);
 		break;
 
 	case ENpcActivity::Care:
@@ -817,6 +841,8 @@ void RebuildDailyLifeDerived(FSimWorld& World)
 		}
 	}
 
+	ResolveMarketGoods(World);
+
 	// Compteurs : un par marchandise du catalogue, retrouves PAR NOM (la sauvegarde les range par nom).
 	World.LedgerByGood.Reset();
 	if (Cat)
@@ -887,6 +913,10 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 				Totals[Line.GoodIndex.Value] += Line.Quantity;
 			}
 		}
+		for (const FSimStall& S : World.Stalls)                    // phase 10B : sur la place, ou dans un panier
+		{
+			for (const TArray<FSimStockLine>* Lines : { &S.Stock, &S.Basket }) { for (const FSimStockLine& Line : *Lines) { if (Line.GoodIndex.IsValid()) { Totals[Line.GoodIndex.Value] += Line.Quantity; } } }
+		}
 		for (const FSimPlayerGood& G : World.PlayerGoods)          // phase 9C : dans le sac d'un joueur, un bien existe toujours
 		{
 			const FGoodIndex Good = World.Catalog->FindGood(G.Good);
@@ -919,7 +949,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
+	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidatePlayers(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
 	TArray<int32> Occupants;
@@ -1094,6 +1124,11 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Steal:    return TEXT("Voler");
 	case ENpcActivity::Held:     return TEXT("Prisonnier");
 	case ENpcActivity::Forage:   return TEXT("Glaner");
+	case ENpcActivity::Trade:    return TEXT("Marche");
+	case ENpcActivity::HireWait: return TEXT("Attendre un patron");
+	case ENpcActivity::Travel:   return TEXT("Voyager");
+	case ENpcActivity::School:   return TEXT("Ecole");
+	case ENpcActivity::Serve:    return TEXT("Servir");
 	default:                  return TEXT("?");
 	}
 }

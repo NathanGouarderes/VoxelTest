@@ -1,0 +1,67 @@
+// Phase 10B : les commandes de debug du marche. Elles lisent, elles ne changent rien. Absentes de la version livree.
+#include "CoreMinimal.h"
+
+#if !UE_BUILD_SHIPPING
+
+#include "NpcLandSubsystem.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "Sim/SimWorld.h"
+#include "Sim/SimDailyLife.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogNpcTrade, Log, All);
+
+namespace
+{
+	// Comme les autres commandes du village : attend qu'il soit pret, et seulement chez le serveur.
+	void NpcTradeRun(UWorld* World, TFunction<void(FSimWorld*)> Do)
+	{
+		UNpcLandSubsystem* Land = World && World->GetNetMode() != NM_Client ? UNpcLandSubsystem::Get(World) : nullptr;
+		if (!Land) { UE_LOG(LogNpcTrade, Display, TEXT("Commande du serveur seulement.")); return; }
+		Land->RunWhenReady([Do](UNpcLandSubsystem& Ready) { if (FSimWorld* Village = Ready.GetVillage()) { Do(Village); } });
+	}
+
+	FNpcId NpcTradeId(const FString& Text) { return FNpcId((uint32)FCString::Strtoui64(*Text, nullptr, 10)); }
+
+	void NpcTradeMarket(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s\n%s"), *DescribeMarket(*V), *DescribeOrders(*V), *DescribeFraud(*V)); });
+	}
+
+	void NpcTradeHaggle(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V)
+		{
+			if (Args.Num() < 3) { UE_LOG(LogNpcTrade, Display, TEXT("Usage : VoxelAI.Haggle <id vendeur> <id acheteur> <bien>")); return; }
+			UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeHaggle(*V, NpcTradeId(Args[0]), NpcTradeId(Args[1]), V->Catalog.IsValid() ? V->Catalog->FindGood(FName(*Args[2])) : FGoodIndex()));
+		});
+	}
+
+	void NpcTradeDebts(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), Args.Num() > 0 ? *FormatDebtSheet(*V, NpcTradeId(Args[0])) : *DescribeDebts(*V)); });
+	}
+
+	void NpcTradeMoney(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s"), *DescribeMoney(*V)); });
+	}
+
+	void NpcTradeJobs(const TArray<FString>&, UWorld* World)
+	{
+		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTrade, Display, TEXT("%s\n%s"), *DescribeTrades(*V), *DescribeHires(*V)); });
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GNpcMarketCommand(TEXT("VoxelAI.Market"), TEXT("Phase 10B : les prix, les ventes, le troc, les commandes et les tromperies (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeMarket));
+	FAutoConsoleCommandWithWorldAndArgs GNpcHaggleCommand(TEXT("VoxelAI.Haggle"), TEXT("Phase 10B : un marchandage complet, limites comprises. Rien n'est vendu (serveur). Usage : VoxelAI.Haggle <id vendeur> <id acheteur> <bien>."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeHaggle));
+	FAutoConsoleCommandWithWorldAndArgs GNpcDebtsCommand(TEXT("VoxelAI.Debts"), TEXT("Phase 10B : les dettes du village, ou d'un habitant (serveur). Usage : VoxelAI.Debts [id]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeDebts));
+	FAutoConsoleCommandWithWorldAndArgs GNpcMoneyCommand(TEXT("VoxelAI.Money"), TEXT("Phase 10B : ou est l'argent du village (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeMoney));
+	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeJobs));
+}
+
+#endif
