@@ -218,4 +218,22 @@ bool FMktYearTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMktTestFairs, "VoxelSim.Trade.FairsFallOnTime", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMktTestFairs::RunTest(const FString&)
+{
+	// Les mois se comptent a partir de zero. La foire tombait en juin et en octobre, un mois trop tard.
+	FSimWorld World;
+	MktTestWorld(World, 5402);
+	World.Market.MarketDay = World.Market.RestDay = -1;           // il ne reste que les foires
+	TArray<int32> Days;
+	for (int32 d = 0; d < 365; ++d) { if (IsMarketDay(World, 1000 * 365 + d)) { Days.Add(d + 1); } }
+	TestEqual(TEXT("deux semaines dans l'annee"), Days.Num(), 14);
+	if (Days.Num() != 14) { return false; }
+	TestEqual(TEXT("du 1er mai"), Days[0], 121);
+	TestEqual(TEXT("au 7 mai"), Days[6], 127);
+	TestEqual(TEXT("du 24 septembre"), Days[7], 267);
+	TestEqual(TEXT("au 30 septembre"), Days[13], 273);
+	return true;
+}
+
 #endif

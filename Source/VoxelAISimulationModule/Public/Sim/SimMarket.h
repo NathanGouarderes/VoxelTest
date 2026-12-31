@@ -32,7 +32,7 @@ struct FMarketRules
 	// ---------- Le calendrier ----------
 	int32 MarketDay = 2;                 // jour de la semaine, 0 a 6
 	int32 RestDay = 6;
-	int32 FairMonths[2] = { 5, 9 };      // la premiere semaine de mai, la derniere de septembre
+	int32 FairMonths[2] = { 4, 8 };      // 0 : janvier. La premiere semaine de mai, la derniere de septembre
 	int32 LeaveFromMinute = 5 * 60 + 30; // on part entre ces deux heures
 	int32 LeaveToMinute = 9 * 60 + 30;
 	int32 CloseMinute = 12 * 60;

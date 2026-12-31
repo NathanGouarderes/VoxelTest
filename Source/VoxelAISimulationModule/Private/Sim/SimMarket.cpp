@@ -15,7 +15,7 @@ namespace
 	constexpr int32 MktUnit = 16;                                // FSimSellerPrice::Expect compte en seiziemes
 
 	int64 MktToday(const FSimWorld& World) { return World.Now / SimTime::Day; }
-	int32 MktSeason(const FSimWorld& World, int32 PlusDays = 0) { return FMath::Clamp((SimCalendar::ToDate(World.Now + PlusDays * SimTime::Day).Month - 1) / 3, 0, 3); }
+	int32 MktSeason(const FSimWorld& World, int32 PlusDays = 0) { return FMath::Clamp(SimCalendar::ToDate(World.Now + PlusDays * SimTime::Day).Month / 3, 0, 3); }
 	uint64 MktKey(const FSimSellerPrice& P) { return ((uint64)P.Good.Value << 32) | P.Place.Value; }
 	uint64 MktKey(FGoodIndex Good, uint32 Place) { return ((uint64)Good.Value << 32) | Place; }
 	bool MktIsBeast(const FSimWorld& World, FGoodIndex Good) { return World.Catalog->Good(Good).WeightG <= 0; }
