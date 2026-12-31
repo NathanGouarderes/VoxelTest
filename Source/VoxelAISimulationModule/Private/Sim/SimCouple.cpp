@@ -191,6 +191,7 @@ namespace
 		const FNpcId Heads[2] = { HouseholdHead(World, Old[0]), HouseholdHead(World, Old[1]) };
 
 		FSimRandom Rng = CplRng(World, 2, SimSeed::Combine(C.A.Value, C.B.Value), (uint64)World.Now);
+		for (const FNpcId P : Pair) { BondOnMarriage(World, P); }      // phase 11C : l'accord d'un serf se paie
 		MarryCouple(World, C.A, C.B, Rng);
 		for (int32 i = 0; i < 2; ++i)
 		{
@@ -509,7 +510,7 @@ namespace
 				++World.CoupleStats.Returned;
 				continue;
 			}
-			// Celui qui RESTE peut aller voir l'autorite (EAuthority::Mayor) : une option, pas un automatisme.
+			// Celui qui RESTE peut aller voir l'autorite (WhoDecides, EMatter::Mayor) : une option, pas un automatisme.
 			if (S.Stage == (uint8)EStrainStage::Left)
 			{
 				if (Today - S.SinceDay >= Rules.AnnulAfterDays && Theirs < 0) { CplAddStrain(World, S.Npc, S.Other, EStrainStage::Asked); }

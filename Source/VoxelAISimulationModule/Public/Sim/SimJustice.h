@@ -24,7 +24,7 @@ struct FSimActivityChoice;
 enum class EOffice : uint8 { None = 0, Provost = 1, Sergeant = 2, Judge = 3, Count };
 enum class ECaseStage : uint8 { Inquiry = 0, Pressure = 1, Duel = 2, Closed = 3, Count };
 enum class EVerdict : uint8 { Open = 0, Guilty = 1, Freed = 2, Unsolved = 3, Count };
-enum class ESentence : uint8 { None = 0, Restore = 1, Fine = 2, Pillory = 3, Jail = 4, Banish = 5, Death = 6, Custody = 7, Asylum = 8, Warning = 9, Penance = 10, Count };
+enum class ESentence : uint8 { None = 0, Restore = 1, Fine = 2, Pillory = 3, Jail = 4, Banish = 5, Death = 6, Custody = 7, Asylum = 8, Warning = 9, Penance = 10, Bondage = 11, Count };
 enum class EDepositionKind : uint8 { Direct = 0, Hearsay = 1, Clue = 2, KnownConflict = 3, Alibi = 4, NamedByAccused = 5, Confession = 6, Denial = 7, Bribe = 8, Count };
 
 struct FSimOffice { FNpcId Npc; uint8 Office = 0; int32 SinceDay = 0; };

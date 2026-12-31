@@ -55,7 +55,7 @@ struct FSimLaw                           // 36 octets
 };
 
 // Ce qui part du village vers la capitale. Lu quand il arrive, jamais avant.
-enum class EMail : uint8 { Tax = 0, Riot = 1, Hunger = 2, Disobeyed = 3, Count };
+enum class EMail : uint8 { Tax = 0, Riot = 1, Hunger = 2, Disobeyed = 3, Complaint = 4, Count };
 struct FSimMail
 {
 	int32  ArriveDay = 0;

@@ -68,7 +68,7 @@ namespace
 		const FNpcRecord* Boss = HirLive(World, Hire.Boss);
 		const FNpcRecord* Worker = HirLive(World, Hire.Worker);
 		FSimLocation* From = Boss ? SimStock::Find(World, Boss->State.Home) : nullptr;
-		FSimLocation* To = Worker ? SimStock::Find(World, Worker->State.Home) : nullptr;
+		FSimLocation* To = Worker ? SimStock::Find(World, PaidTo(World, *Worker)) : nullptr;   // phase 11C : la paie d'un esclave ne va pas chez lui
 		Hire.Worked = 0;
 		if (!From || !To || From == To) { return; }
 		const int32 Month = FMath::Clamp(SimCalendar::ToDate(World.Now - SimTime::Day).Month, 0, 11);

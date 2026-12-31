@@ -154,6 +154,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	if (FParse::Value(*Params, TEXT("school="), Wanted)) { Config.Faith.ForcedSchool = FName(*Wanted); }
 	Config.Faith.bProofs = !FParse::Param(*Params, TEXT("noproof"));
 	Config.Realm.bEnabled = !FParse::Param(*Params, TEXT("norealm"));              // -norealm : la phase 11B coupee (doit refaire la 11A)
+	Config.Society.bEnabled = !FParse::Param(*Params, TEXT("nosociety"));          // -nosociety : la phase 11C coupee (doit refaire la 11B)
 	Config.Realm.bCourts = !FParse::Param(*Params, TEXT("nocourt"));
 	Config.Realm.bPersecution = !FParse::Param(*Params, TEXT("nohunt"));
 	FParse::Value(*Params, TEXT("courtthreads="), Config.Realm.Threads);
@@ -319,6 +320,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("Pays : %s"), *World.Country.ToString());
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFaith(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeRealm(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeSociety(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));
 		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes (dont tromperies %lld) ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.WrongCheats, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);

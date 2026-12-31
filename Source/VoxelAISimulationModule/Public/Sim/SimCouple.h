@@ -62,7 +62,6 @@ enum class ECourtshipKind : uint8 { Courting = 0, Unrecognised = 1, Affair = 2, 
 enum class ECourtshipStage : uint8 { Courting = 0, Waiting = 1, Insisted = 2, Count };     // Insisted : l'ami commun a deja parle
 enum class ECoupleOption : uint8 { GiveUp = 0, Wait = 1, Insist = 2, Defy = 3, Count };
 enum class EStrainStage : uint8 { Strained = 0, Left = 1, Asked = 2, Count };
-enum class EAuthority : uint8 { Mayor = 0, Church = 1, Count };                             // l'eglise : phase 11
 
 // Trie par A. A est celui qui a commence. Une personne n'est que dans une seule ligne.
 struct FSimCourtship

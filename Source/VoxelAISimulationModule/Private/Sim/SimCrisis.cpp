@@ -294,7 +294,7 @@ namespace
 			if (W >= Rules.DespairFrom && L.Id != World.Domain.Home && !FindParcel(World, L.Id) && CriDraw(World, 2, L.Id.Value, (uint64)Today) < Rules.LeavePerMille) { Leaving.Add(L.Id); }
 		}
 		for (const FLocationId Id : Leaving) { FamilyLeaves(World, Id); }
-		if (Leaving.Num() > 0 || !Empty.IsValid() || Homes == 0 || Sum / Homes > Rules.ComeWorryMax || CriDraw(World, 3, 0, (uint64)Today) >= Rules.ComePerMille) { return; }
+		if (Leaving.Num() > 0 || !Empty.IsValid() || Homes == 0 || Sum / Homes > Rules.ComeWorryMax || CriDraw(World, 3, 0, (uint64)Today) >= Rules.ComePerMille * StrangersPerMille(World) / CriOne) { return; }
 		int32 People = 0;
 		if (FamilyArrives(World, Empty, People)) { ++World.CrisisStats.FamiliesCame; World.CrisisStats.PeopleCame += People; }
 	}
@@ -358,16 +358,18 @@ int64 LordTax(FSimWorld& World, FSimLocation& From, ETaxKind Kind, int64 Value)
 bool FamilyLeaves(FSimWorld& World, FLocationId HomeId)
 {
 	TArray<FNpcId> Who;
+	bool bBound = false, bFleeing = false;                         // phase 11C : lie, il ne part pas a sa guise ; il peut fuir
 	for (const FNpcRecord& R : World.Population)
 	{
 		if (!IsSimulatedNpc(R) || R.State.Home != HomeId) { continue; }
+		if (const FSimBond* B = World.Bonds.Num() > 0 ? FindBond(World, R.Identity.Id) : nullptr) { bBound |= B->State == (uint8)EBondState::Held; bFleeing |= B->State == (uint8)EBondState::Fleeing; }
 		for (const FSimOffice& O : World.Offices) { if (O.Npc == R.Identity.Id) { return false; } }   // le prevot ne deserte pas
 		for (const FSimSentence& S : World.Sentences) { if (S.Npc == R.Identity.Id) { return false; } }
 		if (FindOutlaw(World, R.Identity.Id) || FindJourney(World, R.Identity.Id)) { return false; }   // on attend celui qui est sur la route
 		Who.Add(R.Identity.Id);
 	}
 	FSimLocation* Home = SimStock::Find(World, HomeId);
-	if (!Home || Who.Num() == 0) { return false; }
+	if (!Home || Who.Num() == 0 || (bBound && !bFleeing)) { return false; }
 	World.MoneyAway += Home->Money;                                 // leur bourse part avec eux ; le reste de la maison attend un heritier, ou la halle
 	Home->Money = 0;
 	for (const FNpcId Id : Who)

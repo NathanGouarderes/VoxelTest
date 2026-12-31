@@ -87,6 +87,8 @@ VOXELAISIMULATIONMODULE_API EAlmsChoice ChooseAlms(const FLordRules& Rules, cons
 VOXELAISIMULATIONMODULE_API bool LordOn(const FSimWorld& World);
 /** Cree la maison noble (elle est deja dans la population), la grange et la charrette. Les nouveaux lieux vont A LA FIN. */
 VOXELAISIMULATIONMODULE_API void EnsureLord(FSimWorld& World, FLocationId NobleHome);
+/** Un autre prend sa place, avec sa maison. Invalide : la succession ordinaire, sans le sortant. */
+VOXELAISIMULATIONMODULE_API bool ReplaceLord(FSimWorld& World, FNpcId Next);
 VOXELAISIMULATIONMODULE_API bool IsNoble(const FSimWorld& World, const FNpcRecord& Record);
 VOXELAISIMULATIONMODULE_API void LordVillageDay(FSimWorld& World);
 /** La gerbe du seigneur : elle attend au champ, puis on la porte. */

@@ -72,12 +72,19 @@ public:
 	UPROPERTY(Replicated) bool bNearStock = false;
 	UPROPERTY(Replicated) bool bCanReturn = false;
 	UPROPERTY(Replicated) bool bNearProvost = false;
+	// Phase 11C : quelqu'un que l'on tient en servitude est devant lui.
+	UPROPERTY(Replicated) FString ThrallName;            // vide : personne
+	UPROPERTY(Replicated) int32 ThrallRansom = 0;
+	UPROPERTY(Replicated) bool bThrallMine = false;      // c'est lui qui le tient
+	UPROPERTY(Replicated) bool bMayHold = false;         // ce serveur le permet
 
 	UFUNCTION(Server, Reliable) void ServerTake();
 	UFUNCTION(Server, Reliable) void ServerReturn();
 	UFUNCTION(Server, Reliable) void ServerAnswer(uint8 Answer);
 	UFUNCTION(Server, Reliable) void ServerAskWitness(uint8 Page);
 	UFUNCTION(Server, Reliable) void ServerTestify(uint32 Case, uint32 Npc);
+	/** 1 racheter sa liberte (ou la rendre), 2 l'aider a fuir, 3 le tenir soi-meme. De qui : le serveur le sait. */
+	UFUNCTION(Server, Reliable) void ServerBond(uint8 What);
 
 	UFUNCTION(Client, Reliable) void ClientNote(const FString& Text);
 	UFUNCTION(Client, Reliable) void ClientWitness(uint32 Case, const FString& About, const TArray<uint32>& Ids, const TArray<FString>& Names, uint8 Page, bool bMore);
@@ -87,6 +94,8 @@ public:
 	FNpcId Player;
 	double LastHit = -100.0, LastAsk = -100.0;
 	double JailLeft = 0.0, WalkLeft = 0.0;
+	FNpcId Thrall;                                       // celui que le serveur voit devant lui
+	double HoldAsked = -100.0;                           // tenir quelqu'un se demande deux fois
 	TMap<uint32, int32> Met;                             // habitant -> dernier jour ou il l'a croise
 	void ServerSlow(float Seconds);
 
@@ -99,7 +108,7 @@ private:
 
 /**
  * Serveur : un guichet par joueur, les verifications, l'horloge du cachot. Chez chaque joueur : la petite fenetre.
- *   G prendre, H rendre, J temoigner, 1 a 6 choisir. Libres dans les IMC du projet.
+ *   G prendre, H rendre, J temoigner, 1 a 6 choisir ; R racheter une liberte, F aider a fuir, U tenir. Libres dans les IMC du projet.
  *   VoxelAI.Law [fine]   ma situation ; avec un montant : une sommation d'essai (serveur)
  */
 UCLASS()
@@ -119,6 +128,7 @@ public:
 	void Answer(ANpcLawActor& Desk, uint8 Choice);
 	void AskWitness(ANpcLawActor& Desk, uint8 Page);
 	void Testify(ANpcLawActor& Desk, uint32 Case, uint32 Npc);
+	void Bond(ANpcLawActor& Desk, uint8 What);
 	/** L'habitant le plus proche de ce point, selon la simulation et ce que l'on en montre. */
 	FNpcId FindPersonAt(const FVector& Cm, double MaxCm, FVector* OutCm = nullptr) const;
 	ANpcLawActor* FindDesk(const APlayerController* PC) const;

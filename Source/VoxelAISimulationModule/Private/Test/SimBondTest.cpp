@@ -190,8 +190,8 @@ bool FSimBondVillageTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("ni trop d'amis ni trop de liens"), Over, 0);
 
 	// Les occupants inscrits : ceux qui n'y sont plus partent a la prochaine lecture du lieu, la liste ne grossit pas sans fin.
-	// Phase 11A : l'annee finit un soir de ceremonie, et la foule n'est effacee qu'a minuit. On compte donc le lendemain.
-	AdvanceSimTo(World, World.Now + SimTime::Day);
+	// Phases 11A a 11D : une ceremonie, une assemblee ou une fete laisse sa foule inscrite jusqu'au menage de trois heures. On compte donc juste apres.
+	AdvanceSimTo(World, World.Now + SimTime::Day + 4 * 3600);
 	int32 Alive = 0, Listed = 0;
 	for (const FNpcRecord& R : World.Population) { Alive += IsSimulatedNpc(R) ? 1 : 0; }
 	for (const TArray<FSimOccupant>& L : World.OccupantsOfLocation) { Listed += L.Num(); }

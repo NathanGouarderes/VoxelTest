@@ -382,6 +382,7 @@ namespace
 			Days = C->Grave ? 90 : 30;
 			break;
 		}
+		if ((Kind == ESentence::Jail || Kind == ESentence::Banish) && BondageAllowed(World)) { Kind = ESentence::Bondage; }   // phase 11C : la, et la seulement
 		const FNpcId Accused = C->Accused;
 		++S.Guilty;
 		JstClose(World, *C, EVerdict::Guilty);
@@ -414,6 +415,11 @@ namespace
 			World.Sentences.RemoveAll([Accused](const FSimSentence& X) { return X.Npc == Accused; });
 			KillNpc(World, Accused, EChronicleType::Execution);
 			return;
+		}
+		if (Kind == ESentence::Bondage)                           // erreurs judiciaires comprises. Moins de seize ans : BindPerson refuse
+		{
+			if (BindPerson(World, Accused, World.Domain.Head, C->Grave ? EBondKind::Slave : EBondKind::Serf, EBondCause::Sentence)) { JstRelease(World, Accused); return; }
+			Days = 30; Kind = ESentence::Jail;
 		}
 		if (Kind == ESentence::Banish && BanishNpc(World, Accused, C->Fact == EFactType::Killed)) { return; }
 		if (Kind == ESentence::Death || Kind == ESentence::Banish) { Days = 90; Kind = ESentence::Jail; }   // hors-la-loi coupes : le cachot
@@ -944,7 +950,7 @@ FString FormatCase(const FSimWorld& World, uint32 Id)
 {
 	static const TCHAR* Kinds[] = { TEXT("temoin direct"), TEXT("oui-dire"), TEXT("indice"), TEXT("conflit connu"), TEXT("alibi"), TEXT("nomme par l'accuse"), TEXT("aveu"), TEXT("se retracte"), TEXT("pot-de-vin") };
 	static const TCHAR* Verdicts[] = { TEXT("en cours"), TEXT("coupable"), TEXT("relache"), TEXT("sans preuve") };
-	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde"), TEXT("asile"), TEXT("avertissement"), TEXT("penitence") };
+	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde"), TEXT("asile"), TEXT("avertissement"), TEXT("penitence"), TEXT("servitude") };
 	static_assert(UE_ARRAY_COUNT(Kinds) == (int32)EDepositionKind::Count && UE_ARRAY_COUNT(Verdicts) == (int32)EVerdict::Count && UE_ARRAY_COUNT(Penalties) == (int32)ESentence::Count, "un nom par valeur");
 	const FSimCase* C = FindCase(World, Id);
 	if (!C) { return FString::Printf(TEXT("Affaire %u : inconnue"), Id); }

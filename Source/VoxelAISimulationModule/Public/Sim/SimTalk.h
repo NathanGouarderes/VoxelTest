@@ -67,6 +67,9 @@ enum class EFactType : uint8
 	BrokeAsylum = 46,         // Object : celui que l'asile protegeait. Subject : le juge
 	ChangedFaith = 47,        // Object : 0
 	Heresy = 48,              // phase 11B. Object : celui qui s'en plaint
+	VotedAgainst = 49,        // phase 11C. Object : le seigneur
+	JoinedGroup = 50,         // Object : le groupe
+	JoinedSecret = 51,        // Object : le groupe. Connu des seuls membres
 	Count
 };
 

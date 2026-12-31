@@ -24,6 +24,7 @@ enum class ESimEventType : uint8
 	TripStep    = 15,      // phase 10D : Primary passe un camp, ou arrive. Perime si World.Journeys attend un autre numero
 	Ceremony    = 16,      // phase 11A : la fin de la ceremonie, une fois par semaine. Aucun personnage.
 	LawArrives  = 17,      // phase 11B : un messager arrive de la capitale. Aucun personnage.
+	Assembly    = 18,      // phase 11C : la fin de l'assemblee, le vote. Aucun personnage.
 	Count
 };
 

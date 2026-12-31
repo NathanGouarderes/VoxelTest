@@ -289,6 +289,30 @@ void EnsureLord(FSimWorld& World, FLocationId NobleHome)
 	if (!World.Domain.Head.IsValid()) { LrdSucceed(World); World.LordStats.Successions = 0; }   // ancienne sauvegarde : le village se choisit un seigneur
 }
 
+bool ReplaceLord(FSimWorld& World, FNpcId Next)
+{
+	FSimLord& D = World.Domain;
+	const FNpcId Old = D.Head;
+	const FNpcRecord* R = Next.IsValid() && Next != Old ? World.FindNpc(Next) : nullptr;
+	if (!R || !IsSimulatedNpc(*R) || R->State.Home == D.Home)
+	{
+		// Personne de designe : le plus estime des adultes qui ne sont pas de sa maison.
+		R = nullptr;
+		for (const FNpcRecord& O : World.Population)
+		{
+			const int32 Age = IsSimulatedNpc(O) ? O.GetAgeYears(World.Now) : 0;
+			if (Age < 25 || Age > 65 || O.State.Home == D.Home || !O.State.Home.IsValid() || FindOutlaw(World, O.Identity.Id) || FindHeld(World, O.Identity.Id)) { continue; }
+			if (!R || PersonalityAt(World, O, EPersonalityAxis::Ambition) > PersonalityAt(World, *R, EPersonalityAxis::Ambition)) { R = &O; }
+		}
+	}
+	if (!R) { return false; }
+	D.Home = R->State.Home;
+	D.Head = R->Identity.Id;
+	D.SinceDay = LrdToday(World);
+	++World.LordStats.Successions;
+	return true;
+}
+
 void LordRent(FSimWorld& World, FGoodIndex Crop, int32 Kg)
 {
 	FSimLocation* To = SimStock::Find(World, LordOn(World) ? World.Domain.Cart : World.Eco.Hall);

@@ -339,6 +339,7 @@ namespace
 				FSimLocation* Cart = SimStock::Find(World, CartId);
 				PayMoney(*Cart, *SimStock::Find(World, Camp), FMath::Max<int64>(0, Cart->Money));
 				JnyEmptyInto(World, CartId, Camp);
+				if (CaptureTraveller(World, Npc, Camp)) { What = TEXT("se bat, perd tout, et on le vend"); }   // phase 11C
 			}
 		}
 		else

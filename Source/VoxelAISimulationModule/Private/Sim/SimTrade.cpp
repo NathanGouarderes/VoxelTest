@@ -141,7 +141,7 @@ namespace
 			const int32 Opinion = Asked < 40 ? GetOpinion(World, O.Identity.Id, R.Identity.Id, World.Now) : 0;
 			if (Opinion != 0) { ++Asked; Liked += Opinion; }
 		}
-		if (Open >= T.MaxShopsPerJob || Workers < 2 * (Open + 1) || Liked < 0) { ++World.TradeStats.ShopsRefused; return false; }
+		if (Open >= T.MaxShopsPerJob || Workers < 2 * (Open + 1) || Liked < 0 || !GuildAllowsShop(World, R, *Job)) { ++World.TradeStats.ShopsRefused; return false; }
 
 		const FIntVector At = Home->PositionMeters;
 		const FLocationId HomeId = Home->Id;
@@ -526,7 +526,7 @@ EQuality CraftQuality(FSimWorld& World, const FSimLocation& Shop, const FNpcReco
 	const uint64 Piece = SimSeed::Combine(SimSeed::Combine(Good.Value, (uint64)World.Now), Maker.Identity.Id.Value);
 	const int32 Stuff = TrdDraw(World, 30, Shop.Id.Value, (uint64)(Today / 7), 2 * T.Stuff) - T.Stuff;   // le lot de la semaine
 	const int32 Luck = TrdDraw(World, 31, Shop.Id.Value, Piece, 2 * T.Luck) - T.Luck;
-	const EQuality Q = QualityFromNote(T, TradeSpeedOf(World, Maker) + Tool + Stuff + Luck);
+	const EQuality Q = QualityFromNote(T, TradeSpeedOf(World, Maker) + Tool + Stuff + Luck + GuildQualityPerMille(World, Maker) - TrdOne);   // phase 11C : la guilde surveille l'ouvrage
 	++World.TradeStats.Made[(int32)Q];
 	return Q;
 }

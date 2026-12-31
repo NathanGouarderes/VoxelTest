@@ -38,15 +38,14 @@ struct FAdventureRules
 	int32 GuildHelp = 3000;
 };
 
-struct FSimAdventurer                    // World.Adventurers, tries par PNJ. 20 octets
+struct FSimAdventurer                    // World.Adventurers, tries par PNJ. 16 octets. Son groupe : World.Members
 {
 	FNpcId Npc;
-	uint32 Group = 0;                    // le numero de celui qui l'a formee
 	int32  SinceDay = 0;
 	int32  LastDay = 0;                  // son dernier contrat
 	uint16 Kept = 0, Failed = 0;
 };
-static_assert(sizeof(FSimAdventurer) == 20, "FSimAdventurer : 20 octets");
+static_assert(sizeof(FSimAdventurer) == 16, "FSimAdventurer : 16 octets");
 
 struct FSimContract                      // World.Contracts, par ordre d'arrivee
 {
@@ -63,8 +62,7 @@ struct FSimGuild
 {
 	FName  Country;                      // aucun : pas de guilde
 	int32  Town = 0;                     // la grande ville ou est sa maison
-	int32  SinceDay = 0;
-	int64  Money = 0;                    // compte dans TotalMoney
+	int32  SinceDay = 0;                 // sa caisse : le groupe AdventurerGuild (SimGroup.h)
 	TArray<FName> Allies;                // vide jusqu'a la phase 14
 };
 

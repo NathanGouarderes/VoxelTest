@@ -462,7 +462,7 @@ void CultVillageDay(FSimWorld& World, const FSimDate& Date)
 			World.FaithStats.Wages += Wage;
 		}
 	}
-	TidyOccupants(World, World.Cult.Place);                        // la foule d'hier est repartie
+	for (const FSimLocation& L : World.Locations) { TidyOccupants(World, L.Id); }   // la foule d'hier est repartie : ceremonie, assemblee, fete
 	if (P && Date.DayOfMonth != 1 && IsRestDay(World, Today)) { CltAid(World, *P, true); }
 	if (Date.DayOfMonth != 1 || !P) { return; }
 	CltAid(World, *P, false);

@@ -71,14 +71,14 @@ Attention à comparer avec **les mêmes options**. Mon premier essai donnait cin
 
 | Question | Réponse |
 |---|---|
-| Sans la foi, rien ne change ? | neuf villages de vingt ans identiques à la phase 10, 70 colonnes sur 70. Cette mesure date d'avant les dernières corrections ; elle est à refaire sur la version finale |
+| Sans la foi, rien ne change ? | neuf villages de vingt ans identiques à la phase 10, 70 colonnes sur 70. Mesuré sur la version finale |
 | La religion bouge-t-elle ? | en vingt ans à Valbrune, 8,3 changements d'école et 1,9 de religion pour 1 000 adultes et par an (cibles : 5 à 10, et 1 à 3) |
 | Un deuil peut-il séparer un couple ? | oui, 6 à 18 couples par village en vingt ans |
 | Le ki attaque-t-il une autre foi ? | jamais ; il s'est tu 23 fois là où une autre religion parlait |
 | Cache-t-on sa foi ? | 213 incroyants, 179 se cachent dans un pays peu tolérant ; 35 et 0 dans un pays tolérant |
 | Couples de même sexe | attirance de 39,6 ‰ dans le monde d'essai, jamais plus de 50 ‰ |
 | Rien ne se perd ? | biens et argent constants, caisse du lieu sacré comprise |
-| Soixante ans, vingt villages, avec dîme | premier passage : population dans la fourchette (20 sur 20), mais 5 morts de faim dans un village. L'aide du lieu sacré a été corrigée ; le second passage n'est pas fini |
+| Soixante ans, vingt villages, avec dîme | population dans la fourchette (20 sur 20, de 1,36 à 1,72 fois le départ), aucun mort de faim. Un défaut reste : jusqu'à 32 mois sans meunier dans un village, 12 dans deux autres. La 11C doit le corriger |
 | Coût | pas encore mesuré |
 
 **Quatre défauts trouvés par ces mesures**

@@ -38,6 +38,7 @@ enum class EActivityOption : uint8
 	HireWait, Serve,                            // phase 10B : chercher une journee, servir
 	School,                                     // phase 10C
 	Ceremony,                                   // phase 11A
+	Assembly,                                   // phase 11C
 	Count
 };
 

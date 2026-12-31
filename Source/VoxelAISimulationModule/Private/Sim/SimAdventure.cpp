@@ -42,11 +42,31 @@ namespace
 		return R && IsSimulatedNpc(*R) && !IsTravelling(World, Npc) && !FindHire(World, Npc) && !IsBedridden(World, Npc) && !FindHeld(World, Npc) && !FindOutlaw(World, Npc);
 	}
 
+	// Phase 11C : le groupe d'un aventurier est une ligne de World.Members, comme pour tous les autres groupes.
+	uint32 AdvGroupOf(const FSimWorld& World, FNpcId Npc) { return GroupOf(World, Npc, EGroupKind::Adventurers); }
+	void AdvEnter(FSimWorld& World, FNpcId Npc, uint32 Group)
+	{
+		const uint32 Old = AdvGroupOf(World, Npc);
+		if (Old == Group) { return; }
+		if (Old != 0) { LeaveGroup(World, Npc, Old); }
+		FNpcId Founder;
+		Founder.Value = Group;                                     // il porte le numero de celui qui l'a forme
+		AddGroup(World, Group, EGroupKind::Adventurers, Founder, FLocationId());
+		JoinGroup(World, Npc, Group);
+	}
+	int64 AdvGuildMoney(const FSimWorld& World) { const FSimGroup* G = FindGroupOfKind(World, EGroupKind::AdventurerGuild); return G ? G->Money : 0; }
+	void AdvGuildAdd(FSimWorld& World, int64 Deniers)
+	{
+		const FSimGroup* G = FindGroupOfKind(World, EGroupKind::AdventurerGuild);
+		const uint32 Id = G ? G->Id : AddGroup(World, NewGroupId(World), EGroupKind::AdventurerGuild, FNpcId(), FLocationId()).Id;
+		FindGroup(World, Id)->Money += (int32)Deniers;
+	}
+
 	// Qui, dans ce groupe, peut y aller maintenant.
 	TArray<FNpcId> AdvReadyOf(const FSimWorld& World, uint32 Group)
 	{
 		TArray<FNpcId> Out;
-		for (const FSimAdventurer& A : World.Adventurers) { if (A.Group == Group && AdvReady(World, A.Npc)) { Out.Add(A.Npc); } }
+		for (const FSimAdventurer& A : World.Adventurers) { if (AdvGroupOf(World, A.Npc) == Group && AdvReady(World, A.Npc)) { Out.Add(A.Npc); } }
 		return Out;
 	}
 
@@ -57,8 +77,9 @@ namespace
 		TArray<uint32> Out;
 		for (const FSimAdventurer& A : World.Adventurers)
 		{
-			Out.AddUnique(A.Group);
-			Name.FindOrAdd(A.Group) += (int32)A.Kept - 2 * (int32)A.Failed;
+			const uint32 Mine = AdvGroupOf(World, A.Npc);
+			Out.AddUnique(Mine);
+			Name.FindOrAdd(Mine) += (int32)A.Kept - 2 * (int32)A.Failed;
 		}
 		Out.Sort([&Name](uint32 A, uint32 B) { const int32 NA = Name[A], NB = Name[B]; return NA != NB ? NA > NB : A < B; });
 		return Out;
@@ -80,7 +101,7 @@ namespace
 		{
 			const int64 Share = Sum * World.Adventure.GuildShare / AdvOne;
 			A->Money -= Share;
-			World.Guild.Money += Share;
+			AdvGuildAdd(World, Share);
 			World.AdventureStats.GuildTook += Share;
 			Sum -= Share;
 		}
@@ -92,7 +113,7 @@ namespace
 		(bKept ? World.AdventureStats.Kept : World.AdventureStats.Failed)[(int32)Kind]++;
 		for (FSimAdventurer& A : World.Adventurers)
 		{
-			if (A.Group != Group) { continue; }
+			if (AdvGroupOf(World, A.Npc) != Group) { continue; }
 			A.LastDay = AdvToday(World);
 			uint16& Count = bKept ? A.Kept : A.Failed;
 			Count = (uint16)FMath::Min<int32>(MAX_uint16, Count + 1);
@@ -155,7 +176,7 @@ namespace
 			int32 Count = 0, Sum = 0, Worst = 0;
 			for (const FSimAdventurer& A : World.Adventurers)
 			{
-				if (A.Group != Group || A.Npc == Npc) { continue; }
+				if (AdvGroupOf(World, A.Npc) != Group || A.Npc == Npc) { continue; }
 				const int32 Like = FMath::Min(GetOpinion(World, Npc, A.Npc, World.Now), GetOpinion(World, A.Npc, Npc, World.Now));
 				++Count;
 				Sum += Like;
@@ -331,9 +352,9 @@ namespace
 		{
 			if (!IsBedridden(World, A.Npc)) { continue; }
 			FSimLocation* Home = SimStock::Find(World, AdvHomeOf(World, A.Npc));
-			const int64 Help = FMath::Min(G.Money, AdvPrice(World, World.Adventure.GuildHelp));
+			const int64 Help = FMath::Min(AdvGuildMoney(World), AdvPrice(World, World.Adventure.GuildHelp));
 			if (!Home || Help <= 0 || Home->Money > 2 * Help) { continue; }
-			G.Money -= Help;
+			AdvGuildAdd(World, -Help);
 			Home->Money += Help;
 			World.AdventureStats.GuildGave += Help;
 		}
@@ -369,9 +390,10 @@ bool BecomeAdventurer(FSimWorld& World, FNpcId Npc)
 	if (!Job || !AdvMay(World, Npc)) { return false; }
 	FSimAdventurer A;
 	A.Npc = Npc;
-	A.Group = AdvPickGroup(World, Npc);
+	const uint32 Group = AdvPickGroup(World, Npc);
 	A.SinceDay = A.LastDay = AdvToday(World);
 	World.Adventurers.Insert(A, Algo::LowerBoundBy(World.Adventurers, Npc.Value, [](const FSimAdventurer& X) { return X.Npc.Value; }));
+	AdvEnter(World, Npc, Group);
 	R->State.Job = Job->Id;
 	++World.AdventureStats.Joined;
 	return true;
@@ -467,11 +489,12 @@ void AdventureVillageDay(FSimWorld& World)
 		{
 			++World.AdventureStats.Dead;
 			FSimLocation* Home = SimStock::Find(World, R->State.Home);   // la guilde aide la veuve
-			const int64 Help = FMath::Min(World.Guild.Money, 2 * AdvPrice(World, World.Adventure.GuildHelp));
-			if (Home && Home->Mouths > 0 && Help > 0) { World.Guild.Money -= Help; Home->Money += Help; World.AdventureStats.GuildGave += Help; }
+			const int64 Help = FMath::Min(AdvGuildMoney(World), 2 * AdvPrice(World, World.Adventure.GuildHelp));
+			if (Home && Home->Mouths > 0 && Help > 0) { AdvGuildAdd(World, -Help); Home->Money += Help; World.AdventureStats.GuildGave += Help; }
 		}
 		else { ++World.AdventureStats.LeftIt; }
 		if (bTired && R->State.Job == Job->Id) { R->State.Job = World.Jobs[LabourerJob(World)].Id; }
+		LeaveGroup(World, A.Npc, AdvGroupOf(World, A.Npc));
 		World.Adventurers.RemoveAt(i);
 	}
 	// 2) Une fois par mois, l'envie de partir.
@@ -488,15 +511,16 @@ void AdventureVillageDay(FSimWorld& World)
 		for (int32 i = 0; i < World.Adventurers.Num(); ++i)
 		{
 			const FSimAdventurer A = World.Adventurers[i];
-			const bool bAlone = !World.Adventurers.ContainsByPredicate([&A](const FSimAdventurer& B) { return B.Npc != A.Npc && B.Group == A.Group; });
-			if (bAlone && !AdvBusy(World, A.Group)) { World.Adventurers[i].Group = AdvPickGroup(World, A.Npc); }
+			const uint32 Mine = AdvGroupOf(World, A.Npc);
+			const bool bAlone = !World.Adventurers.ContainsByPredicate([&World, &A, Mine](const FSimAdventurer& B) { return B.Npc != A.Npc && AdvGroupOf(World, B.Npc) == Mine; });
+			if (bAlone && !AdvBusy(World, Mine)) { AdvEnter(World, A.Npc, AdvPickGroup(World, A.Npc)); }
 		}
 	}
 	// 3) Les contrats en cours.
 	for (int32 i = 0; i < World.Contracts.Num(); )
 	{
 		const FSimContract C = World.Contracts[i];
-		const bool bNobody = !World.Adventurers.ContainsByPredicate([&C](const FSimAdventurer& A) { return A.Group == C.Group; });
+		const bool bNobody = !World.Adventurers.ContainsByPredicate([&World, &C](const FSimAdventurer& A) { return AdvGroupOf(World, A.Npc) == C.Group; });
 		bool bDone = bNobody;                                      // plus personne pour le tenir : l'avance est perdue
 		if (bNobody) { ++World.AdventureStats.Failed[(int32)C.Kind]; }
 		else if (C.Kind == EContract::Escort) { if (!FindJourney(World, C.Target)) { AdvNote(World, C.Group, C.Kind, false); bDone = true; } }   // regle par le voyage lui-meme
@@ -533,7 +557,7 @@ FString DescribeAdventure(const FSimWorld& World)
 	}
 	Text += FString::Printf(TEXT(" ; paye %lld deniers, %lld hors-la-loi pris. "), (long long)S.Paid, (long long)S.Outlaws);
 	Text += World.Guild.Country.IsNone() ? FString(TEXT("Pas de guilde.")) : FString::Printf(TEXT("Guilde de %s a la ville %d : caisse %lld, pris %lld, donne %lld."),
-		*World.Guild.Country.ToString(), World.Guild.Town, (long long)World.Guild.Money, (long long)S.GuildTook, (long long)S.GuildGave);
+		*World.Guild.Country.ToString(), World.Guild.Town, (long long)AdvGuildMoney(World), (long long)S.GuildTook, (long long)S.GuildGave);
 	int32 Free = 0, Tempted = 0, Best = -1000;
 	for (const FNpcRecord& R : World.Population)
 	{
@@ -556,7 +580,7 @@ bool ValidateAdventure(const FSimWorld& World, FString& OutError)
 		if (!R || (R->State.bAlive && R->GetAgeYears(World.Now) < 16)) { OutError = TEXT("Aventuriers : inconnu, ou moins de seize ans"); return false; }
 	}
 	for (const FSimContract& C : World.Contracts) { if (C.Price < C.Advance || C.Advance < 0 || C.Kind >= EContract::Count) { OutError = TEXT("Contrat impossible"); return false; } }
-	if (World.Guild.Money < 0) { OutError = TEXT("La caisse de la guilde est sous zero"); return false; }
+	if (AdvGuildMoney(World) < 0) { OutError = TEXT("La caisse de la guilde est sous zero"); return false; }
 	return true;
 }
 
@@ -574,7 +598,14 @@ void SerializeAdventureBlock(FArchive& Ar, FSimWorld& World)
 		World.Guild = FSimGuild();
 		World.Guild.Allies.SetNum(Allies);
 	}
-	for (FSimAdventurer& A : World.Adventurers) { Ar << A.Npc << A.Group << A.SinceDay << A.LastDay << A.Kept << A.Failed; }
+	// Le format de la phase 10 ne change pas. Une ancienne partie retrouve donc ses groupes ici ; une partie de la 11C les relit ensuite dans son bloc.
+	if (Ar.IsLoading()) { ResetSociety(World); }
+	for (FSimAdventurer& A : World.Adventurers)
+	{
+		uint32 Group = Ar.IsSaving() ? AdvGroupOf(World, A.Npc) : 0;
+		Ar << A.Npc << Group << A.SinceDay << A.LastDay << A.Kept << A.Failed;
+		if (Ar.IsLoading() && !Ar.IsError() && Group != 0) { AdvEnter(World, A.Npc, Group); }
+	}
 	for (FSimContract& C : World.Contracts)
 	{
 		uint8 Kind = (uint8)C.Kind;
@@ -582,6 +613,8 @@ void SerializeAdventureBlock(FArchive& Ar, FSimWorld& World)
 		if (Ar.IsLoading()) { C.Kind = (EContract)Kind; }
 	}
 	SimArchive::SerializeName(Ar, World.Guild.Country);
-	Ar << World.Guild.Town << World.Guild.SinceDay << World.Guild.Money;
+	int64 GuildMoney = AdvGuildMoney(World);
+	Ar << World.Guild.Town << World.Guild.SinceDay << GuildMoney;
+	if (Ar.IsLoading() && !Ar.IsError() && GuildMoney > 0) { AdvGuildAdd(World, GuildMoney); }
 	for (FName& N : World.Guild.Allies) { SimArchive::SerializeName(Ar, N); }
 }

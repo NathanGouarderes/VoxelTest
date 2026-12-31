@@ -74,6 +74,7 @@ enum class ESeedDomain : uint64
 	Journey = 35,            // phase 10D : voyages
 	Faith = 36,              // phase 11A : les ecoles, la foi, le clerge
 	Realm = 37,              // phase 11B : les pays, les lois, les cours
+	Society = 38,            // phase 11C : les groupes, l'assemblee, les rangs, la servitude
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

@@ -126,7 +126,7 @@ int32 SightAct(FSimWorld& World, const FSimAct& Act)
 	const int32 Hour = (int32)((World.Now % SimTime::Day) / 3600);
 	if (!Act.bInsideOnly && (Hour >= 21 || Hour < 3))
 	{
-		for (int32 k = 0; k < 2; ++k)
+		for (int32 k = 0, N = WatchersTonight(World); k < N; ++k)   // deux, et ceux que le village paie (phase 11C)
 		{
 			const FNpcId W = NightWatch(World, k);
 			const int32 D = SgtDraw(World, 4, W.Value, (uint64)k, World.Justice.WatchRoundMeters);

@@ -199,7 +199,13 @@ bool FJnTAdventureTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("aucun enfant"), Children, 0);
 	if (!TestTrue(TEXT("des adultes sans terre s'engagent"), Joined >= 2)) { return false; }
-	for (FSimAdventurer& A : World.Adventurers) { A.Group = World.Adventurers[0].Npc.Value; }
+	const uint32 OneGroup = World.Adventurers[0].Npc.Value;
+	AddGroup(World, OneGroup, EGroupKind::Adventurers, World.Adventurers[0].Npc, FLocationId());
+	for (const FSimAdventurer& A : World.Adventurers)
+	{
+		const uint32 Was = GroupOf(World, A.Npc, EGroupKind::Adventurers);
+		if (Was != OneGroup) { LeaveGroup(World, A.Npc, Was); JoinGroup(World, A.Npc, OneGroup); }
+	}
 
 	// Une lettre : payee en deux fois, portee pour de vrai sur la route.
 	World.Adventure.LettersPerMille = 1000;

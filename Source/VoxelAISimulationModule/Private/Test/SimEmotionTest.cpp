@@ -623,7 +623,54 @@ bool FSimEmotionGriefTwinsTest::RunTest(const FString& Parameters)
 	UE_LOG(LogTemp, Display, TEXT("%s"), *FormatEmotionSheet(B, Man));
 	TestTrue(TEXT("B va sur la tombe"), GraveB > 0);
 	TestEqual(TEXT("C n'y va pas"), GraveC, 0);
-	TestTrue(TEXT("le chagrin freine le travail (B < C)"), WorkB < WorkC);
+	// L'effet sur le travail est reel, mais petit (3 a 4 % la premiere semaine) : sur un veuf ou sur huit, le hasard d'une journee pese davantage.
+	// Douze villages, douze veufs chacun, par quatre : les memes hommes avec et sans chagrin.
+	int32 Widowers = 0;
+	double HoursB = 0.0, HoursC = 0.0;
+	for (uint64 Seed = 80; Seed < 92; ++Seed)
+	{
+		TArray<FNpcId> Husbands;
+		{
+			FSimWorld P;
+			EmoTestMakeWorld(P, Seed, 30, true, 200);
+			AdvanceSimTo(P, P.Now + 10 * SimTime::Day);
+			for (const FNpcRecord& R : P.Population)
+			{
+				const FNpcRecord* S = R.State.Spouse.IsValid() ? P.FindNpc(R.State.Spouse) : nullptr;
+				if (Husbands.Num() < 12 && IsSimulatedNpc(R) && R.Identity.Sex == ENpcSex::Male && S && IsSimulatedNpc(*S) && S->State.Home == R.State.Home && R.GetAgeYears(P.Now) < 60) { Husbands.Add(R.Identity.Id); }
+			}
+		}
+		for (int32 First = 0; First < Husbands.Num(); First += 4)
+		{
+			for (int32 w = 0; w < 2; ++w)
+			{
+				FSimWorld W;
+				if (w == 0) { EmoTestMakeWorld(W, Seed, 30, true, 200); } else { EmoTestMakeWorld(W, Seed, 30, true, 200, NoDeathFeelings); }
+				AdvanceSimTo(W, W.Now + 10 * SimTime::Day);
+				W.bRecordActionLog = true;
+				for (int32 k = First; k < FMath::Min(First + 4, Husbands.Num()); ++k)
+				{
+					const FNpcRecord* H = W.FindNpc(Husbands[k]);
+					if (H && H->State.Spouse.IsValid()) { KillNpc(W, H->State.Spouse); }
+				}
+				AdvanceSimTo(W, W.Now + 7 * SimTime::Day);
+				for (int32 k = First; k < FMath::Min(First + 4, Husbands.Num()); ++k)
+				{
+					Widowers += w == 0 ? 1 : 0;
+					FSimTime Began = 0;
+					for (const FSimActionLogEntry& E : W.ActionLog)
+					{
+						if (E.Npc != Husbands[k]) { continue; }
+						if (Began != 0) { (w == 0 ? HoursB : HoursC) += (E.Time - Began) / 3600.0; Began = 0; }
+						if (E.Kind == ESimLogKind::Start && E.Activity == ENpcActivity::Work) { Began = E.Time; }
+					}
+				}
+			}
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("GriefTwins : %d veufs, heures de travail la premiere semaine : avec emotions %.1f chacun, sans %.1f"), Widowers, HoursB / FMath::Max(1, Widowers), HoursC / FMath::Max(1, Widowers));
+	TestTrue(TEXT("assez de veufs"), Widowers >= 100);
+	TestTrue(TEXT("le chagrin freine le travail (B < C)"), HoursB < HoursC);
 	TestTrue(TEXT("le chagrin baisse avec le temps"), EmotionLevel(B, *B.FindNpc(Man), EEmotion::Grief) < B.Emotion.GriefSpouse / 2);
 	return true;
 }
@@ -691,6 +738,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 	// trente tableaux vides et deux compteurs des phases 8 et 9 (204 octets avec la phase 7) : on retire les 204 et on ecrit 8 a la place du numero de version (apres le nombre magique).
 	FSimWorld P6;
 	EmoTestMakeWorld(P6, 82, 20, false);
+	P6.Society.bEnabled = false;                                  // aucun groupe, donc aucune caisse, dans une partie de la phase 6
 	AdvanceSimTo(P6, P6.Now + 5 * SimTime::Day);
 	TArray<uint8> Bytes;
 	{
@@ -711,6 +759,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		SerializePlayerTradeBlock(Writer, P6);                    // la 10E
 		SerializeFaithBlock(Writer, P6);                          // la 11A
 		SerializeRealmBlock(Writer, P6);                          // la 11B
+		SerializeSocietyBlock(Writer, P6);                        // la 11C
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

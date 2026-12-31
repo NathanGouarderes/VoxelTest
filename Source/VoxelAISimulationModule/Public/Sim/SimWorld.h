@@ -41,6 +41,7 @@
 #include "Sim/SimPlayerShop.h"
 #include "Sim/SimFaith.h"
 #include "Sim/SimRealm.h"
+#include "Sim/SimSociety.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -101,6 +102,7 @@ struct FSimWorldConfig
 	FAdventureRules    Adventure;
 	FFaithRules        Faith;
 	FRealmRules        Realm;                   // phase 11B
+	FSocietyRules      Society;                 // phase 11C
 	FName              Country;                 // vide : celui de la carte. Les bancs et les essais en choisissent un
 	TSharedPtr<const FSchoolBook> Schools;      // phase 11A. Nul : le fichier livre
 	TArray<FTownSeed>  TownSeeds;               // phase 10D : les autres villes. Vide : aucune, et personne ne voyage
@@ -192,6 +194,7 @@ struct FSimWorld
 	FAdventureRules      Adventure;
 	FFaithRules          FaithRules;
 	FRealmRules          RealmRules;
+	FSocietyRules        Society;
 	TSharedPtr<const FSchoolBook> Schools;    // phase 11A : les ecoles ; une sauvegarde les ecrit par leur nom
 	TArray<FTownSeed>    TownSeeds;                 // configuration, jamais sauvegarde : ne sert qu'une fois
 	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
@@ -371,6 +374,15 @@ struct FSimWorld
 	FSimCult                     Cult;              // phase 11A : le lieu sacre, l'ecole du village. Sauvegarde
 	TArray<FSimExplanation>      Explanations;      // phase 11A : les derniers malheurs, expliques. Sauvegarde, borne
 	FSimRealm                    Realm;             // phase 11B : les pays, leurs lois, leurs cours. Sauvegarde
+	TArray<FSimGroup>            Groups;            // phase 11C, tries par Id. Sauvegarde
+	TArray<FSimMember>           Members;           // tries par personne puis par groupe. Sauvegarde
+	uint32                       LastGroup = 0;
+	bool                         bSocietySeeded = false;
+	TArray<int32>                JobEmptySince;     // par metier : le jour ou il n'y a plus eu personne ; 0 : quelqu'un
+	FSimAssembly                 Assembly;          // le maire, l'assemblee, ses decisions. Sauvegarde
+	TArray<FSimBond>             Bonds;             // la servitude, triee par personne. Vide hors des pays barbares. Sauvegarde
+	TArray<FSimRank>             Ranks;             // ceux qui ne sont pas du commun, tries par personne. Sauvegarde
+	int32                        RankYear = 0;
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
@@ -408,6 +420,10 @@ struct FSimWorld
 	FOrderStats                  OrderStats;
 	FFaithStats                  FaithStats;
 	FRealmStats                  RealmStats;
+	FGroupStats                  GroupStats;
+	FAssemblyStats               AssemblyStats;
+	FBondStats                   BondStats;
+	FRankStats                   RankStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

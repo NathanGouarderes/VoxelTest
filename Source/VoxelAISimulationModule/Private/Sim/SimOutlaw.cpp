@@ -116,6 +116,7 @@ namespace
 		if (At == INDEX_NONE) { return; }
 		const FSimOutlaw O = World.Outlaws[At];
 		World.Outlaws.RemoveAt(At);
+		SyncBands(World);                                          // phase 11C : il n'est plus de la bande
 		InterruptActivity(World, Npc);
 		FNpcRecord* R = World.FindNpc(Npc);
 		SetHome(World, *R, O.OldHome);
@@ -202,6 +203,7 @@ namespace
 		++S.LeftLater;
 		OutDepart(World, Npc, O.Camp);
 		World.Outlaws[OutAt(World, Npc)].Camp = FLocationId();
+		SyncBands(World);
 	}
 }
 
@@ -258,6 +260,7 @@ bool BanishNpc(FSimWorld& World, FNpcId Npc, bool bKilled)
 	SetHome(World, *R, O.Camp);
 	R->State.Job = FJobId();                                     // plus de solde ni d'atelier
 	World.Outlaws.Add(O);
+	SyncBands(World);
 	BeginChosenActivity(World, Npc, OutlawActivity(World, *World.FindNpc(Npc)));
 	return true;
 }
@@ -331,6 +334,7 @@ void OutlawVillageDay(FSimWorld& World)
 	const int32 Today = OutToday(World);
 	FOutlawStats& S = World.OutlawStats;
 	S.DiedOut += World.Outlaws.RemoveAll([&World](const FSimOutlaw& O) { const FNpcRecord* R = World.FindNpc(O.Npc); return !R || !R->State.bAlive; });
+	SyncBands(World);
 
 	TArray<FNpcId> Here;
 	for (FSimOutlaw& O : World.Outlaws)

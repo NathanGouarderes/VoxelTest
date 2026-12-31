@@ -438,7 +438,7 @@ int32 FarmWorkRatePerMinute(const FSimWorld& World, const FNpcRecord& Record, FR
 {
 	if (Step == EFarmStep::Thresh || Step == EFarmStep::Clear || Sole < 0 || Sole >= FFarmRules::NumSoles || !World.Catalog.IsValid()) { return 0; }
 	// Les memes lieux que ApplyFarmWork : le champ, la maison du foyer, et celle de l'aide s'il vient d'ailleurs.
-	const bool bOwner = Parcel.Home == Record.State.Home;
+	const bool bOwner = Parcel.Home == Record.State.Home || IsHiredBy(World, Record.Identity.Id, Parcel.Home);   // paye a la journee : les outils du patron, comme la-bas
 	const FSimLocation* const Look[3] = { FindLocation(World, Parcel.Place), FindLocation(World, Parcel.Home),
 		bOwner ? nullptr : FindLocation(World, Record.State.Home) };
 	const int64 Full = FMath::Max<int64>(1, (int64)SoleAreaM2(Parcel, Sole) * World.Farm.Steps[(int32)Step].MinutesPerHectare / 10000);
@@ -635,7 +635,7 @@ bool ApplyFarmWork(FSimWorld& World, const FNpcRecord& Record, FRecipeIndex Reci
 			const int32 Wage = bOwner ? 0 : Cut * Rules.HelpGrainPerMille / FarmOne;
 			SimStock::Produce(World, *Mine, World.Eco.Crop[(int32)S.Crop], Wage);   // sa part, qu'il bat lui-meme le soir
 			// La gerbe du seigneur : le champart part a sa grange (la halle) le jour meme. Ses gens viennent la prendre au champ.
-			const int32 Rent = (Cut - Wage) * World.Tenure.RentPerMille / FarmOne;
+			const int32 Rent = IsOnStrike(World, P.Home) ? 0 : (Cut - Wage) * World.Tenure.RentPerMille / FarmOne;   // phase 11C : la greve
 			LordRent(World, World.Eco.Crop[(int32)S.Crop], Rent);     // phase 10C : elle attend au champ qu'on la porte
 			Stats.RentKg += Rent;
 			const int32 Tithe = (Cut - Wage) * TitheRate(World) / FarmOne;   // phase 11A : au lieu sacre, le jour meme
@@ -829,6 +829,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	PlayerTradeDay(World);                                     // phase 10E : prets, taches et ateliers des joueurs
 	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
 	RealmVillageDay(World, Date);                              // phase 11B : les cours, les lois, les voisins
+	SocietyVillageDay(World, Date);                            // phase 11C : les groupes, l'assemblee, la servitude
 	FaithVillageDay(World, Date);                              // phase 11A : la foi, le clerge, la ceremonie du jour de repos
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs

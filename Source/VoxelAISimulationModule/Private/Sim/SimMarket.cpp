@@ -61,6 +61,7 @@ namespace
 		}
 		Abundance = FMath::Clamp<int64>(Abundance, Rules.AbundanceMin, Rules.AbundanceMax);
 		P.Price = (int32)FMath::Max<int64>(1, MktBase(World, P.Good) * (1000000 / Abundance) / MktOne * P.Adjust / MktOne);
+		if (const FNpcRecord* Member = World.Groups.Num() > 0 ? MktHead(World, P.Place) : nullptr) { P.Price = FMath::Max(P.Price, (int32)((int64)MktBase(World, P.Good) * GuildFloorPerMille(World, *Member) / MktOne)); }   // phase 11C : le prix que la guilde a fixe
 		if (const FSimPlayerShop* Owned = FindPlayerShop(World, P.Place)) { P.Price = FMath::Max(1, (int32)((int64)P.Price * Owned->PricePerMille / MktOne)); }   // phase 10E : la consigne de son maitre
 		if (World.Domain.Choice == (uint8)EAlmsChoice::Cheap && P.Place == World.Eco.Hall && World.Eco.CropOf(P.Good) != ECrop::None) { P.Price = FMath::Max(1, P.Price * World.Lord.CheapPerMille / MktOne); }   // phase 10C
 	}

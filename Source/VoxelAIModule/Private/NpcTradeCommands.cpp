@@ -72,6 +72,10 @@ namespace
 		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeCourt(*V, Args.Num() > 0 ? FName(*Args[0]) : V->Country)); });
 	}
 
+	void NpcTradeAssembly(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeAssembly(*V)); }); }
+	void NpcTradeGroups(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeGroups(*V)); }); }
+	void NpcTradeRanks(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s"), *DescribeRanks(*V), *DescribeBondage(*V)); }); }
+
 	void NpcTradeLaw(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcTradeRun(World, [Args](FSimWorld* V)
@@ -129,6 +133,12 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeCourt));
 	FAutoConsoleCommandWithWorldAndArgs GNpcDecreeCommand(TEXT("VoxelAI.Decree"), TEXT("Phase 11B : decider une loi (serveur). Usage : VoxelAI.Decree <pays> <sujet> <valeur> [religion visee]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeLaw));
+	FAutoConsoleCommandWithWorldAndArgs GNpcAssemblyCommand(TEXT("VoxelAI.Assembly"), TEXT("Phase 11C : le maire, l'assemblee, les votes, ce qui menace le seigneur (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeAssembly));
+	FAutoConsoleCommandWithWorldAndArgs GNpcGroupsCommand(TEXT("VoxelAI.Groups"), TEXT("Phase 11C : les groupes du village (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeGroups));
+	FAutoConsoleCommandWithWorldAndArgs GNpcRanksCommand(TEXT("VoxelAI.Ranks"), TEXT("Phase 11C : les rangs, qui monte, qui tombe, et la servitude (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeRanks));
 	FAutoConsoleCommandWithWorldAndArgs GNpcTripsCommand(TEXT("VoxelAI.Trips"), TEXT("Phase 10D : les voyages, les aventuriers, et ou chacun se trouve (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTrips));
 	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),

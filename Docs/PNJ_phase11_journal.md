@@ -1,6 +1,6 @@
 # Phase 11 — journal
 
-État : **11A et 11B faites ; 11C à 11E à faire**.
+État : **11A à 11C faites ; 11D et 11E à faire**.
 
 ## 11A : croire
 
@@ -28,7 +28,7 @@ Sauvegarde version 22. Commande `VoxelAI.Faith`. Options du banc : `-nofaith`, `
 **Fait** : quatre pays, quatre régimes dans un seul tableau, une cour par pays (30 à 60 personnes simulées comme un petit village), lois et messagers, seigneur qui annonce, cache ou refuse, voisins et péages, impôt qui remonte à la couronne, persécution religieuse, fuite et asile.
 Sauvegarde version 23. Commandes `VoxelAI.Country`, `VoxelAI.Court`, `VoxelAI.Decree`. Options du banc : `-norealm`, `-nocourt`, `-nohunt`, `-courtthreads=N`.
 
-**Vérifié** : 222 essais, 218 réussis au premier passage. Les 4 échecs sont corrigés, et ces essais, relancés, passent. Trois comptaient l'argent sans la cour ; le quatrième a trouvé un défaut de la 10E (un transport de foin confié au joueur, puis refusé)
+**Vérifié** : 222 essais, 218 réussis au premier passage. Les 4 échecs sont corrigés ; la suite complète, relancée, passe : 222 sur 222. Trois comptaient l'argent sans la cour ; le quatrième a trouvé un défaut de la 10E (un transport de foin confié au joueur, puis refusé)
 - **sans les pays** : neuf villages de vingt ans identiques à la 11A, 71 colonnes sur 71 ;
 - **avec les pays** : neuf villages sur neuf au bout, aucun mort de faim au village ni dans les cours ;
 - **temps de calcul** : pas encore mesuré.
@@ -39,4 +39,25 @@ Sauvegarde version 23. Commandes `VoxelAI.Country`, `VoxelAI.Court`, `VoxelAI.De
 - les scènes de la cour ne sont pas montrées dans le jeu.
 
 **À déclarer.** Une boutique demande de déclarer les scènes de persécution et de servitude. Cela peut relever l'âge conseillé.
+
+## 11C : la société
+
+**Fait** : une seule donnée pour huit sortes de groupe (les bandes et les aventuriers y ont été déplacés) ; fonder, inviter, cotiser, s'entraider, partir ; guildes qui surveillent prix, qualité et ateliers ; société secrète où l'on ne connaît que trois membres ; maire et assemblée avec orateurs et vote à main levée ; plainte, grève, révolte, complot contre un seigneur ; cinq places ; servitude dans les pays barbares ; le joueur peut racheter, aider à fuir, ou tenir quelqu'un.
+Sauvegarde version 24. Commandes `VoxelAI.Assembly`, `VoxelAI.Groups`, `VoxelAI.Ranks`, `VoxelAI.Bonds`. Option du banc : `-nosociety`. Touches devant quelqu'un que l'on tient : `R` racheter et libérer, `F` aider à fuir, `U` tenir soi-même (à confirmer deux fois).
+
+**Vérifié** : 233 essais réussis sur 235 au premier passage. Les deux échecs sont corrigés et rejoués avec les essais voisins : 23 sur 23. La suite complète de la 11B, relancée sur ses sources finales, passe aussi : 222 sur 222.
+- **sans la société** : neuf villages de vingt ans identiques à la 11B ;
+- **avec la société** : neuf villages de vingt ans, aucun mort de faim ;
+- **sur soixante ans** : vingt villages, population finale entre 1,27 et 1,78 fois celle du départ (le document accepte 0,6 à 1,8), aucun mort de faim ;
+- **sur un siècle** : trois siècles à Rochenoire : 38, 53 et 50 montées (0,75, 1,02 et 0,89 pour 1000 communs et par an ; le document demande 0,3 à 1), 55, 68 et 62 chutes, aucun mort de faim ;
+- **temps de calcul** : pas encore mesuré.
+
+**Écarts avec le document**
+- pas de sujet « réparations » à l'assemblée : le jeu ne connaît aucun bâtiment abîmé, le vote n'aurait aucun effet ;
+- une bande ne capture un voyageur que dans un pays barbare. Ailleurs, personne n'achète : elle le laisse ;
+- changer de métier n'est pas encore interdit à un serf ;
+- l'entretien d'un esclave vaut un tiers d'un salaire ;
+- **les chutes ne sont pas deux à quatre fois plus nombreuses que les montées.** Le document prévoit que cela dépend du surplus d'enfants des familles aisées : il compte +17 pour mille par an, le village en montre 0 à 9. Il demande alors moins de chutes, « sinon le haut se vide ». C'est ce qui se passe. J'ai utilisé les trois réglages permis.
+
+**À déclarer.** Ce contenu (servitude) doit être déclaré à une boutique avant une publication, et peut relever l'âge conseillé.
 

@@ -47,6 +47,7 @@ namespace
 		SimWorldPlayerTrade = 21,                             // + marchandages, taches, prets et ateliers des joueurs
 		SimWorldFaith = 22,                                   // + la foi de chacun, le lieu sacre
 		SimWorldRealm = 23,                                   // + les pays, les lois, les cours
+		SimWorldSociety = 24,                                 // + les groupes, l'assemblee, les rangs, la servitude
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -222,6 +223,8 @@ namespace
 		CoupleOnDeath(W, DeadId, SpouseId);                       // phase 8 : fin d'une frequentation, veuvage
 		HealthOnDeath(W, DeadId);
 		InjuryOnDeath(W, DeadId);
+		if (DeadId == W.Domain.Head && Cause == EChronicleType::Killing && SocietyOn(W)) { ++W.Assembly.Overthrows[(int32)EOverthrow::Murder]; W.Assembly.OverthrowDay = (int32)(W.Now / SimTime::Day); }
+		BondageOnDeath(W, DeadId);                                // phase 11C : un testament libere, ou un heritier reprend le contrat
 		FamilyOnDeath(W, DeadId, (uint8)Cause);                   // phase 8 : l'heritage, avant que la maison vide aille a la halle
 	}
 
@@ -334,6 +337,7 @@ namespace
 	void ExecuteHousekeeping(FSimWorld& W, FSimRandom& Rng)
 	{
 		CompactSocial(W);
+		RankNewYear(W);                                            // phase 11C : qui monte, qui tombe
 		FamilyNewYear(W);                                          // phase 8 : apprentis et valeurs, AVANT les embauches
 		AssignJobs(W, Rng);
 		// Un nouveau paysan a besoin d'une terre. En vie quotidienne, il la cherche a son jour de la saison (ReconsiderLand) :
@@ -413,6 +417,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Adventure = Config.Adventure;
 	World.FaithRules = Config.Faith;
 	World.RealmRules = Config.Realm;
+	World.Society = Config.Society;
 	if (!Config.Country.IsNone()) { World.Country = Config.Country; }
 	World.Schools = Config.Schools;
 	World.TownSeeds = Config.TownSeeds;
@@ -657,6 +662,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::TripStep:        ExecuteJourneyStep(World, Event.Primary, Event.Seq); break;
 		case ESimEventType::Ceremony:        ExecuteCeremony(World);                    break;
 		case ESimEventType::LawArrives:      ExecuteLawArrives(World);                  break;
+		case ESimEventType::Assembly:        ExecuteAssembly(World);                    break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
@@ -1046,7 +1052,7 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 
 	// --- Version 20 : la phase 10D. ---
 	if (Version >= SimWorldTowns) { SerializeTownBlock(Ar, World); SerializeJourneyBlock(Ar, World); SerializeAdventureBlock(Ar, World); }
-	else if (Ar.IsLoading()) { World.Towns.Empty(); World.Journeys.Empty(); World.PriceBeliefs.Empty(); World.SickWaits.Empty(); World.Adventurers.Empty(); World.Contracts.Empty(); World.Guild = FSimGuild(); }
+	else if (Ar.IsLoading()) { World.Towns.Empty(); World.Journeys.Empty(); World.PriceBeliefs.Empty(); World.SickWaits.Empty(); World.Adventurers.Empty(); World.Contracts.Empty(); World.Guild = FSimGuild(); ResetSociety(World); }
 
 	// --- Version 21 : la phase 10E. ---
 	if (Version >= SimWorldPlayerTrade) { SerializePlayerTradeBlock(Ar, World); }
@@ -1059,6 +1065,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 23 : la phase 11B. Plus ancien : les pays naissent la nuit prochaine, avec leur fiche. ---
 	if (Version >= SimWorldRealm) { SerializeRealmBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.Realm = FSimRealm(); }
+
+	// --- Version 24 : la phase 11C. Plus ancien : aucun groupe, puis les bandes d'apres les camps ; le village fonde les siens la nuit prochaine. ---
+	if (Version >= SimWorldSociety) { SerializeSocietyBlock(Ar, World); }
+	else if (Ar.IsLoading()) { SyncBands(World); }                // les groupes d'aventuriers viennent d'etre relus avec la version 20
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

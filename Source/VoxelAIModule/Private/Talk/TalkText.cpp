@@ -300,6 +300,25 @@ namespace
 				{ TEXT("{S} prierait comme la loi le défend, à ce qu'il paraît."), TEXT("They say {S} prays in a way the law forbids.") },
 				{ TEXT("Je prie comme priait ma mère. Où est le mal ?"), TEXT("I pray the way my mother prayed. Where is the harm?") },
 				{ TEXT("On raconte que tu pries comme la loi le défend."), TEXT("They say you pray in a way the law forbids.") } });
+			Add(EFactType::VotedAgainst, {
+				{ TEXT("{S} a levé la main contre le seigneur, je l'ai vu de mes yeux."), TEXT("{S} raised a hand against the lord, I saw it myself.") },
+				{ TEXT("{S} a levé la main contre le seigneur, on me l'a dit."), TEXT("{S} raised a hand against the lord, or so I was told.") },
+				{ TEXT("{S} aurait levé la main contre le seigneur, à ce qu'il paraît."), TEXT("They say {S} raised a hand against the lord.") },
+				{ TEXT("J'ai levé la main contre le seigneur, devant tout le monde."), TEXT("I raised my hand against the lord, in front of everyone.") },
+				{ TEXT("On raconte que tu as levé la main contre le seigneur."), TEXT("They say you raised your hand against the lord.") } });
+			Add(EFactType::JoinedGroup, {
+				{ TEXT("{S} a fondé un groupe, j'y étais."), TEXT("{S} founded a group, I was there.") },
+				{ TEXT("{S} a fondé un groupe, on me l'a dit."), TEXT("{S} founded a group, or so I was told.") },
+				{ TEXT("{S} aurait fondé un groupe, à ce qu'il paraît."), TEXT("They say {S} founded a group.") },
+				{ TEXT("Nous avons fondé un groupe. Nous nous aidons entre nous."), TEXT("We founded a group. We help one another.") },
+				{ TEXT("On raconte que tu as fondé un groupe."), TEXT("They say you founded a group.") } });
+			// Seuls les membres le savent, et son importance est nulle : personne n'en parle de lui-meme. Ces phrases ne nomment rien.
+			Add(EFactType::JoinedSecret, {
+				{ TEXT("{S} est des nôtres. N'en parle à personne."), TEXT("{S} is one of us. Tell no one.") },
+				{ TEXT("{S} serait des nôtres, on me l'a dit tout bas."), TEXT("{S} is one of us, or so I was told in a whisper.") },
+				{ TEXT("{S} serait des nôtres, à ce qu'il paraît."), TEXT("They say {S} is one of us.") },
+				{ TEXT("Je suis des vôtres, à présent."), TEXT("I am one of you now.") },
+				{ TEXT("Tu es des nôtres, à présent."), TEXT("You are one of us now.") } });
 			Add(EFactType::SeeksWork, {
 				{ TEXT("{S} cherche du travail, je l'ai vu de mes yeux."), TEXT("{S} is looking for work, I saw it myself.") },
 				{ TEXT("{S} cherche du travail, on me l'a dit."), TEXT("{S} is looking for work, or so I was told.") },

@@ -516,6 +516,7 @@ int32 FamilyWorkPerMille(const FSimWorld& World, const FNpcRecord& R)
 {
 	int32 Work = HealthOn(World) ? HealthWorkPerMille(World, R.Identity.Id) : 1000;
 	Work = Work * InjuryWorkPerMille(World, R.Identity.Id) / 1000;   // phase 9
+	if (World.Bonds.Num() > 0) { Work = Work * ThrallWorkPerMille(World, R) / 1000; }   // phase 11C : il ralentit, s'il le veut
 	if (!FamilyOn(World)) { return Work; }
 	const int32 Age = R.GetAgeYears(World.Now);
 	Work = Work * ChildWorkPerMille(Age) / 1000;

@@ -3,6 +3,7 @@
 #include "NpcLandSubsystem.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "Sim/SimWorld.h"
+#include "Sim/SimBondage.h"
 #include "Sim/SimJustice.h"
 #include "Sim/SimMind.h"
 #include "Sim/SimPlaces.h"
@@ -36,6 +37,7 @@ namespace
 	constexpr double DeedsJailSeconds = 300.0;            // [P] cinq minutes reelles au plus
 	constexpr double DeedsWalkSeconds = 180.0;            // le temps d'y aller
 	constexpr double DeedsCellCm = 1200.0;
+	constexpr double DeedsThrallCm = 300.0;               // phase 11C : a portee de voix
 	constexpr int32  DeedsNamesPerPage = 6;
 
 	const TCHAR* DeedsFact(uint8 Fact)
@@ -128,6 +130,10 @@ void ANpcLawActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ANpcLawActor, bNearStock);
 	DOREPLIFETIME(ANpcLawActor, bCanReturn);
 	DOREPLIFETIME(ANpcLawActor, bNearProvost);
+	DOREPLIFETIME(ANpcLawActor, ThrallName);
+	DOREPLIFETIME(ANpcLawActor, ThrallRansom);
+	DOREPLIFETIME(ANpcLawActor, bThrallMine);
+	DOREPLIFETIME(ANpcLawActor, bMayHold);
 }
 
 bool ANpcLawActor::MayAsk()
@@ -143,6 +149,8 @@ void ANpcLawActor::ServerReturn_Implementation() { if (UNpcDeedsSubsystem* D = M
 void ANpcLawActor::ServerAnswer_Implementation(uint8 Choice) { if (UNpcDeedsSubsystem* D = MayAsk() ? UNpcDeedsSubsystem::Get(GetWorld()) : nullptr) { D->Answer(*this, Choice); } }
 void ANpcLawActor::ServerAskWitness_Implementation(uint8 InPage) { if (UNpcDeedsSubsystem* D = MayAsk() ? UNpcDeedsSubsystem::Get(GetWorld()) : nullptr) { D->AskWitness(*this, InPage); } }
 void ANpcLawActor::ServerTestify_Implementation(uint32 Case, uint32 Npc) { if (UNpcDeedsSubsystem* D = MayAsk() ? UNpcDeedsSubsystem::Get(GetWorld()) : nullptr) { D->Testify(*this, Case, Npc); } }
+
+void ANpcLawActor::ServerBond_Implementation(uint8 What) { if (UNpcDeedsSubsystem* D = MayAsk() ? UNpcDeedsSubsystem::Get(GetWorld()) : nullptr) { D->Bond(*this, What); } }
 
 void ANpcLawActor::ClientNote_Implementation(const FString& Text) { if (UNpcDeedsSubsystem* D = UNpcDeedsSubsystem::Get(GetWorld())) { D->ShowNote(Text); } }
 
@@ -184,6 +192,31 @@ void ANpcLawActor::ClientStruck_Implementation(FVector_NetQuantize FromCm)
 UNpcDeedsSubsystem* UNpcDeedsSubsystem::Get(const UWorld* World) { return World ? World->GetSubsystem<UNpcDeedsSubsystem>() : nullptr; }
 bool UNpcDeedsSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const { return WorldType == EWorldType::Game || WorldType == EWorldType::PIE; }
 TStatId UNpcDeedsSubsystem::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT(UNpcDeedsSubsystem, STATGROUP_Tickables); }
+
+// Phase 11C, section 16.5. Aucune de ces trois actions ne rapporte rien : ni argent, ni succes, ni bonus.
+void UNpcDeedsSubsystem::Bond(ANpcLawActor& Desk, uint8 What)
+{
+	UNpcLandSubsystem* Land = UNpcLandSubsystem::Get(GetWorld());
+	FSimWorld* V = Land ? Land->GetVillage() : nullptr;
+	const APlayerController* PC = Cast<APlayerController>(Desk.GetOwner());
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!V || !Pawn || !Desk.Player.IsValid() || !Desk.Thrall.IsValid() || What < 1 || What > 3) { return; }
+	const FNpcId Who = FindPersonAt(Pawn->GetActorLocation(), DeedsThrallCm);
+	if (Who != Desk.Thrall) { Desk.ClientNote(TEXT("Cette personne s'est éloignée.")); return; }
+	const double Now = FPlatformTime::Seconds();
+	if (What == 3 && Now - Desk.HoldAsked > 8.0)
+	{
+		Desk.HoldAsked = Now;
+		Desk.ClientNote(TEXT("Tenir quelqu'un de force : presque tous te mépriseront, on refusera de te vendre et de te loger, et cette personne gardera toutes ses raisons de fuir. U encore une fois, si c'est vraiment ce que tu veux."));
+		return;
+	}
+	const EBondDeal Deal = What == 2 ? PlayerHelpsFlee(*V, Desk.Player, Who) : PlayerRansoms(*V, Desk.Player, Who, What == 1);
+	Land->NoteVillageChanged();
+	static const TCHAR* Done[] = { TEXT(""), TEXT("C'est fait : cette personne est libre."), TEXT("Le départ a réussi : cette nuit, par le chemin que tu as montré."), TEXT("C'est fait. Tout le village le saura demain.") };
+	static const TCHAR* Not[(int32)EBondDeal::Count] = { TEXT(""), TEXT("Ce n'est plus possible."), TEXT("Tu n'as pas assez d'argent."), TEXT("Non : trop de peur, ou on ne te laissera pas faire."), TEXT("C'est un crime, et la plainte est déjà déposée.") };
+	Desk.ClientNote(Deal == EBondDeal::Done ? Done[What] : Not[(int32)Deal]);
+	Desk.HoldAsked = -100.0;
+}
 
 FNpcId UNpcDeedsSubsystem::FindPersonAt(const FVector& Cm, double MaxCm, FVector* OutCm) const
 {
@@ -449,6 +482,15 @@ void UNpcDeedsSubsystem::TickServer(UNpcLandSubsystem& Land, double Now)
 		D->bNearStock = Stock.IsValid();
 		D->bCanReturn = Stock.IsValid() && V.Loot.ContainsByPredicate([&](const FSimLoot& X) { return X.Holder == D->Player && X.From == Stock; });
 		D->bNearProvost = bHere && NearProvost(*D);
+		// Presque toujours personne : on ne cherche que la ou la servitude existe.
+		const FNpcId Close = bHere && V.Bonds.Num() > 0 ? FindPersonAt(Cm, DeedsThrallCm) : FNpcId();
+		const FSimBond* B = Close.IsValid() ? FindBond(V, Close) : nullptr;
+		const FNpcRecord* Held = B && B->State == (uint8)EBondState::Held ? V.FindNpc(Close) : nullptr;
+		D->Thrall = Held ? Close : FNpcId();
+		D->ThrallName = Held ? DeedsName(V, Close) : FString();
+		D->ThrallRansom = Held ? B->Ransom : 0;
+		D->bThrallMine = Held && B->Holder == D->Player;
+		D->bMayHold = V.Society.Bond.bPlayerCanHoldBond;
 	}
 }
 
@@ -553,6 +595,16 @@ void UNpcDeedsSubsystem::TickKeys()
 		}
 		if (Desk->bNearStock) { Lines.Add(TEXT("G  Prendre")); if (PC->WasInputKeyJustPressed(EKeys::G)) { Desk->ServerTake(); } }
 		if (Desk->bCanReturn) { Lines.Add(TEXT("H  Rendre")); if (PC->WasInputKeyJustPressed(EKeys::H)) { Desk->ServerReturn(); } }
+	}
+	if (Page.Case == 0 && !Desk->ThrallName.IsEmpty() && Desk->State != (uint8)EPlayerLaw::Summoned)
+	{
+		Lines.Add(FString::Printf(TEXT("%s vit en servitude."), *Desk->ThrallName));
+		Lines.Add(Desk->bThrallMine ? FString(TEXT("R  Lui rendre sa liberté")) : FString::Printf(TEXT("R  Racheter sa liberté : %d deniers (tu en as %d)"), Desk->ThrallRansom, Desk->Money));
+		if (!Desk->bThrallMine) { Lines.Add(TEXT("F  L'aider à fuir cette nuit")); }
+		if (!Desk->bThrallMine && Desk->bMayHold) { Lines.Add(TEXT("U  Tenir cette personne")); }
+		if (PC->WasInputKeyJustPressed(EKeys::R)) { Desk->ServerBond(1); }
+		else if (!Desk->bThrallMine && PC->WasInputKeyJustPressed(EKeys::F)) { Desk->ServerBond(2); }
+		else if (!Desk->bThrallMine && Desk->bMayHold && PC->WasInputKeyJustPressed(EKeys::U)) { Desk->ServerBond(3); }
 	}
 	if (Now < NoteUntil) { Lines.Insert(Note, 0); }
 	if (!Window.IsValid() && Lines.Num() > 0)

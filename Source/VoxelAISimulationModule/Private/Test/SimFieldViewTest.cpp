@@ -66,7 +66,10 @@ bool FSimFieldViewNeverBackTest::RunTest(const FString& Parameters)
 
 	TArray<FViewTestShown> Before, After;
 	int32 Backs = 0, Below = 0, Steps = 0, Versions = 0, WorkersSeen = 0, RowsDone = 0;
-	int64 MaxLead = 0, MaxIdleLead = 0;
+	int64 MaxLead = 0, MaxIdleLead = 0, MaxLeft = 0;
+	TMap<TPair<uint32, uint8>, TPair<uint8, int32>> Sessions;      // (champ, sole) -> (etape, seances finies depuis qu'elle a commence)
+	int32 Read = 0;
+	World.bRecordActionLog = true;
 	int32 IdleLeads = 0;
 	const FSimTime Slice = 10 * 60;
 	const FSimTime Stop = World.Now + 330 * SimTime::Day;
@@ -87,6 +90,13 @@ bool FSimFieldViewNeverBackTest::RunTest(const FString& Parameters)
 				if (Backs++ < 5) { AddError(FString::Printf(TEXT("%s : champ %u sole %d recule de %.4f a %.4f"), *SimCalendar::FormatDate(World.Now), A.Place, A.Sole, B->Done, A.Done)); }
 			}
 		}
+		// Les seances finies pendant ce pas : chacune arrondit son travail au pour mille du dessous.
+		for (; Read < World.ActionLog.Num(); ++Read)
+		{
+			const FSimActionLogEntry& E = World.ActionLog[Read];
+			if (E.Kind != ESimLogKind::End || E.Activity != ENpcActivity::Work) { continue; }
+			for (int32 s = 0; s < FFarmRules::NumSoles; ++s) { ++Sessions.FindOrAdd({ E.Location.Value, (uint8)s }).Value; }
+		}
 		// Jamais en dessous de la vraie sole ; de combien la vue la devance.
 		for (int32 p = 0; p < View.Parcels.Num(); ++p)
 		{
@@ -101,6 +111,9 @@ bool FSimFieldViewNeverBackTest::RunTest(const FString& Parameters)
 				// etre presque nulle : ce qui reste est ce que des seances prevues n'ont pas fait.
 				const bool bBusy = View.Workers.ContainsByPredicate([&](const FSimFieldWorkerView& W) { return W.Place == View.Parcels[p].Place && W.Sole == s; });
 				(bBusy ? MaxLead : MaxIdleLead) = FMath::Max(bBusy ? MaxLead : MaxIdleLead, Shown - Real);
+				TPair<uint8, int32>& Since = Sessions.FindOrAdd({ View.Parcels[p].Place, (uint8)s });
+				if (Since.Key != (uint8)View.Parcels[p].Soles[s].Step) { Since = { (uint8)View.Parcels[p].Soles[s].Step, 0 }; }
+				if (!bBusy) { MaxLeft = FMath::Max(MaxLeft, Shown - Real - (int64)Since.Value * 1000); }
 				if (!bBusy && Shown - Real > 20000 && IdleLeads++ < 3)
 				{
 					AddInfo(FString::Printf(TEXT("%s : champ %u sole %d (%s), la vue devance la sole de %.1f pour mille sans personne dessus"), *SimCalendar::FormatDate(World.Now),
@@ -119,7 +132,9 @@ bool FSimFieldViewNeverBackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("des paysans au travail"), WorkersSeen > 0);
 	TestTrue(TEXT("des sillons faits"), RowsDone > 0);
 	// Une seance prevue et finie fait le meme travail, aux arrondis pres : la vue ne devance la sole que des seances en cours.
-	TestTrue(TEXT("sans personne, la vue est la sole"), MaxIdleLead <= 20000);
+	// Une fois l'arrondi de chaque seance retire, il ne reste presque rien. Un journalier que l'on croyait muni de sa charrue laissait 40 pour mille.
+	AddInfo(FString::Printf(TEXT("une fois retire un pour mille par seance finie, il reste %.1f pour mille au pire"), MaxLeft / 1000.0));
+	TestTrue(TEXT("sans personne, la vue est la sole, a un arrondi par seance pres"), MaxLeft <= 5000 && MaxIdleLead <= 20000);
 	TestTrue(TEXT("la vue ne change pas a chaque pas"), Versions < Steps);
 	return true;
 }
