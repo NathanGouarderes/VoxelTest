@@ -45,6 +45,8 @@ struct FFireStats { int64 Accidents = 0, Arsons = 0, Spread = 0, Burnt = 0, Dead
 VOXELAISIMULATIONMODULE_API bool StartFire(FSimWorld& World, FLocationId Home, bool bPeopleInside);
 VOXELAISIMULATIONMODULE_API bool IsHouseEmpty(const FSimWorld& World, FLocationId Home);
 VOXELAISIMULATIONMODULE_API const FSimBurntHouse* FindBurntHouse(const FSimWorld& World, FLocationId Home);
+/** Phase 12A : une maison n'est plus habitable, sans incendie. Meme chemin : un hote, jusqu'a UntilDay. */
+VOXELAISIMULATIONMODULE_API void LoseHome(FSimWorld& World, FLocationId Home, int32 UntilDay, int32 LossPerMille);
 /** Chaque nuit : accidents, maisons reparees, hotes disparus. */
 VOXELAISIMULATIONMODULE_API void FireVillageDay(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool ValidateFires(const FSimWorld& World, FString& OutError);

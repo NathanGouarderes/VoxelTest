@@ -45,6 +45,8 @@ public:
 	bool IsReady() const { return Village.IsValid(); }
 	/** Le village simule, nullptr tant qu'il n'est pas pret. Thread principal seulement. */
 	FSimWorld* GetVillage() { return Village.Get(); }
+	void ReadOldDamage();                                        // phase 12A : les trous d'avant cette partie
+	bool bOldDamageRead = false;
 
 	/** Execute Command tout de suite si le village est pret, sinon des qu'il le sera. */
 	void RunWhenReady(TFunction<void(UNpcLandSubsystem&)> Command);
@@ -57,6 +59,10 @@ public:
 	ANpcFieldViewActor* GetFieldActor() const { return FieldActor.Get(); }
 	/** Metres du monde sous le premier joueur. Faux sans joueur. */
 	bool GetPlayerMeters(FIntPoint& OutMeters) const;
+
+	/** Phase 12A : LA porte du combat (serveur). Creuse vraiment, puis tout le reste suit : victimes, batiments, temoins, peur.
+	 *  Author : NpcOfPlayer(PC), l'identite d'un habitant, ou rien si personne ne sait. Rend faux chez un client. */
+	bool Attack(const FVector& CenterCm, float RadiusM, int32 Energy, FNpcId Author = FNpcId(), EAttackKind Kind = EAttackKind::Blast, bool bMasked = false);
 
 protected:
 	// Partie et PIE seulement : pas de population dans le niveau ouvert dans l'editeur.
@@ -105,6 +111,11 @@ private:
 	void FinishBuild();
 	void AdvanceVillage();
 	void HandleBrushOp(const FVoxelBrushOp& Op);
+	bool DigForBuried(const FVoxelBrushOp& Op, int32 VoxCm);   // vrai : ce trou degage quelqu'un, personne n'en accuse le joueur
+	void StrikeVillage(const FVoxelBrushOp& Op, int32 VoxCm, TArray<TPair<FLocationId, int32>>&& Missing);   // phase 12A
+	// Pose par Attack pendant qu'il creuse : l'evenement du terrain ne dit ni qui, ni avec quoi.
+	const FSimAttack* Striking = nullptr;
+	int32 ReactionBatch = 0;                                 // tant qu'il reste des gens a faire choisir, l'heure du village attend
 	int32 ApplyOp(const FVoxelBrushOp& Op);
 	// Phase 8C : qui a creuse ce trou ? Les habitants accusent le joueur qu'ils voient.
 	void AccuseDigger(FIntPoint HoleMeters);

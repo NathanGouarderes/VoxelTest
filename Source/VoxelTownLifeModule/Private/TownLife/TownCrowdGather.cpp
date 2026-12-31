@@ -27,6 +27,8 @@ namespace
 	constexpr double GthBudgetMs = 0.6;      // au-dela, les nouveaux personnages attendent l'image suivante
 	constexpr double GthArriveCm = 700.0;     // celui qui arrive entre par le bord
 	constexpr double GthLeaveS = 7.0;
+	constexpr double GthRunCmS = 430.0;       // celui qui court : le temps du jeu va vingt-quatre fois plus vite que ses jambes
+	constexpr double GthRunS = 20.0;          // au-dela, il est loin
 
 	void GthAct(const FTownGatherView& V, const FTownGatherPerson& P, const FTownGatherSpot& S, FTownAct& Act)
 	{
@@ -42,6 +44,15 @@ namespace
 		case EGatherPose::EatDrink:  if (P.Npc % 3 == 0) { Act.bMug = true; } else { Act.Gesture = ETownGesture::Eat; } break;
 		case EGatherPose::Contest:   Act.Gesture = V.Contest == (uint8)EContest::Riddles ? ETownGesture::Speak : V.Contest == (uint8)EContest::Race ? ETownGesture::Pant : V.Contest == (uint8)EContest::Joust ? ETownGesture::SpearReady : ETownGesture::Spar; break;
 		case EGatherPose::Mourn:     Act.Gesture = ETownGesture::Mourn; break;
+		// Phase 12A.
+		case EGatherPose::Run:       Act.Gesture = P.Npc % 3 == 0 ? ETownGesture::CoverHead : ETownGesture::None; break;
+		case EGatherPose::Frozen:    Act.Gesture = P.Npc % 2 == 0 ? ETownGesture::Cower : ETownGesture::None; break;
+		case EGatherPose::Beg:       Act.Gesture = ETownGesture::PrayMana; break;
+		case EGatherPose::Fight:     Act.Gesture = ETownGesture::Spar; break;
+		case EGatherPose::Dig:       Act.Gesture = ETownGesture::Hoe; break;
+		case EGatherPose::Tend:      Act.Gesture = ETownGesture::Nurse; break;
+		case EGatherPose::Call:      Act.Gesture = ETownGesture::Speak; break;
+		case EGatherPose::Body:      Act.bLie = true; break;
 		default:                     Act.Gesture = ETownGesture::Listen; break;
 		}
 	}
@@ -92,8 +103,9 @@ void ATownCrowdActor::EnsureGather()
 		return C;
 	};
 	GatherBanner = Tint(FLinearColor(0.3f, 0.2f, 0.1f));
-	UMaterialInterface* Looks[7] = { PropLook.Wood, PropLook.Metal, PropLook.Straw, Tint(FLinearColor(0.16f, 0.155f, 0.145f)), PropLook.Wood, GatherBanner, Tint(FLinearColor(1.f, 0.32f, 0.04f)) };
-	for (int32 k = 0; k < 7; ++k) { GatherProps.Add(Make(FString::Printf(TEXT("Rassemblement_%d"), k), k == 4 ? PropLook.Cylinder : k == 6 ? PropLook.Cone : PropLook.Cube, Looks[k], k != 6)); }
+	UMaterialInterface* Looks[8] = { PropLook.Wood, PropLook.Metal, PropLook.Straw, Tint(FLinearColor(0.16f, 0.155f, 0.145f)), PropLook.Wood, GatherBanner, Tint(FLinearColor(1.f, 0.32f, 0.04f)), Tint(FLinearColor(0.52f, 0.49f, 0.43f)) };
+	UStaticMesh* Round = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));   // le drap
+	for (int32 k = 0; k < 8; ++k) { GatherProps.Add(Make(FString::Printf(TEXT("Rassemblement_%d"), k), k == 4 ? PropLook.Cylinder : k == 6 ? PropLook.Cone : k == 7 ? Round : PropLook.Cube, Looks[k], k != 6)); }
 	const TArray<FOutfitDef>& Table = DefaultOutfits();
 	for (int32 k = 0; k < Table.Num(); ++k) { GatherCrowd.Add(Make(FString::Printf(TEXT("Assistance_%d"), k), PropLook.Cylinder, Tint(GthColor(Table[k])), false)); }
 	UMaterialInterface* Skin = Tint(FLinearColor(0.55f, 0.36f, 0.26f));
@@ -110,10 +122,11 @@ void ATownCrowdActor::EnsureGather()
 
 void ATownCrowdActor::ReleaseGather()
 {
-	for (TPair<uint32, FGatherBody>& P : GatherBodies) { if (P.Value.Actor) { P.Value.Actor->GetBody()->SetComponentTickInterval(0.f); P.Value.Actor->SetEmblem(FString(), nullptr, nullptr); GiveBack(P.Value.Actor); } }
+	for (TPair<uint32, FGatherBody>& P : GatherBodies) { if (P.Value.Actor) { P.Value.Actor->GetBody()->bPauseAnims = false; P.Value.Actor->GetBody()->SetComponentTickInterval(0.f); P.Value.Actor->SetEmblem(FString(), nullptr, nullptr); GiveBack(P.Value.Actor); } }
 	GatherBodies.Reset();
 	GatherActors.Reset();
 	GatherKnown.Reset();
+	GatherSince.Reset();
 	GatherLeads.Reset();
 	for (UInstancedStaticMeshComponent* C : GatherProps) { if (C) { C->ClearInstances(); } }
 	for (UInstancedStaticMeshComponent* C : GatherCrowd) { if (C) { C->ClearInstances(); } }
@@ -149,21 +162,36 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 	const FVector2D Eye(ViewersCm[0]);
 
 	// 1) Qui est la, et ou est sa place. Les plus proches d'abord ; celui qui a deja un corps le garde un peu plus longtemps.
-	struct FPick { const FTownGatherView* View; const FTownGatherPerson* Who; FTownGatherSpot Spot; double Dist; };
+	struct FPick { const FTownGatherView* View; const FTownGatherPerson* Who; FTownGatherSpot Spot; double Dist; bool bRuns = false; FVector2D Goal = FVector2D::ZeroVector; };
 	TArray<FPick> Picks;
 	const FTownGatherView* Near = nullptr;
 	double NearCm = TownGather::ShowCm;
 	for (const FTownGatherView& V : Views)
 	{
 		const double D = FVector2D::Distance(V.CenterCm, Eye);
-		if (D > TownGather::ShowCm) { continue; }
+		const bool bDanger = V.Kind == EGatherKind::Danger;
+		if (D > TownGather::ShowCm * (bDanger ? 4.0 : 1.0)) { continue; }
 		++GatherStats.Scenes;
 		if (D < NearCm) { NearCm = D; Near = &V; }
 		for (const FTownGatherPerson& P : V.People)
 		{
-			if (TalkBodies.Contains(P.Npc) || SimBodies.Contains(P.Npc)) { continue; }
-			FPick K{ &V, &P, TownGather::Spot(V.Kind, V.bMourn, TownGather::SeatOf((EGatherPose)P.Pose), P.Slot, Real), 0.0 };
+			if (TalkBodies.Contains(P.Npc) || SimBodies.Contains(P.Npc) || P.Pose == (uint8)EGatherPose::Covered) { continue; }
+			FPick K{ &V, &P, bDanger ? TownGather::DangerSpot(P) : TownGather::Spot(V.Kind, V.bMourn, TownGather::SeatOf((EGatherPose)P.Pose), P.Slot, Real), 0.0 };
 			K.Spot.Cm += V.CenterCm;
+			if (bDanger && P.Pose == (uint8)EGatherPose::Run)
+			{
+				// Sans corps, il court quand meme : du depart vers l'arrivee, a la vitesse d'un homme.
+				const double* Seen = GatherSince.Find(P.Npc);
+				const double Since = T0 - (Seen ? *Seen : GatherSince.Add(P.Npc, T0));
+				const FVector2D From = V.CenterCm + FVector2D(P.FromX, P.FromY) * 10.0;
+				const double Way = FVector2D::Distance(From, K.Spot.Cm);
+				const FGatherBody* Has = GatherBodies.Find(P.Npc);
+				K.Goal = K.Spot.Cm;
+				K.Spot.Cm = Has ? Has->Cm : FMath::Lerp(From, K.Spot.Cm, Way > 1.0 ? FMath::Min(1.0, Since * GthRunCmS / Way) : 1.0);
+				K.Spot.SpeedCmS = (float)GthRunCmS;
+				K.bRuns = true;
+			}
+			if (bDanger && FVector2D::Distance(K.Spot.Cm, Eye) > TownGather::ShowCm) { continue; }
 			K.Dist = FVector2D::Distance(K.Spot.Cm, Eye) - (GatherBodies.Contains(P.Npc) ? 200.0 : 0.0);
 			if (P.Pose == (uint8)EGatherPose::Lead) { K.Dist -= 1000.0; }     // celui que l'on ecoute se voit toujours en vrai
 			GatherStats.Hands += P.Pose == (uint8)EGatherPose::HandUp ? 1 : 0;
@@ -227,7 +255,7 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 			Body->Cm = K.Spot.Cm;
 			Body->Yaw = K.Spot.Yaw;
 			OneMs = FMath::Max(OneMs, (FPlatformTime::Seconds() - One) * 1000.0);
-			if (!bFirst && !GatherKnown.Contains(Who.Npc))        // il vient d'arriver : il entre par le bord, a pied
+			if (!bFirst && K.View->Kind != EGatherKind::Danger && !GatherKnown.Contains(Who.Npc))        // il vient d'arriver : il entre par le bord, a pied
 			{
 				const FVector2D Out = (K.Spot.Cm - K.View->CenterCm).GetSafeNormal();
 				Body->Cm += (Out.IsNearlyZero() ? FVector2D(-1.0, 0.0) : Out) * GthArriveCm;
@@ -246,6 +274,25 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 		Body->Away = K.View->CenterCm;
 		FTownAct Act;
 		GthAct(*K.View, Who, K.Spot, Act);
+		Body->bRuns = K.bRuns;
+		Body->Goal = K.Goal;
+		Body->Actor->GetBody()->bPauseAnims = Act.bLie;               // immobile : il ne respire pas
+		if (K.bRuns)
+		{
+			const FVector2D Way = K.Goal - Body->Cm;
+			const double Far = Way.Size();
+			if (Far > 30.0) { Body->Cm += Way / Far * FMath::Min(Far, GthRunCmS * Dt); Body->Yaw = (float)FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)); }
+			Body->Actor->GetBody()->SetComponentTickInterval(K.Dist > 2000.0 ? 0.1f : 0.f);
+			Body->Actor->Place(FVector(Body->Cm, GroundZ(Manager, Body->Cm)), Body->Yaw, Far > 30.0 ? (float)GthRunCmS : 0.f, Act, Real, Dt);
+			continue;
+		}
+		if (Act.bLie)
+		{
+			Body->Cm = K.Spot.Cm;
+			const FVector2D Front(FRotator(0.f, K.Spot.Yaw, 0.f).Vector());
+			Body->Actor->Place(FVector(Body->Cm + Front * (0.5 * Who.HeightCm), GroundZ(Manager, Body->Cm) + 14.0), K.Spot.Yaw, 0.f, Act, Real, Dt);
+			continue;
+		}
 		const FVector2D To = K.Spot.Cm - Body->Cm;
 		const double Left = To.Size();
 		float Speed = K.Spot.SpeedCmS;
@@ -274,8 +321,21 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 	{
 		FGatherBody& B = It.Value();
 		if (Kept.Contains(It.Key())) { continue; }
-		if (B.LeaveAt == 0.0 && !Now.Contains(It.Key()) && !TalkBodies.Contains(It.Key())) { B.LeaveAt = T0 + GthLeaveS; }
-		if (B.LeaveAt > T0)
+		if (B.LeaveAt == 0.0 && !Now.Contains(It.Key()) && !TalkBodies.Contains(It.Key())) { B.LeaveAt = T0 + (B.bRuns ? GthRunS : GthLeaveS); }
+		if (B.LeaveAt > T0 && B.bRuns)
+		{
+			// Le serveur le dit deja a l'abri. Ici, on le voit finir sa course, puis entrer.
+			const FVector2D Way = B.Goal - B.Cm;
+			const double Far = Way.Size();
+			if (Far > 60.0)
+			{
+				B.Cm += Way / Far * FMath::Min(Far, GthRunCmS * Dt);
+				B.Yaw = (float)FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X));
+				B.Actor->Place(FVector(B.Cm, GroundZ(Manager, B.Cm)), B.Yaw, (float)GthRunCmS, FTownAct(), Real, Dt);
+				continue;
+			}
+		}
+		else if (B.LeaveAt > T0)
 		{
 			FVector2D Out = (B.Cm - B.Away).GetSafeNormal();
 			if (Out.IsNearlyZero()) { Out = FVector2D(1.0, 0.0); }
@@ -285,12 +345,14 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 			continue;
 		}
 		B.Actor->GetBody()->SetComponentTickInterval(0.f);
+		B.Actor->GetBody()->bPauseAnims = false;
 		B.Actor->SetEmblem(FString(), nullptr, nullptr);
 		GiveBack(B.Actor);
 		GatherActors.Remove(It.Key());
 		It.RemoveCurrent();
 	}
 	GatherKnown = MoveTemp(Now);
+	if (GatherSince.Num() > 0) { for (auto It = GatherSince.CreateIterator(); It; ++It) { if (!GatherKnown.Contains(It.Key())) { It.RemoveCurrent(); } } }
 	GatherStats.People = Kept.Num();
 	GatherStats.Simple = Picks.Num() - Kept.Num();
 
@@ -305,7 +367,7 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 		TArray<FTransform> HeadXfs, Arms;
 		for (const FPick& K : Picks)
 		{
-			if (Kept.Contains(K.Who->Npc)) { continue; }
+			if (Kept.Contains(K.Who->Npc) || K.Who->Pose == (uint8)EGatherPose::Body) { continue; }   // un corps n'est jamais une silhouette debout
 			const double H = K.Who->HeightCm, Z = GroundZ(Manager, K.Spot.Cm) - (K.Spot.bSit ? 0.24 * H : 0.0);
 			const int32 Look = Far.IsValidIndex(K.Who->Cloth) ? K.Who->Cloth : 0;
 			const int32 Tint = Look == 0 && Far.IsValidIndex(K.Who->Badge) ? K.Who->Badge : Look;    // de loin, la couleur de son ecole
@@ -331,13 +393,27 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 	const double T2 = FPlatformTime::Seconds();
 	// 5) Le decor de la scene la plus proche, et les autres : il ne change qu'avec la scene.
 	uint32 PropKey = 1;
-	for (const FTownGatherView& V : Views) { PropKey = HashCombineFast(PropKey, HashCombineFast((uint32)V.Kind * 16u + (V.bMourn ? 1u : 0u), GetTypeHash(V.CenterCm) + (uint32)V.People.Num() / 20u)); }
+	for (const FTownGatherView& V : Views) { 
+		PropKey = HashCombineFast(PropKey, HashCombineFast((uint32)V.Kind * 16u + (V.bMourn ? 1u : 0u), GetTypeHash(V.CenterCm) + (uint32)V.People.Num() / 20u));
+		if (V.Kind == EGatherKind::Danger) { for (const FTownGatherPerson& P : V.People) { if (P.Pose == (uint8)EGatherPose::Covered) { PropKey = HashCombineFast(PropKey, P.Npc); } } }
+	}
 	if (PropKey != GatherPropKey)
 	{
 		GatherPropKey = PropKey;
-		TArray<FTransform> Xf[7];
+		TArray<FTransform> Xf[8];
 		for (const FTownGatherView& V : Views)
 		{
+			if (V.Kind == EGatherKind::Danger)
+			{
+				for (const FTownGatherPerson& P : V.People)
+				{
+					if (P.Pose != (uint8)EGatherPose::Covered) { continue; }
+					const FTownGatherSpot S = TownGather::DangerSpot(P);
+					const FVector2D At = V.CenterCm + S.Cm;
+					Xf[7].Add(FTransform(FRotator(0.f, S.Yaw, 0.f), FVector(At, GroundZ(Manager, At) + 9.0), FVector(P.HeightCm * 0.0112, 0.62, 0.36)));
+				}
+				continue;
+			}
 			const double Z = GroundZ(Manager, V.CenterCm);
 			TArray<TownGather::FPiece> Pieces;
 			TownGather::Pieces(V.Kind, V.bMourn, TownGather::RadiusFor(V.Kind, V.bMourn, V.People.Num()), Pieces);
@@ -360,7 +436,7 @@ void ATownCrowdActor::UpdateGather(const TArray<FTownGatherView>& Views, const A
 				Xf[0].Add(FTransform(FRotator(0.f, S.Yaw, 0.f), FVector(Front, G + 35.0), FVector(0.10, 1.1, 0.70)));
 			}
 		}
-		for (int32 k = 0; k < 7; ++k) { GatherProps[k]->ClearInstances(); if (Xf[k].Num() > 0) { GatherProps[k]->AddInstances(Xf[k], false, true); } }
+		for (int32 k = 0; k < 8; ++k) { GatherProps[k]->ClearInstances(); if (Xf[k].Num() > 0) { GatherProps[k]->AddInstances(Xf[k], false, true); } }
 	}
 	if (GatherBanner && Near)
 	{

@@ -40,6 +40,7 @@ enum class EActivityOption : uint8
 	Ceremony,                                   // phase 11A
 	Assembly,                                   // phase 11C
 	Feast,                                      // phase 11D
+	Rescue,                                     // phase 12A : creuser dans les gravats
 	Count
 };
 

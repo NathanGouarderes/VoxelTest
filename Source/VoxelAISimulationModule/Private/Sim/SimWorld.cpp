@@ -50,6 +50,7 @@ namespace
 		SimWorldSociety = 24,                                 // + les groupes, l'assemblee, les rangs, la servitude
 		SimWorldLegend = 25,                                  // + l'energie, les legendes, les branches, les fetes. Jamais la vraie force
 		SimWorldSeen = 26,                                    // + ce que chaque joueur a entendu dire
+		SimWorldDisaster = 27,                                // + les trous, les batiments abimes, les ensevelis, les reactions
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -423,6 +424,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.Society = Config.Society;
 	World.LegendRules = Config.Legend;
 	World.FeastRules = Config.Feast;
+	World.Disaster = Config.Disaster;
 	World.LegendBook = Config.Legends.IsValid() ? Config.Legends : LoadDefaultLegends();
 	if (!Config.Country.IsNone()) { World.Country = Config.Country; }
 	World.Schools = Config.Schools;
@@ -598,7 +600,9 @@ bool KillNpc(FSimWorld& World, FNpcId Id, EChronicleType Cause, bool bKnown)
 {
 	const FNpcRecord* R = World.FindNpc(Id);
 	if (!R || !R->State.bAlive) { return false; }                  // annulation paresseuse : une mort programmee peut arriver trop tard
+	if (bKnown && FindBuried(World, Id)) { bKnown = false; }       // phase 12A : sous les gravats, personne ne le sait
 	ApplyDeath(World, Id);
+	BuriedDied(World, Id);
 	if (bKnown) { ApplyDeathKnown(World, Id, Cause); return true; }
 	HealthOnDeath(World, Id);                                      // un mort n'est plus malade, meme si personne ne le sait
 	InjuryOnDeath(World, Id);
@@ -639,6 +643,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 {
 	check(Target >= World.Now);                                    // on ne remonte jamais le temps
 	int32 Executed = 0;
+	PumpReactions(World);                                          // phase 12A : ceux qui ont eu peur choisissent a l'heure du danger
 	while (World.EventHeap.Num() > 0 && World.EventHeap[0].Time <= Target)
 	{
 		FSimEvent Event;
@@ -671,10 +676,12 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::LawArrives:      ExecuteLawArrives(World);                  break;
 		case ESimEventType::Assembly:        ExecuteAssembly(World);                    break;
 		case ESimEventType::Feast:           ExecuteFeast(World);                       break;
+		case ESimEventType::Rescue:          ExecuteRescue(World, Event.Primary);       break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
 		++Executed;
+		PumpReactions(World);
 	}
 	World.Now = Target;                                            // le temps a passe, meme sans evenement
 	return Executed;
@@ -1086,6 +1093,14 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	if (Version >= SimWorldSeen) { SerializeHeard(Ar, World); }
 	else if (Ar.IsLoading()) { World.Heard.Empty(); }
 
+	// --- Version 27 : la phase 12A. Plus ancien : rien n'est abime. ---
+	if (Version >= SimWorldDisaster) { SerializeDisasters(Ar, World); }
+	else if (Ar.IsLoading())
+	{
+		World.Craters.Empty(); World.LastCrater = 0; World.BuildStates.Empty(); World.BuriedPeople.Empty(); World.Bodies.Empty(); World.Reactions.Empty(); World.PendingReactions.Empty();
+		World.Refuge = FSimRefuge(); World.LastDanger = FIntPoint::ZeroValue; World.CrowdUntilMinute = 0; World.CrowdAt = 0; World.FalseAlarmBy = FNpcId(); World.FalseAlarmAt = 0;
+	}
+
 	if (Ar.IsLoading() && !Ar.IsError())
 	{
 		RebuildIndex(World);                                       // donnees derivees : recalculees, jamais sauvegardees
@@ -1192,6 +1207,9 @@ FString FormatChronicle(const FSimWorld& World, int32 MaxLines)
 			break;
 		case EChronicleType::Execution:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : %u est mis a mort par la justice\n"), Year, Day, E.A.Value);
+			break;
+		case EChronicleType::Disaster:
+			Text += FString::Printf(TEXT("An %lld, jour %lld : %u meurt dans une destruction\n"), Year, Day, E.A.Value);
 			break;
 		case EChronicleType::Killing:
 			Text += FString::Printf(TEXT("An %lld, jour %lld : %u est retrouve mort, tue\n"), Year, Day, E.A.Value);

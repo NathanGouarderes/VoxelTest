@@ -75,6 +75,8 @@ enum class EFeelingCause : uint8
 	Feast = 42,          // phase 11D
 	Emptied = 43,        // phase 11D : celui qu'il prie lui a tout pris. Il ne comprend pas
 	MasterFell = 44,     // phase 11D : un grand maitre du ki est tombe
+	Buried = 45,         // phase 12A : il a attendu sous les gravats
+	HomeLost = 46,       // phase 12A : sa maison n'est plus debout
 	Count
 };
 

@@ -396,8 +396,27 @@ bool ATownCrowdActor::IsSeenAt(const FTownPopulation& Pop, int32 Resident, int32
 	return Place == R.Tavern && R.Trade != ETownTrade::Innkeeper && TownSchedule::DrinksOutside(Pop, Resident, DayIndex);
 }
 
+void ATownCrowdActor::ReadDigs(const AChunckManager& Manager)
+{
+	const TArray<FVoxelEditEntry>& Items = Manager.EditJournal.Items;
+	if (Items.Num() < DigsRead) { DigsRead = 0; Digs.Reset(); GroundCache.Reset(); }   // un autre monde
+	const double VoxCm = FMath::Max((double)Manager.VoxelSize, 1.0);
+	for (; DigsRead < Items.Num(); ++DigsRead)
+	{
+		const FVoxelBrushOp& Op = Items[DigsRead].Op;
+		const FDig D{ FVector(Op.CenterVoxel) * VoxCm, Op.RadiusVoxels * VoxCm };
+		if (Op.MaterialId != 0 || D.RadiusCm < 60.0) { continue; }
+		Digs.Add(D);
+		const int32 X0 = FMath::FloorToInt32((D.Cm.X - D.RadiusCm) / 100.0), X1 = FMath::CeilToInt32((D.Cm.X + D.RadiusCm) / 100.0);
+		const int32 Y0 = FMath::FloorToInt32((D.Cm.Y - D.RadiusCm) / 100.0), Y1 = FMath::CeilToInt32((D.Cm.Y + D.RadiusCm) / 100.0);
+		if ((int64)(X1 - X0 + 1) * (Y1 - Y0 + 1) > GroundCache.Num()) { for (auto It = GroundCache.CreateIterator(); It; ++It) { const FIntPoint K = It.Key(); if (K.X >= X0 && K.X <= X1 && K.Y >= Y0 && K.Y <= Y1) { It.RemoveCurrent(); } } }
+		else { for (int32 y = Y0; y <= Y1; ++y) { for (int32 x = X0; x <= X1; ++x) { GroundCache.Remove(FIntPoint(x, y)); } } }
+	}
+}
+
 double ATownCrowdActor::GroundZ(const AChunckManager& Manager, const FVector2D& Cm)
 {
+	if (Manager.EditJournal.Items.Num() != DigsRead) { ReadDigs(Manager); }
 	const double VoxCm = FMath::Max((double)Manager.VoxelSize, 1.0);
 	const double GX = Cm.X / 100.0, GY = Cm.Y / 100.0;
 	const int32 X0 = FMath::FloorToInt32(GX), Y0 = FMath::FloorToInt32(GY);
@@ -405,7 +424,15 @@ double ATownCrowdActor::GroundZ(const AChunckManager& Manager, const FVector2D& 
 	{
 		const FIntPoint Key(X, Y);
 		if (const float* Z = GroundCache.Find(Key)) return *Z;
-		return GroundCache.Add(Key, (float)(Manager.TerrainGenerator.ComputeHeight((float)(X * 100.0 / VoxCm), (float)(Y * 100.0 / VoxCm)) * VoxCm));
+		double Z = Manager.TerrainGenerator.ComputeHeight((float)(X * 100.0 / VoxCm), (float)(Y * 100.0 / VoxCm)) * VoxCm;
+		for (const FDig& D : Digs)                                 // dans l'ordre des trous : chacun ote ce qui reste
+		{
+			const double R2 = D.RadiusCm * D.RadiusCm - FMath::Square(X * 100.0 - D.Cm.X) - FMath::Square(Y * 100.0 - D.Cm.Y);
+			if (R2 <= 0.0) { continue; }
+			const double Half = FMath::Sqrt(R2);
+			if (Z > D.Cm.Z - Half && Z <= D.Cm.Z + Half) { Z = D.Cm.Z - Half; }
+		}
+		return GroundCache.Add(Key, (float)Z);
 	};
 	const double FX = GX - X0, FY = GY - Y0;
 	return FMath::Lerp(FMath::Lerp(Node(X0, Y0), Node(X0 + 1, Y0), FX), FMath::Lerp(Node(X0, Y0 + 1), Node(X0 + 1, Y0 + 1), FX), FY);

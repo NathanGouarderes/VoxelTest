@@ -155,6 +155,29 @@ bool IsHouseEmpty(const FSimWorld& World, FLocationId Home)
 
 bool StartFire(FSimWorld& World, FLocationId Home, bool bPeopleInside) { return ConflictOn(World) && FirBurn(World, Home, bPeopleInside, 0); }
 
+void LoseHome(FSimWorld& World, FLocationId Home, int32 UntilDay, int32 LossPerMille)
+{
+	const int32 At = FirLower(World, Home);
+	if (World.BurntHouses.IsValidIndex(At) && World.BurntHouses[At].Home == Home)
+	{
+		World.BurntHouses[At].UntilDay = FMath::Max(World.BurntHouses[At].UntilDay, UntilDay);
+		World.BurntHouses[At].LossPerMille = FMath::Max(World.BurntHouses[At].LossPerMille, LossPerMille);
+		return;
+	}
+	FSimBurntHouse H;
+	H.Home = Home;
+	H.StartMinute = (int32)(World.Now / 60);
+	H.UntilDay = UntilDay;
+	H.LossPerMille = LossPerMille;
+	World.BurntHouses.Insert(H, At);                             // d'abord : une maison par terre n'heberge personne
+	const FNpcId Head = HouseholdHead(World, Home);
+	if (!Head.IsValid()) { return; }
+	const FLocationId Host = FirHost(World, Home, Head);
+	World.BurntHouses[FirLower(World, Home)].Host = Host;
+	if (Host.IsValid()) { AddService(World, Head, HouseholdHead(World, Host), EServiceKind::Hosting, 30); }
+	AddFeeling(World, Head, EEmotion::Grief, 400, EFeelingCause::HomeLost, 0);
+}
+
 void FireVillageDay(FSimWorld& World)
 {
 	if (!ConflictOn(World)) { return; }

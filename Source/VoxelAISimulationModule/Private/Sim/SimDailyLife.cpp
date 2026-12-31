@@ -22,7 +22,7 @@ namespace
 	// Les activites qui OCCUPENT une place du lieu (capacite). Dormir chez soi ou attendre n'en prennent pas.
 	bool DLOccupiesPlace(ENpcActivity Type)
 	{
-		return Type == ENpcActivity::Work || Type == ENpcActivity::Relax;
+		return Type == ENpcActivity::Work || Type == ENpcActivity::Relax || Type == ENpcActivity::Rescue;   // Rescue : six personnes au plus par tas
 	}
 
 	const int32* DLRatesFor(const FDailyLifeRules& Rules, ENpcActivity Type)
@@ -42,6 +42,8 @@ namespace
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
 		case ENpcActivity::Visit: return Rules.RatesRelax;     // une soiree chez les siens
 		case ENpcActivity::Flee:  return Rules.RatesWork;      // courir se mettre a l'abri
+		case ENpcActivity::React: return Rules.RatesWork;      // phase 12A
+		case ENpcActivity::Rescue: return Rules.RatesWork;     // creuser
 		case ENpcActivity::Mourn: return Rules.RatesRelax;     // phase 7 : un moment au cimetiere
 		case ENpcActivity::Play:  return Rules.RatesRelax;     // phase 8
 		case ENpcActivity::Care:  return Rules.RatesWork;      // veiller fatigue
@@ -105,7 +107,8 @@ namespace
 			if (FSimLocation* Loc = SimStock::Find(W, A.Location)) { ++Loc->Errands; }
 		}
 		bool bSeedsEaten = false;
-		const int32 Minutes = FMath::Max(Choice.DurationMinutes, W.DailyLife.MinActivityMinutes);
+		const int32 Minutes = A.Type == ENpcActivity::React ? FMath::Max(1, Choice.DurationMinutes)   // phase 12A : la stupeur dure une minute, pas un quart d'heure
+			: FMath::Max(Choice.DurationMinutes, W.DailyLife.MinActivityMinutes);
 		A.End = A.Arrive + Minutes * DLMinute;
 
 		// Travail : les ENTREES sont prises tout de suite (c'est une reservation : deux forgerons ne peuvent pas
@@ -232,7 +235,7 @@ int32 PlaceCapacity(const FSimWorld& World, const FSimLocation& Location)
 int32 FreePlaces(const FSimWorld& World, FLocationId Location)
 {
 	const FSimLocation* Loc = FindLocation(World, Location);
-	if (!Loc) { return 0; }
+	if (!Loc || !IsPlaceUsable(World, Location)) { return 0; }   // phase 12A : on ne travaille pas dans une ruine
 	const int32 Capacity = PlaceCapacity(World, *Loc);
 	return Capacity <= 0 ? MAX_int32 : FMath::Max(0, Capacity - Loc->Occupants);
 }
@@ -361,7 +364,8 @@ void StartNextActivity(FSimWorld& World, FNpcId Id, FSimRandom& Rng)
 	}
 	// Etape 3 de l'ordre du tick : choisir. Ne lit que l'etat ecrit par les etapes precedentes.
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_ChooseActivity);
-	const FSimActivityChoice Choice = World.Sentences.Num() > 0 && FindHeld(World, Id) ? HeldActivity(World, *R)   // phase 9B : il ne choisit plus
+	const FSimActivityChoice Choice = World.BuriedPeople.Num() > 0 && FindBuried(World, Id) ? TrappedActivity(World, *R)   // phase 12A : il attend
+		: World.Sentences.Num() > 0 && FindHeld(World, Id) ? HeldActivity(World, *R)   // phase 9B : il ne choisit plus
 		: World.Outlaws.Num() > 0 && FindOutlaw(World, Id) ? OutlawActivity(World, *R)   // phase 9C
 		: World.Journeys.Num() > 0 && IsTravelling(World, Id) ? JourneyActivity(World, *R)   // phase 10D
 		: World.DailyLife.bUseUtility
@@ -524,6 +528,17 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 
 	case ENpcActivity::Care:
 		Detail = HealthCareEnd(World, Event.Primary, FinishedAt) || InjuryCareEnd(World, Event.Primary, FinishedAt) ? 1 : 0;
+		R = World.FindNpc(Event.Primary);
+		break;
+
+	case ENpcActivity::React:
+		ReactionEnd(World, Event.Primary, FinishedAt);
+		R = World.FindNpc(Event.Primary);
+		if (!R->State.bAlive) { World.EmotionHoldNpc = PrevHold; return; }
+		break;
+
+	case ENpcActivity::Rescue:
+		Detail = RescueEnd(World, Event.Primary, FinishedAt, (int32)((A.End - A.Arrive) / DLMinute));
 		R = World.FindNpc(Event.Primary);
 		break;
 
@@ -980,7 +995,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateHeard(World, OutError) || !ValidateFaith(World, OutError) || !ValidateRealm(World, OutError) || !ValidateSociety(World, OutError) || !ValidateLegends(World, OutError) || !ValidateFeasts(World, OutError)) { return false; }
+	if (!ValidateHeard(World, OutError) || !ValidateFaith(World, OutError) || !ValidateRealm(World, OutError) || !ValidateSociety(World, OutError) || !ValidateLegends(World, OutError) || !ValidateFeasts(World, OutError) || !ValidateDisasters(World, OutError)) { return false; }
 	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError) || !ValidatePlayerTrade(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
@@ -1164,6 +1179,9 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Ceremony: return TEXT("Ceremonie");
 	case ENpcActivity::Assembly: return TEXT("Assemblee");
 	case ENpcActivity::Feast:    return TEXT("Fete");
+	case ENpcActivity::React:    return TEXT("Reagir au danger");
+	case ENpcActivity::Rescue:   return TEXT("Creuser dans les gravats");
+	case ENpcActivity::Trapped:  return TEXT("Sous les gravats");
 	default:                  return TEXT("?");
 	}
 }

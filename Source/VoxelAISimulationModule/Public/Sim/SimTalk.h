@@ -77,6 +77,9 @@ enum class EFactType : uint8
 	Emptied = 56,             // il est tombe, sans fievre ni blessure
 	SaysMasterFell = 57,      // il raconte qu'un grand maitre est tombe
 	StrangerAtPrayer = 58,    // phase 11E. Object : 0. Subject : un joueur, vu a une ceremonie
+	SavedLife = 59,           // phase 12A. Object : celui que Subject a sorti des gravats
+	Razed = 60,               // Object : la cellule. Subject a detruit, ou on le croit
+	CriedWolf = 61,           // il a crie au danger, et il n'y avait rien
 	Count
 };
 

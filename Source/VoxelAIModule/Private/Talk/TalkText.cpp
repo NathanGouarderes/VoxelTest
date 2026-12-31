@@ -355,6 +355,24 @@ namespace
 				{ TEXT("{S} serait venu à la cérémonie, à ce qu'il paraît."), TEXT("They say {S} came to the ceremony.") },
 				{ TEXT("Je suis venu à la cérémonie, pour écouter."), TEXT("I came to the ceremony, to listen.") },
 				{ TEXT("Tu étais à la cérémonie. On t'a remarqué."), TEXT("You were at the ceremony. People noticed you.") } });
+			Add(EFactType::SavedLife, {
+				{ TEXT("{S} a sorti {O} des gravats. Je l'ai vu de mes yeux."), TEXT("{S} pulled {O} out of the rubble. I saw it myself.") },
+				{ TEXT("{S} a sorti {O} des gravats, on me l'a dit."), TEXT("{S} pulled {O} out of the rubble, or so I was told.") },
+				{ TEXT("{S} aurait sorti {O} des gravats, à ce qu'il paraît."), TEXT("They say {S} pulled {O} out of the rubble.") },
+				{ TEXT("J'ai sorti {O} des gravats. N'importe qui l'aurait fait."), TEXT("I pulled {O} out of the rubble. Anyone would have done it.") },
+				{ TEXT("C'est toi qui as sorti {O} des gravats. On ne l'oubliera pas."), TEXT("You pulled {O} out of the rubble. We will not forget it.") } });
+			Add(EFactType::Razed, {
+				{ TEXT("C'est {S} qui a tout détruit. Je l'ai vu de mes yeux."), TEXT("{S} is the one who destroyed everything. I saw it myself.") },
+				{ TEXT("C'est {S} qui a tout détruit, on me l'a dit."), TEXT("{S} is the one who destroyed everything, or so I was told.") },
+				{ TEXT("Ce serait {S} qui a tout détruit, à ce qu'il paraît."), TEXT("They say {S} is the one who destroyed everything.") },
+				{ TEXT("Ce qui est tombé ce jour-là, c'est moi."), TEXT("What fell that day was my doing.") },
+				{ TEXT("On dit que c'est toi qui as tout détruit."), TEXT("They say you are the one who destroyed everything.") } });
+			Add(EFactType::CriedWolf, {
+				{ TEXT("{S} a crié au danger, et il n'y avait rien. J'ai couru pour rien."), TEXT("{S} cried danger, and there was nothing. I ran for nothing.") },
+				{ TEXT("{S} a crié au danger pour rien, on me l'a dit."), TEXT("{S} cried danger over nothing, or so I was told.") },
+				{ TEXT("{S} aurait crié au danger pour rien, à ce qu'il paraît."), TEXT("They say {S} cried danger over nothing.") },
+				{ TEXT("J'ai crié au danger, et je me suis trompé. J'avais peur."), TEXT("I cried danger, and I was wrong. I was afraid.") },
+				{ TEXT("Tu as crié au danger, et il n'y avait rien."), TEXT("You cried danger, and there was nothing.") } });
 			// Seuls les membres le savent, et son importance est nulle : personne n'en parle de lui-meme. Ces phrases ne nomment rien.
 			Add(EFactType::JoinedSecret, {
 				{ TEXT("{S} est des nôtres. N'en parle à personne."), TEXT("{S} is one of us. Tell no one.") },

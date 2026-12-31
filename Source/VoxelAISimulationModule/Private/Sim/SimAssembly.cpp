@@ -90,6 +90,7 @@ namespace
 		Score[(int32)ETopic::Aid] = Worry >= 150 ? 200 + Worry : 0;
 		Score[(int32)ETopic::Watch] = Today >= A.WatchUntil ? FMath::Min(600, AsmThefts(World) * 60) : 0;
 		Score[(int32)ETopic::Strangers] = Today >= FMath::Max(A.WelcomeUntil, A.ClosedUntil) ? 100 + AsmDraw(World, 2, (uint64)Today, 0, 100) : 0;
+		Score[(int32)ETopic::Refuge] = DisasterOn(World) && World.Craters.Num() > 0 && !World.Refuge.Place.IsValid() && AsmToday(World) - World.Craters.Last().Minute / (24 * 60) < 2 * 365 ? 700 : 0;   // phase 12A
 		if (A.LastTopic < (uint8)ETopic::Count) { Score[A.LastTopic] = Score[A.LastTopic] * 6 / 10; }
 		int32 Best = 0;
 		for (int32 k = 1; k < (int32)ETopic::Count; ++k) { if (Score[k] > Score[Best]) { Best = k; } }
@@ -109,6 +110,7 @@ namespace
 		case ETopic::Watch:     return FMath::Clamp(Rich / 3 + AsmThefts(World) * 5 - PersonalityAt(World, R, EPersonalityAxis::Courage) / 5 - 10, -100, 100);
 		case ETopic::Complaint: return FMath::Clamp(-GetOpinion(World, R.Identity.Id, World.Domain.Head, World.Now), -100, 100);
 		case ETopic::Strangers: return FMath::Clamp((PersonalityAt(World, R, EPersonalityAxis::Curiosity) + PersonalityAt(World, R, EPersonalityAxis::Sociability)) / 3 - WorryOf(World, Home->Id) / 8, -100, 100);
+		case ETopic::Refuge:    return FMath::Clamp(30 + EmotionLevel(World, R, EEmotion::Fear) / 8 - PersonalityAt(World, R, EPersonalityAxis::Courage) / 3, -100, 100);
 		default: return 0;
 		}
 	}
@@ -365,6 +367,7 @@ void ExecuteAssembly(FSimWorld& World)
 	{
 	case ETopic::Aid:   { const int64 Pot = AsmCollect(World, X.AidPerMille); S.Aid += Pot; AsmGive(World, Pot); break; }
 	case ETopic::Watch: A.WatchMoney += AsmCollect(World, X.WatchPerMille); A.WatchUntil = Today + X.DecisionDays; break;
+	case ETopic::Refuge: World.Refuge.Place = PickRefuge(World); World.Refuge.Day = Today; World.Refuge.bWatch = 1; break;
 	case ETopic::Complaint:
 		A.ComplaintDay = Today;
 		A.ComplaintWeight = FMath::Clamp(-8 * AsmAnger(World) + 400 * Vote.Yes / FMath::Max(1, Vote.Yes + Vote.No) + (World.Domain.ToldChoice == (uint8)EAlmsChoice::Refuse ? 150 : 0), 0, 1000);
@@ -472,7 +475,7 @@ bool OverthrowLord(FSimWorld& World, EOverthrow How)
 
 const TCHAR* TopicName(ETopic Topic)
 {
-	static const TCHAR* Names[(int32)ETopic::Count] = { TEXT("aucun"), TEXT("aider les plus pauvres"), TEXT("payer un guet"), TEXT("se plaindre du seigneur"), TEXT("accueillir des etrangers") };
+	static const TCHAR* Names[(int32)ETopic::Count] = { TEXT("aucun"), TEXT("aider les plus pauvres"), TEXT("payer un guet"), TEXT("se plaindre du seigneur"), TEXT("accueillir des etrangers"), TEXT("choisir un refuge et des guetteurs") };
 	return Names[(int32)Topic < (int32)ETopic::Count ? (int32)Topic : 0];
 }
 

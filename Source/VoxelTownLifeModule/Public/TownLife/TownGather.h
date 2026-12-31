@@ -47,6 +47,8 @@ namespace TownGather
 	/** Le rang d'une place dans des arcs de plus en plus larges : rayon et angle. */
 	VOXELTOWNLIFEMODULE_API void RingSlot(int32 Slot, double R0, double StepCm, double Spacing, double ArcRad, double& OutR, double& OutAngle);
 	VOXELTOWNLIFEMODULE_API FTownGatherSpot Spot(EGatherKind Kind, bool bMourn, EGatherSeat Seat, int32 Slot, double RealSeconds);
+	/** Phase 12A : la place ne vient pas d'un rang, elle vient du serveur. */
+	VOXELTOWNLIFEMODULE_API FTownGatherSpot DangerSpot(const FSimGatherPerson& Person);
 	VOXELTOWNLIFEMODULE_API double RadiusFor(EGatherKind Kind, bool bMourn, int32 People);
 	/** Un endroit degage pres de ce batiment : le premier assez libre, sinon le plus libre. Lecture seule du plan.
 	 *  WetCm : X, Y, demi-largeur des rivieres. Faux : rien a moins de 90 m. */

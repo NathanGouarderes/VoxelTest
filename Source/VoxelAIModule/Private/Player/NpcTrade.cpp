@@ -436,7 +436,7 @@ void UNpcTradeSubsystem::Wish(ANpcTradeActor& Desk, ENpcTradeWish What, FName Go
 	SendShelf(Desk);
 }
 
-void UNpcTradeSubsystem::NoteHole(UNpcLandSubsystem& Land, const FVoxelBrushOp& Op)
+void UNpcTradeSubsystem::NoteHole(UNpcLandSubsystem& Land, const FVoxelBrushOp& Op, TArray<TPair<FLocationId, int32>>* Missing)
 {
 	const AChunckManager* M = Land.GetManager();
 	const UNpcInsideSubsystem* Inside = UNpcInsideSubsystem::Get(GetWorld());
@@ -475,6 +475,7 @@ void UNpcTradeSubsystem::NoteHole(UNpcLandSubsystem& Land, const FVoxelBrushOp& 
 		for (const FSimLocation& L : V->Locations) { if (Inside->BuildingOf(L.Id) == B.Id) { Hit.Add(L.Id); } }
 		for (const FLocationId L : Hit)
 		{
+			if (Missing) { Missing->Emplace(L, (Was + New) * 1000 / FMath::Max(1, Gone.Num())); continue; }
 			const int32 Lost = BreakStock(*V, L, PerMille);
 			if (Lost > 0) { UE_LOG(LogNpcTrade, Display, TEXT("Batiment %d touche : %d pour mille du stock de %s est perdu, %d unites"), B.Id, PerMille, *PlaceName(L), Lost); Land.NoteVillageChanged(); }
 		}

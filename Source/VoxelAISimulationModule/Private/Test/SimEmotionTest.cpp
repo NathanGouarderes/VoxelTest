@@ -13,6 +13,7 @@
 #include "Sim/SimJourney.h"
 #include "Sim/SimTown.h"
 #include "Sim/SimPlayerTrade.h"
+#include "Sim/SimDisaster.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -763,6 +764,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		SerializeLegendBlock(Writer, P6);                         // la 11D
 		SerializeFeasts(Writer, P6);
 		SerializeHeard(Writer, P6);                               // la 11E
+		SerializeDisasters(Writer, P6);                           // la 12A
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

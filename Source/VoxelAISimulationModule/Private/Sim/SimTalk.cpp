@@ -79,6 +79,9 @@ namespace
 		{ TEXT("est tombe sans raison"),      0,    0,  700,   365, ESimValue::Count,  false, false, false },
 		{ TEXT("annonce la chute d'un grand maitre"), 0, 100, 850, 1825, ESimValue::Count, false, false, false },
 		{ TEXT("a assiste a une ceremonie"),  0,    0,  350,    60, ESimValue::Count,  false, false, false },
+		{ TEXT("a sorti des gravats"),       25,    0,  900,  3650, ESimValue::Count,  false, false, false },
+		{ TEXT("a tout detruit"),           -45,  100, 1000,  7300, ESimValue::Count,  false, false, true  },
+		{ TEXT("a crie au danger pour rien"), -6,   0,  500,   365, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

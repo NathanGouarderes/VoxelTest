@@ -45,6 +45,7 @@
 #include "Sim/SimLegend.h"
 #include "Sim/SimFeast.h"
 #include "Sim/SimHeard.h"
+#include "Sim/SimDisaster.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -108,6 +109,7 @@ struct FSimWorldConfig
 	FSocietyRules      Society;                 // phase 11C
 	FLegendRules       Legend;                  // phase 11D
 	FFeastRules        Feast;                   // phase 11D
+	FDisasterRules     Disaster;                // phase 12A
 	TSharedPtr<const FLegendBook> Legends;      // phase 11D. Nul : les fichiers livres
 	FName              Country;                 // vide : celui de la carte. Les bancs et les essais en choisissent un
 	TSharedPtr<const FSchoolBook> Schools;      // phase 11A. Nul : le fichier livre
@@ -203,6 +205,7 @@ struct FSimWorld
 	FSocietyRules        Society;
 	FLegendRules         LegendRules;
 	FFeastRules          FeastRules;
+	FDisasterRules       Disaster;
 	TSharedPtr<const FLegendBook> LegendBook; // phase 11D : ce que tout le monde raconte
 	TSharedPtr<const FLegendTruth> LegendTruth;   // phase 11D : LA VRAIE FORCE. Sur le serveur, jamais sauvegardee, jamais envoyee. Lire SimLegendTruth.h
 	TSharedPtr<const FSchoolBook> Schools;    // phase 11A : les ecoles ; une sauvegarde les ecrit par leur nom
@@ -395,6 +398,19 @@ struct FSimWorld
 	int32                        RankYear = 0;
 	FSimLegends                  Legends;           // phase 11D : l'energie, les prieres, les branches. Sauvegarde
 	FSimFeasts                   Feasts;            // phase 11D. Sauvegarde
+	TArray<FSimCrater>           Craters;           // phase 12A. Sauvegarde, comme tout ce bloc
+	uint32                       LastCrater = 0;
+	TArray<FSimBuildState>       BuildStates;       // tries par lieu ; intacts jamais touches : absents
+	TArray<FSimBuried>           BuriedPeople;      // tries par personne
+	TArray<FSimBody>             Bodies;
+	TArray<FSimReaction>         Reactions;         // tries par personne
+	TArray<FSimPendingReaction>  PendingReactions;  // ceux qui n'ont pas encore choisi : vide apres AdvanceSimTo
+	FSimRefuge                   Refuge;
+	FIntPoint                    LastDanger = FIntPoint::ZeroValue;
+	int32                        CrowdUntilMinute = 0;
+	FSimTime                     CrowdAt = 0;       // la prochaine vague ; 0 : aucune
+	FNpcId                       FalseAlarmBy;
+	FSimTime                     FalseAlarmAt = 0;
 	TArray<FSimHeard>            Heard;             // phase 11E : la page de chaque joueur. Sauvegarde ; aucune regle ne la lit
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
@@ -439,6 +455,7 @@ struct FSimWorld
 	FRankStats                   RankStats;
 	FLegendStats                 LegendStats;
 	FFeastStats                  FeastStats;
+	FDisasterStats               DisasterStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

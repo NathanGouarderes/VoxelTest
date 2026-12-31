@@ -157,6 +157,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Society.bEnabled = !FParse::Param(*Params, TEXT("nosociety"));          // -nosociety : la phase 11C coupee (doit refaire la 11B)
 	Config.Legend.bEnabled = !FParse::Param(*Params, TEXT("nolegend"));            // -nolegend : la phase 11D coupee (doit refaire la 11C)
 	Config.Feast.bEnabled = !FParse::Param(*Params, TEXT("nofeast"));
+	Config.Disaster.bEnabled = !FParse::Param(*Params, TEXT("nodisaster"));        // -nodisaster : la phase 12A coupee
 	int32 Fake = 0;
 	if (FParse::Value(*Params, TEXT("legends="), Fake) && Fake > 0)                // -legends=3 : autant de fiches d'ESSAI remplies ; les vraies restent a l'utilisateur
 	{
@@ -332,6 +333,7 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeSociety(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLegends(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFeasts(World));
+		if (World.DisasterStats.Attacks > 0) { UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeDisasters(World)); }
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));
 		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes (dont tromperies %lld) ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.WrongCheats, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);

@@ -241,6 +241,11 @@ private:
 		double DtGame, const TArray<FVector>& ViewersCm, TMap<uint64, FWant>& Want, int32& Waiting, ETownActivity& OutActivity, FShown& S);
 	// Sol (cm) en ce point : interpole sur une grille de 1 m gardee en cache.
 	double GroundZ(const AChunckManager& Manager, const FVector2D& Cm);
+	// Phase 12A : le generateur ne connait pas les trous. On relit le journal du monde, seulement ses lignes nouvelles.
+	void ReadDigs(const AChunckManager& Manager);
+	struct FDig { FVector Cm; double RadiusCm; };
+	TArray<FDig> Digs;
+	int32 DigsRead = 0;
 	void ApplyInstances(const FTownPopulation& Pop);
 	// Cet habitant se voit-il quand il est arrete a ce lieu ? (dehors, ou client en terrasse de taverne)
 	static bool IsSeenAt(const FTownPopulation& Pop, int32 Resident, int32 Place, int64 DayIndex);
@@ -273,7 +278,8 @@ private:
 	double InsideLastReal = 0.0;
 	void EnsureFurniture();
 	// Phase 11E : dans un rassemblement.
-	struct FGatherBody { ATownResidentActor* Actor = nullptr; FVector2D Cm = FVector2D::ZeroVector, Away = FVector2D::ZeroVector; float Yaw = 0.f; double LeaveAt = 0.0; uint8 Cloth = 0, Badge = 0; };
+	struct FGatherBody { ATownResidentActor* Actor = nullptr; FVector2D Cm = FVector2D::ZeroVector, Away = FVector2D::ZeroVector; float Yaw = 0.f; double LeaveAt = 0.0; uint8 Cloth = 0, Badge = 0; bool bRuns = false; FVector2D Goal = FVector2D::ZeroVector; };
+	TMap<uint32, double> GatherSince;                                  // danger : depuis quand on voit courir celui-ci
 	struct FGatherStats { int32 Scenes = 0, People = 0, Simple = 0, Hands = 0; double AvgMs = 0.0, WorstMs = 0.0, BodiesMs = 0.0, CrowdMs = 0.0, PropsMs = 0.0, OneMs = 0.0; int32 WorstFresh = 0, WorstChanged = 0; };
 	TMap<uint32, FGatherBody> GatherBodies;
 	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> GatherActors;   // les memes, gardes en vie

@@ -26,6 +26,7 @@ enum class ESimEventType : uint8
 	LawArrives  = 17,      // phase 11B : un messager arrive de la capitale. Aucun personnage.
 	Assembly    = 18,      // phase 11C : la fin de l'assemblee, le vote. Aucun personnage.
 	Feast       = 19,      // phase 11D : la fin d'une fete. Aucun personnage.
+	Rescue      = 20,      // phase 12A : Primary meurt sous les gravats, si on ne l'a pas sorti. Sans personnage : une foule qui court, une fausse alerte.
 	Count
 };
 
@@ -65,6 +66,7 @@ enum class EChronicleType : uint8
 	Killing         = 12,  // phase 9 : A = trouve mort, tue. Par qui : la chronique ne le sait pas.
 	Fire            = 13,  // phase 9 : A = mort dans l'incendie de sa maison
 	Execution       = 14,  // phase 9B : A = mis a mort par la justice
+	Disaster        = 15,  // phase 12A : A = mort dans une destruction
 	Count
 };
 

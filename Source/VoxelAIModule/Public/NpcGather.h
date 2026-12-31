@@ -25,6 +25,10 @@ struct FNpcGatherRep
 	UPROPERTY() uint8 Pose = 0;
 	UPROPERTY() uint8 Cloth = 0;
 	UPROPERTY() uint8 Badge = 0;
+	UPROPERTY() int16 X = 0;                                 // phase 12A : un danger, autour de son centre
+	UPROPERTY() int16 Y = 0;
+	UPROPERTY() int16 FromX = 0;
+	UPROPERTY() int16 FromY = 0;
 };
 
 USTRUCT()
@@ -114,7 +118,8 @@ public:
 	virtual void Deinitialize() override;
 
 	FString Describe() const;
-	bool GoTo();
+	void WhereTheyStand(TArray<TPair<FLocationId, FIntPoint>>& Out) const;   // le centre de chaque foule, en metres
+	bool GoTo(bool bBody = false);     // bBody : pres d'un corps, pour verifier qu'il est intact et couvert
 	void SendPage(ANpcGatherActor& Actor);                   // serveur
 	void TakePage(bool bFirst, bool bLast, const TArray<FNpcHeardRow>& Rows);
 	void TogglePage();

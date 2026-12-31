@@ -22,7 +22,7 @@ enum class ETopic : uint8
 	Watch = 2,          // une garde payee par tous
 	Complaint = 3,      // une plainte au souverain, avec de vrais faits
 	Strangers = 4,      // accueillir, ou fermer la porte
-	// Les reparations manquent expres : la simulation ne connait aucun batiment abime, le vote n'aurait aucun effet.
+	Refuge = 5,         // phase 12A : apres une premiere attaque, ou se retrouver, et qui guette
 	Count
 };
 

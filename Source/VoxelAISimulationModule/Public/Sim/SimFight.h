@@ -23,7 +23,7 @@ struct FSimWorld;
 
 // Valeurs SAUVEGARDEES : ajouter a la fin de chaque liste.
 enum class EFightIntent : uint8 { Brawl = 0, Rob = 1, Kill = 2, Duel = 3, Arrest = 4, Count };
-enum class EFightWeapon : uint8 { Fists = 0, Stick = 1, Tool = 2, Knife = 3, Blade = 4, Bow = 5, Fire = 6, Count };   // Fire : une brulure, jamais une arme
+enum class EFightWeapon : uint8 { Fists = 0, Stick = 1, Tool = 2, Knife = 3, Blade = 4, Bow = 5, Fire = 6, Blast = 7, Rubble = 8, Count };   // Fire, Blast, Rubble : jamais une arme
 enum class EFightPart   : uint8 { Head = 0, Torso = 1, Arm = 2, Leg = 3, Count };
 enum class EWoundSeverity : uint8 { None = 0, Light = 1, Strong = 2, Grave = 3 };
 enum class EFightEnd : uint8

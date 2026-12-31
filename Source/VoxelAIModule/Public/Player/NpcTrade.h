@@ -97,7 +97,8 @@ public:
 	void Say(ANpcTradeActor& Desk, const FString& Text, FName Current, bool bSelling);
 	void Wish(ANpcTradeActor& Desk, ENpcTradeWish What, FName Good, int32 Quantity, int64 Price);
 	/** Serveur : un trou dans un batiment abime ce qui s'y trouve. */
-	void NoteHole(UNpcLandSubsystem& Land, const FVoxelBrushOp& Op);
+	/** Avec Missing : ne casse rien, dit seulement ce qui manque a chaque batiment (phase 12A). */
+	void NoteHole(UNpcLandSubsystem& Land, const FVoxelBrushOp& Op, TArray<TPair<FLocationId, int32>>* Missing = nullptr);
 	/** Serveur : ce vendeur est dessine dehors, derriere son etal. */
 	bool IsOutside(uint32 Npc) const { return Outside.Contains(Npc); }
 

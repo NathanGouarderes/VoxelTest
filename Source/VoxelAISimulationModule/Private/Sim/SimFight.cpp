@@ -14,6 +14,8 @@ namespace
 		{ TEXT("epee"),        450, 100 },   // epee, lance
 		{ TEXT("arc"),         330,  60 },   // [P] le premier echange seulement ; ensuite les poings
 		{ TEXT("feu"),            0,   0 },   // jamais dans un combat
+		{ TEXT("souffle"),        0,   0 },   // phase 12A, idem
+		{ TEXT("gravats"),        0,   0 },
 	};
 
 	enum class EFgtUse : uint64 { Hit = 1, Severity = 2, Part = 3, GoOn = 4, Stop = 5, Die = 6 };

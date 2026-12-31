@@ -1,4 +1,5 @@
 #include "TownLife/TownGather.h"
+#include "Random/SimSeed.h"
 
 #include "Settlement/FSettlementPlan.h"
 
@@ -121,9 +122,23 @@ bool TownGather::FindSite(const FSettlementPlan& Plan, const FVector2D& NearCm, 
 // =====================================================================
 //  Les objets
 // =====================================================================
+FTownGatherSpot TownGather::DangerSpot(const FSimGatherPerson& P)
+{
+	FTownGatherSpot S;
+	S.Cm = FVector2D(P.X, P.Y) * 10.0;
+	const EGatherPose Pose = (EGatherPose)P.Pose;
+	if (Pose == EGatherPose::Dig || Pose == EGatherPose::Tend)     // il fait face au tas : l'oppose de sa place dans l'anneau
+	{
+		S.Yaw = (float)(180 + 45 * (((uint32)SimSeed::Combine(P.Npc, 0xD16u)) % 8));
+	}
+	else { S.Yaw = (float)(P.Npc * 97u % 360u); }
+	return S;
+}
+
 void TownGather::Pieces(EGatherKind Kind, bool bMourn, double RadiusCm, TArray<FPiece>& Out)
 {
 	Out.Reset();
+	if (Kind == EGatherKind::Danger) { return; }                   // rien n'est installe : la terre est ouverte
 	auto Box = [&Out](double X, double Y, double Z, double SX, double SY, double SZ, uint8 Look, float Yaw = 0.f) { Out.Add({ FVector(X, Y, Z), FVector(SX, SY, SZ), Yaw, Look }); };
 	auto Banner = [&Box](double X, double Y, float Yaw)
 	{

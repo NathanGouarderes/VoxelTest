@@ -167,6 +167,7 @@ FString BuildNpcSheet(FSimWorld& World, FNpcId Id)
 	{
 		return Text + FString::Printf(TEXT("  Mort : %s\n"), *SimCalendar::FormatDate(R->State.DeathTime));
 	}
+	Text += FormatDisasterSheet(World, Id);                        // phase 12A
 
 	Text += TEXT("  Caractere (-100 a +100, naissance + vie) :");
 	for (int32 a = 0; a < (int32)EPersonalityAxis::Count; ++a) { Text += FString::Printf(TEXT(" %s %+d"), SheetAxisNames[a], PersonalityAt(World, *R, (EPersonalityAxis)a)); }

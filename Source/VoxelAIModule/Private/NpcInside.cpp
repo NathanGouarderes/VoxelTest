@@ -187,6 +187,7 @@ void UNpcInsideSubsystem::MapBuildings(UNpcLandSubsystem& Land)
 		}
 	}
 	UE_LOG(LogVoxelAI, Display, TEXT("INTERIEURS | %d lieux simules dans un batiment du plan, sur %d"), Buildings.Num(), Village.Locations.Num());
+	Land.ReadOldDamage();
 }
 
 int32 UNpcInsideSubsystem::BuildingOf(FLocationId Place) const

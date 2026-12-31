@@ -6,6 +6,8 @@
 #include "Clock/WorldClockSubsystem.h"
 #include "VoxelAIModule.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -87,7 +89,7 @@ void ANpcGatherActor::SetScenes(const TArray<FTownGatherView>& In)
 		{
 			const FTownGatherPerson& P = V.People[k];
 			FNpcGatherRep& R = S.People[k];
-			R.Npc = P.Npc; R.Look = P.Look; R.HeightCm = P.HeightCm; R.Slot = P.Slot; R.Sex = P.Sex; R.Pose = P.Pose; R.Cloth = P.Cloth; R.Badge = P.Badge;
+			R.Npc = P.Npc; R.Look = P.Look; R.HeightCm = P.HeightCm; R.Slot = P.Slot; R.Sex = P.Sex; R.Pose = P.Pose; R.Cloth = P.Cloth; R.Badge = P.Badge; R.X = P.X; R.Y = P.Y; R.FromX = P.FromX; R.FromY = P.FromY;
 		}
 	}
 	const APlayerController* PC = Cast<APlayerController>(GetOwner());
@@ -110,7 +112,7 @@ void ANpcGatherActor::Publish()
 		{
 			FTownGatherPerson& P = V.People.AddDefaulted_GetRef();
 			P.Npc = R.Npc; P.Look = R.Look; P.HeightCm = FMath::Clamp<uint16>(R.HeightCm, 50, 230); P.Sex = R.Sex;
-			P.Pose = R.Pose < (uint8)EGatherPose::Count ? R.Pose : 0; P.Cloth = R.Cloth; P.Badge = R.Badge; P.Slot = R.Slot;
+			P.Pose = R.Pose < (uint8)EGatherPose::Count ? R.Pose : 0; P.Cloth = R.Cloth; P.Badge = R.Badge; P.Slot = R.Slot; P.X = R.X; P.Y = R.Y; P.FromX = R.FromX; P.FromY = R.FromY;
 		}
 	}
 	Town->SetSimGathers(Out);
@@ -371,7 +373,12 @@ void UNpcGatherSubsystem::TickServer(UNpcLandSubsystem& Land)
 	const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld());
 	const bool bLate = Clock && Clock->IsReady() && Clock->GetSimTime() - Village.Now > NpcGatLate;
 	TArray<FSimGatherView> Views;
-	if (!bLate) { GatherView::Collect(Village, Views); }
+	if (!bLate)
+	{
+		GatherView::Collect(Village, Views);
+		FSimGatherView Danger;
+		if (GatherView::CollectDanger(Village, Danger)) { Views.Add(MoveTemp(Danger)); }   // phase 12A
+	}
 	TArray<FStage> Old = MoveTemp(Stages);
 	Stages.Reset();
 	for (const FSimGatherView& V : Views)
@@ -379,7 +386,14 @@ void UNpcGatherSubsystem::TickServer(UNpcLandSubsystem& Land)
 		const bool bMourn = NpcGatMourn(V);
 		const int32 Had = Old.IndexOfByPredicate([&](const FStage& X) { return X.Kind == V.Kind && X.Day == Today && X.Place == V.Place.Value && X.bMourn == bMourn; });
 		FStage& S = Had != INDEX_NONE ? Stages.Add_GetRef(MoveTemp(Old[Had])) : Stages.AddDefaulted_GetRef();
-		if (Had == INDEX_NONE)
+		if (V.Kind == EGatherKind::Danger)
+		{
+			S.Kind = V.Kind; S.Day = Today; S.Place = V.Place.Value;
+			S.Center = FVector2D(V.MiddleMeters) * 100.0;
+			S.RadiusCm = 20000.0;
+			S.bReady = S.bFound = true;
+		}
+		else if (Had == INDEX_NONE)
 		{
 			S.Kind = V.Kind; S.Day = Today; S.Place = V.Place.Value; S.bMourn = bMourn;
 			S.RadiusCm = TownGather::RadiusFor(V.Kind, bMourn, NpcGatExpected(Village, V));
@@ -401,6 +415,7 @@ void UNpcGatherSubsystem::TickServer(UNpcLandSubsystem& Land)
 		W.Kind = V.Kind; W.Sub = V.Sub; W.Power = V.Power; W.Contest = V.Contest; W.bMourn = bMourn; W.bVoted = V.bVoted; W.Yes = V.Yes; W.No = V.No; W.Total = V.Total; W.CenterCm = S.Center;
 		W.People.SetNum(V.People.Num());
 		for (int32 k = 0; k < V.People.Num(); ++k) { static_cast<FSimGatherPerson&>(W.People[k]) = V.People[k]; }
+		if (S.Kind == EGatherKind::Danger) { continue; }
 		GiveSlots(S.Slots, W.People);
 		if (S.Kind != EGatherKind::Feast) { PlanSpeech(Land, S, Minute, Now); }
 	}
@@ -464,7 +479,15 @@ FString UNpcGatherSubsystem::Describe() const
 	return Out;
 }
 
-bool UNpcGatherSubsystem::GoTo()
+void UNpcGatherSubsystem::WhereTheyStand(TArray<TPair<FLocationId, FIntPoint>>& Out) const
+{
+	for (const FStage& S : Stages)
+	{
+		if (S.Kind != EGatherKind::Danger && S.bReady) { Out.Emplace(FLocationId(S.Place), FIntPoint(FMath::FloorToInt32(S.Center.X / 100.0), FMath::FloorToInt32(S.Center.Y / 100.0))); }
+	}
+}
+
+bool UNpcGatherSubsystem::GoTo(bool bBody)
 {
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
@@ -476,9 +499,26 @@ bool UNpcGatherSubsystem::GoTo()
 	const double Vox = FMath::Max(1.0, (double)M->VoxelSize);
 	auto Ground = [&](const FVector2D& P) { return FVector(P, M->TerrainGenerator.ComputeHeight((float)(P.X / Vox), (float)(P.Y / Vox)) * Vox); };
 	// Du cote des arcs, un peu en hauteur, tourne vers celui qui parle.
-	const FVector To = Ground(S.Center) + FVector(0.0, 0.0, 120.0), From = Ground(S.Center + FVector2D(S.RadiusCm + 350.0, 0.0)) + FVector(0.0, 0.0, 380.0);
+	FVector To = Ground(S.Center) + FVector(0.0, 0.0, 120.0), From = Ground(S.Center + FVector2D(S.Kind == EGatherKind::Danger ? 3200.0 : S.RadiusCm + 350.0, 0.0)) + FVector(0.0, 0.0, S.Kind == EGatherKind::Danger ? 2100.0 : 380.0);
+	if (bBody && S.Kind == EGatherKind::Danger)
+	{
+		const FSimWorld* V = Land->GetVillage();
+		if (!V || V->Bodies.Num() == 0) { return false; }
+		// Le plus proche du centre : le fond du trou, sans mur entre lui et le regard.
+		const FSimBody* Best = nullptr;
+		double BestSq = 0.0;
+		for (const FSimBody& B : V->Bodies)
+		{
+			const double D = (FVector2D(B.X, B.Y) * 100.0 - S.Center).SizeSquared();
+			if (!Best || D < BestSq) { Best = &B; BestSq = D; }
+		}
+		To = Ground(FVector2D(Best->X, Best->Y) * 100.0) - FVector(0.0, 0.0, 500.0);
+		From = To + FVector(500.0, 0.0, 750.0);
+	}
 	Pawn->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
 	PC->SetControlRotation((To - From).Rotation());
+	// Au-dessus d'un danger, on regarde de haut : sans cela, le joueur retombe dans une maison.
+	if (ACharacter* C = S.Kind == EGatherKind::Danger ? Cast<ACharacter>(Pawn) : nullptr) { C->GetCharacterMovement()->StopMovementImmediately(); C->GetCharacterMovement()->SetMovementMode(MOVE_Flying); }
 	return true;
 }
 
@@ -489,7 +529,7 @@ namespace
 		{
 			UNpcGatherSubsystem* Gather = UNpcGatherSubsystem::Get(World);
 			if (!Gather) { return; }
-			if (Args.Num() > 0 && Args[0] == TEXT("aller")) { UE_LOG(LogVoxelAI, Display, TEXT("RASSEMBLEMENTS | aller : %s"), Gather->GoTo() ? TEXT("fait") : TEXT("aucune scene en ce moment")); }
+			if (Args.Num() > 0 && (Args[0] == TEXT("aller") || Args[0] == TEXT("corps"))) { UE_LOG(LogVoxelAI, Display, TEXT("RASSEMBLEMENTS | aller : %s"), Gather->GoTo(Args[0] == TEXT("corps")) ? TEXT("fait") : TEXT("aucune scene en ce moment")); }
 			UE_LOG(LogVoxelAI, Display, TEXT("%s"), *Gather->Describe());
 		}));
 

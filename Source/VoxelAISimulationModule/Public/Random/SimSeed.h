@@ -76,6 +76,7 @@ enum class ESeedDomain : uint64
 	Realm = 37,              // phase 11B : les pays, les lois, les cours
 	Society = 38,            // phase 11C : les groupes, l'assemblee, les rangs, la servitude
 	Legend = 39,             // phase 11D : l'energie, les legendes, les fetes
+	Disaster = 40,           // phase 12A : qui est touche, qui reagit, qui survit dessous
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

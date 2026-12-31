@@ -444,7 +444,7 @@ int32 KiRankOf(const FSimWorld& World, const FNpcRecord& R)
 
 const TCHAR* ExploitName(EExploit Kind)
 {
-	static const TCHAR* Names[] = { TEXT("n'a rien fait"), TEXT("a sauve des gens du feu"), TEXT("a vaincu une bande"), TEXT("a nourri des affames"), TEXT("a survecu, seul, a ce qui tue") };
+	static const TCHAR* Names[] = { TEXT("n'a rien fait"), TEXT("a sauve des gens du feu"), TEXT("a vaincu une bande"), TEXT("a nourri des affames"), TEXT("a survecu, seul, a ce qui tue"), TEXT("a sorti quelqu'un des gravats") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EExploit::Count, "un nom par exploit");
 	return Names[(int32)Kind < (int32)EExploit::Count ? (int32)Kind : 0];
 }

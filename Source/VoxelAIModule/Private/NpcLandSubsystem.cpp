@@ -3,6 +3,7 @@
 #include "NpcFieldViewActor.h"
 #include "Player/NpcTrade.h"
 #include "NpcTownRoads.h"
+#include "NpcGather.h"
 #include "Components/InstancedStaticMeshComponent.h"   // ChunckManager.h le nomme sans le declarer
 #include "ChunckManager.h"
 #include "Clock/WorldClockSubsystem.h"
@@ -416,6 +417,14 @@ void UNpcLandSubsystem::AdvanceVillage()
 	// Par tranches de 10 minutes de jeu, jusqu'au budget. Un saut de l'horloge (commande) se rattrape sur plusieurs frames.
 	const double Start = FPlatformTime::Seconds();
 	const double BudgetS = FMath::Max(0.05f, CVarNpcVillageBudgetMs.GetValueOnGameThread()) / 1000.0;
+	// Phase 12A : des centaines de gens ont eu peur au meme instant. Ils choisissent sur dix images, a l'heure du danger.
+	if (Village->PendingReactions.Num() > 0)
+	{
+		if (ReactionBatch == 0) { ReactionBatch = Village->PendingReactions.Num() > Village->Disaster.BatchAbove ? FMath::DivideAndRoundUp(Village->PendingReactions.Num(), FMath::Max(1, Village->Disaster.Batches)) : MAX_int32; }
+		++EventCount;
+		if (PumpReactions(*Village, ReactionBatch) > 0) { return; }
+	}
+	ReactionBatch = 0;
 	do
 	{
 		EventCount += AdvanceSimTo(*Village, FMath::Min(Target, Village->Now + NpcLandStepSeconds));
@@ -438,11 +447,35 @@ int32 UNpcLandSubsystem::ApplyOp(const FVoxelBrushOp& Op)
 	return ApplyCrater(*Village, FInt64Vector((int64)Op.CenterVoxel.X * VoxCm, (int64)Op.CenterVoxel.Y * VoxCm, (int64)Op.CenterVoxel.Z * VoxCm), Op.RadiusVoxels * VoxCm);
 }
 
+// Phase 12A. Le village est refait a chaque partie, les trous restent : sans ceci, on vivrait dans une maison sans toit.
+// Appele quand on sait enfin quel batiment est a qui. Une seule fois : une maison reparee ne redevient pas une ruine.
+void UNpcLandSubsystem::ReadOldDamage()
+{
+	const AChunckManager* M = Manager.Get();
+	UNpcTradeSubsystem* Trade = UNpcTradeSubsystem::Get(GetWorld());
+	if (bOldDamageRead || !Village.IsValid() || !M || !Trade) { return; }
+	bOldDamageRead = true;
+	TArray<TPair<FLocationId, int32>> Missing;                   // les trous sont dans l'ordre : la derniere mesure d'un lieu est la plus grande
+	for (const FVoxelEditEntry& Entry : M->EditJournal.Items) { Trade->NoteHole(*this, Entry.Op, &Missing); }
+	int32 Hurt = 0;
+	for (int32 k = Missing.Num() - 1; k >= 0; --k) { Hurt += NoteOldDamage(*Village, Missing[k].Key, Missing[k].Value) ? 1 : 0; }
+	if (Hurt > 0)
+	{
+		NoteVillageChanged();
+		UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d batiments deja abimes par d'anciens trous"), Hurt);
+	}
+}
+
 void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 {
 	if (!Village.IsValid()) { return; }
+	const AChunckManager* Mgr = Manager.Get();
+	const int32 Cm = Mgr ? FMath::Max(1, (int32)Mgr->VoxelSize) : 10;
+	const bool bStrike = Op.MaterialId == 0 && DisasterOn(*Village) && Op.RadiusVoxels * Cm >= Village->Disaster.MinCraterCm;
+	TArray<TPair<FLocationId, int32>> Missing;
+	if (UNpcTradeSubsystem* Trade = UNpcTradeSubsystem::Get(GetWorld())) { Trade->NoteHole(*this, Op, bStrike ? &Missing : nullptr); }   // phase 10E : ce qui etait dans ce batiment
+	if (bStrike) { StrikeVillage(Op, Cm, MoveTemp(Missing)); return; }   // phase 12A : une vraie destruction
 	const int32 Touched = ApplyOp(Op);
-	if (UNpcTradeSubsystem* Trade = UNpcTradeSubsystem::Get(GetWorld())) { Trade->NoteHole(*this, Op); }   // phase 10E : ce qui etait dans ce batiment
 	if (Touched > 0)
 	{
 		UE_LOG(LogVoxelAI, Verbose, TEXT("VILLAGE SIMULE | trou de %d voxels : %d cellules de terre touchees"), Op.RadiusVoxels, Touched);
@@ -463,7 +496,99 @@ void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
 			++EventCount;                                      // la vue des champs doit le savoir : des paysans ont quitte leur sole
 		}
 	}
+	if (Op.MaterialId == 0 && DigForBuried(Op, VoxCm)) { return; }   // phase 12A
 	if (Op.MaterialId == 0) { AccuseDigger(FIntPoint((int32)((int64)Op.CenterVoxel.X * VoxCm / 100), (int32)((int64)Op.CenterVoxel.Y * VoxCm / 100))); }
+}
+
+// Phase 12A. Retirer les voxels au-dessus de quelqu'un suffit : le joueur devient un vrai sauveteur, avec ses temoins.
+bool UNpcLandSubsystem::DigForBuried(const FVoxelBrushOp& Op, int32 VoxCm)
+{
+	if (!DisasterOn(*Village) || Village->BuriedPeople.Num() == 0) { return false; }
+	const FIntPoint Hole(FMath::FloorToInt32((double)Op.CenterVoxel.X * VoxCm / 100.0), FMath::FloorToInt32((double)Op.CenterVoxel.Y * VoxCm / 100.0));
+	FLocationId Where;
+	int32 Best = 12 * 12 + 1;
+	for (const FSimBuried& B : Village->BuriedPeople)
+	{
+		const FSimLocation* L = FindLocation(*Village, B.Building);
+		const int32 D = L ? (FIntPoint(L->PositionMeters.X, L->PositionMeters.Y) - Hole).SizeSquared() : Best;
+		if (D < Best) { Best = D; Where = B.Building; }
+	}
+	if (!Where.IsValid()) { return false; }
+	FNpcId By;
+	double Near = 1500.0;                                       // le joueur le plus proche du trou, a quinze metres au plus
+	const FVector At = FVector(Op.CenterVoxel) * (double)VoxCm;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		const double D = Pawn ? FVector::Dist(Pawn->GetActorLocation(), At) : Near;
+		if (D < Near) { Near = D; By = NpcOfPlayer(*PC); }
+	}
+	// On creuse une surface : la moitie de la boule est pleine.
+	const double R = Op.RadiusVoxels * VoxCm / 10.0;            // decimetres : des litres
+	const int32 Litres = (int32)FMath::Min(20000.0, 2.0 / 3.0 * UE_DOUBLE_PI * R * R * R);
+	const int32 Freed = ClearRubble(*Village, Where, Litres, By);
+	NoteVillageChanged();
+	if (Freed > 0) { UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d personnes sorties vivantes des gravats par le joueur %u"), Freed, By.Value); }
+	return true;
+}
+
+// Phase 12A. Un petit trou (moins d'un metre et demi) reste un petit trou : voir plus haut.
+void UNpcLandSubsystem::StrikeVillage(const FVoxelBrushOp& Op, int32 VoxCm, TArray<TPair<FLocationId, int32>>&& Missing)
+{
+	FSimAttack A = Striking ? *Striking : FSimAttack();
+	A.TimeSeconds = Village->Now;
+	A.CenterCm = FInt64Vector((int64)Op.CenterVoxel.X * VoxCm, (int64)Op.CenterVoxel.Y * VoxCm, (int64)Op.CenterVoxel.Z * VoxCm);
+	A.RadiusCm = Op.RadiusVoxels * VoxCm;
+	A.Missing = MoveTemp(Missing);
+	A.Flags |= AttackFlag::Measured;                             // NoteHole a lu la forme exacte des batiments
+	if (const UNpcGatherSubsystem* Gather = UNpcGatherSubsystem::Get(GetWorld())) { Gather->WhereTheyStand(A.Gathered); }   // la ou on les voit, pas ailleurs
+	const FIntPoint Center(FMath::FloorToInt32(A.CenterCm.X / 100.0), FMath::FloorToInt32(A.CenterCm.Y / 100.0));
+	TArray<FSimSeenPlayer> Players;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		if (!Pawn) { continue; }
+		const FVector P = Pawn->GetActorLocation() / 100.0;
+		const FNpcId Id = NpcOfPlayer(*PC);
+		if (Id.IsValid()) { Players.Add({ Id, FIntPoint(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y)) }); }
+	}
+	if (!Striking)
+	{
+		// Creuse a la main ou au poing : le plus proche du trou, s'il en est assez pres. Sinon, un mystere.
+		int64 Best = FMath::Square<int64>(Village->Talk.HolePlayerMeters + A.RadiusCm / 100);
+		for (const FSimSeenPlayer& P : Players)
+		{
+			const FIntPoint D = P.Meters - Center;
+			const int64 Sq = (int64)D.X * D.X + (int64)D.Y * D.Y;
+			if (Sq < Best) { Best = Sq; A.Author = P.Npc; }
+		}
+	}
+	TArray<FSimSeenPlayer> Before = Village->PlayersNear;
+	Village->PlayersNear = Players;                              // ou etait chacun a cette seconde : les temoins en ont besoin
+	const double Start = FPlatformTime::Seconds();
+	const FAttackResult Hit = ApplyAttack(*Village, A);
+	Village->PlayersNear = MoveTemp(Before);
+	ReactionBatch = 0;
+	NoteVillageChanged();
+	UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | destruction de %.1f m en (%d m, %d m) : %d morts, %d blesses, %d ensevelis, %d batiments touches, %d foyers sans toit, %d personnes choisissent quoi faire (%.2f ms)"),
+		A.RadiusCm / 100.0, Center.X, Center.Y, Hit.Dead, Hit.Grave + Hit.Strong + Hit.Light, Hit.Buried, Hit.Buildings, Hit.Homes, Hit.Reacting, (FPlatformTime::Seconds() - Start) * 1000.0);
+}
+
+bool UNpcLandSubsystem::Attack(const FVector& CenterCm, float RadiusM, int32 Energy, FNpcId Author, EAttackKind Kind, bool bMasked)
+{
+	AChunckManager* M = Manager.Get();
+	if (!M || !M->HasAuthority() || RadiusM <= 0.f) { return false; }
+	FSimAttack A;
+	A.Energy = FMath::Max(0, Energy);
+	A.Author = Author;
+	A.Kind = (uint8)Kind;
+	A.Flags = bMasked ? AttackFlag::Masked : 0;
+	Striking = &A;
+	M->CarveSphereAt(CenterCm, RadiusM);                          // previent HandleBrushOp avant de rendre la main
+	Striking = nullptr;
+	return true;
 }
 
 // Phase 8C. L'evenement du terrain ne dit pas QUI a creuse : chaque habitant accuse le joueur qu'il voit le plus pres du

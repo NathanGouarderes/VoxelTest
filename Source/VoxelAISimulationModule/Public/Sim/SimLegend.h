@@ -38,7 +38,7 @@ VOXELAISIMULATIONMODULE_API bool ParseMasters(const FString& Json, FLegendBook& 
 VOXELAISIMULATIONMODULE_API TSharedPtr<const FLegendBook> LoadDefaultLegends();
 
 // ---------- L'etat ----------
-enum class EExploit : uint8 { None = 0, SavedFromFire = 1, BeatBand = 2, FedTheHungry = 3, SurvivedAlone = 4, Count };   // SAUVEGARDE
+enum class EExploit : uint8 { None = 0, SavedFromFire = 1, BeatBand = 2, FedTheHungry = 3, SurvivedAlone = 4, SavedFromRubble = 5, Count };   // SAUVEGARDE
 
 struct FSimExploit                           // un exploit dont on parle encore
 {

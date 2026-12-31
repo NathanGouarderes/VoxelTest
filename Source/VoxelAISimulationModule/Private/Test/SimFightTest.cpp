@@ -275,7 +275,7 @@ bool FSimTruthLockedTest::RunTest(const FString&)
 	const FString Root = FPaths::Combine(FPaths::ProjectDir(), TEXT("Source"));
 	TArray<FString> Files;
 	IFileManager::Get().FindFilesRecursive(Files, *Root, TEXT("*.*"), true, false);
-	const TArray<FString> Allowed = { TEXT("SimCrimeTruth.cpp"), TEXT("SimTheft.cpp"), TEXT("SimPlot.cpp"), TEXT("SimFraud.cpp"), TEXT("NpcCrimeCommands.cpp") };   // l'acte et la sauvegarde ; les essais sont dans Test/
+	const TArray<FString> Allowed = { TEXT("SimCrimeTruth.cpp"), TEXT("SimTheft.cpp"), TEXT("SimPlot.cpp"), TEXT("SimFraud.cpp"), TEXT("SimDisaster.cpp"), TEXT("NpcCrimeCommands.cpp") };   // l'acte et la sauvegarde ; les essais sont dans Test/
 	int32 Seen = 0;
 	for (const FString& F : Files)
 	{

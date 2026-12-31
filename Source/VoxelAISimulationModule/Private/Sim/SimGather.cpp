@@ -142,7 +142,7 @@ void GatherView::Collect(const FSimWorld& World, TArray<FSimGatherView>& Out)
 	const int32 Today = GthToday(World), Minute = GthMinute(World);
 	const FAssemblyStats& Vote = World.AssemblyStats;
 	const bool bVoted = Vote.ShownDay == Today;
-	static_assert((int32)EGatherKind::Count == 4, "une scene par sorte de rassemblement");
+	static_assert((int32)EGatherKind::Count == 5, "une scene par sorte de rassemblement");   // le danger : CollectDanger
 	FSimGatherView Views[(int32)EGatherKind::Count];
 	const FNpcRecord* Leads[(int32)EGatherKind::Count] = {};
 	if (FaithOn(World)) { const FNpcId P = FindClergy(World); Leads[(int32)EGatherKind::Ceremony] = P.IsValid() ? World.FindNpc(P) : nullptr; }
@@ -224,15 +224,75 @@ void GatherView::Collect(const FSimWorld& World, TArray<FSimGatherView>& Out)
 	}
 }
 
+bool GatherView::CollectDanger(const FSimWorld& World, FSimGatherView& Out)
+{
+	if (!DisasterOn(World) || World.Reactions.Num() + World.BuriedPeople.Num() + World.Bodies.Num() == 0) { return false; }
+	const int32 Now = (int32)(World.Now / 60);
+	Out = FSimGatherView();
+	Out.Kind = EGatherKind::Danger;
+	Out.MiddleMeters = World.LastDanger;
+	auto Dm = [&Out](int32 Meters, int32 Middle, int32 Extra) { return (int16)FMath::Clamp((Meters - Middle) * 10 + Extra, -32000, 32000); };
+	auto Put = [&](FSimGatherPerson& P, FIntPoint To, FIntPoint From, int32 RingDm)
+	{
+		// Autour du lieu, pas les uns sur les autres : la place vient de son numero.
+		static const int32 CosK[8] = { 1000, 707, 0, -707, -1000, -707, 0, 707 };
+		const uint32 H = GthMix(P.Npc, 0xD16u);
+		const int32 k = H % 8, Reach = RingDm + (int32)(H / 8 % 14);
+		P.X = Dm(To.X, Out.MiddleMeters.X, CosK[k] * Reach / 1000);
+		P.Y = Dm(To.Y, Out.MiddleMeters.Y, CosK[(k + 6) % 8] * Reach / 1000);
+		P.FromX = Dm(From.X, Out.MiddleMeters.X, CosK[k] * Reach / 1000);
+		P.FromY = Dm(From.Y, Out.MiddleMeters.Y, CosK[(k + 6) % 8] * Reach / 1000);
+	};
+	for (const FNpcRecord& R : World.Population)
+	{
+		const FNpcActivity& A = R.State.Activity;
+		if (!IsSimulatedNpc(R) || (A.Type != ENpcActivity::React && A.Type != ENpcActivity::Flee && A.Type != ENpcActivity::Rescue)) { continue; }
+		const FSimReaction* Q = FindReaction(World, R.Identity.Id);
+		if (A.Type != ENpcActivity::Rescue && (!Q || Now - Q->Minute > 4 * 60)) { continue; }
+		++Out.Total;
+		if (Out.People.Num() >= MaxPeople) { continue; }
+		const bool bOnTheWay = World.Now < A.Arrive;
+		const EReaction Choice = Q ? (EReaction)Q->Choice : EReaction::None;
+		EGatherPose Pose = EGatherPose::Run;
+		if (A.Type == ENpcActivity::Rescue) { Pose = bOnTheWay ? EGatherPose::Run : EGatherPose::Dig; }
+		else if (Choice == EReaction::Freeze) { Pose = EGatherPose::Frozen; }
+		else if (!bOnTheWay)
+		{
+			if (A.Type == ENpcActivity::Flee || Choice == EReaction::Hide || Choice == EReaction::Flee) { continue; }   // a l'abri, dedans
+			Pose = Choice == EReaction::Help ? EGatherPose::Tend : Choice == EReaction::Beg ? EGatherPose::Beg : Choice == EReaction::Fight ? EGatherPose::Fight : EGatherPose::Call;
+		}
+		const FSimLocation* To = FindLocation(World, A.Location);
+		const FSimLocation* From = FindLocation(World, A.From);
+		if (!To) { continue; }
+		const FIntPoint ToAt(To->PositionMeters.X, To->PositionMeters.Y), FromAt = From ? FIntPoint(From->PositionMeters.X, From->PositionMeters.Y) : ToAt;
+		FSimGatherPerson P = GthBody(World, R);
+		P.Pose = (uint8)Pose;
+		Put(P, ToAt, FromAt, Pose == EGatherPose::Dig ? 45 : 65);
+		Out.People.Add(P);
+	}
+	for (const FSimBody& B : World.Bodies)
+	{
+		const FNpcRecord* R = World.FindNpc(B.Npc);
+		if (!R || Now - B.Minute > 24 * 60 || (!World.Disaster.bShowChildBodies && R->GetAgeYears(R->State.DeathTime) < 16)) { continue; }
+		++Out.Total;
+		FSimGatherPerson P = GthBody(World, *R);
+		if (R->GetAgeYears(R->State.DeathTime) < 16) { P.Cloth = P.Badge = 0; }
+		P.Pose = (uint8)(Now >= B.CoveredMinute ? EGatherPose::Covered : EGatherPose::Body);
+		Put(P, FIntPoint(B.X, B.Y), FIntPoint(B.X, B.Y), 8);
+		Out.People.Add(P);
+	}
+	return Out.People.Num() > 0;
+}
+
 const TCHAR* GatherView::PoseName(EGatherPose Pose)
 {
-	static const TCHAR* Names[] = { TEXT("ecoute"), TEXT("mene"), TEXT("prie, debout, le souffle lent"), TEXT("prie, les mains ouvertes"), TEXT("prie, la main sur la poitrine"), TEXT("leve la main"), TEXT("danse"), TEXT("mange et boit"), TEXT("concourt"), TEXT("se recueille") };
+	static const TCHAR* Names[] = { TEXT("ecoute"), TEXT("mene"), TEXT("prie, debout, le souffle lent"), TEXT("prie, les mains ouvertes"), TEXT("prie, la main sur la poitrine"), TEXT("leve la main"), TEXT("danse"), TEXT("mange et boit"), TEXT("concourt"), TEXT("se recueille"), TEXT("court"), TEXT("reste fige"), TEXT("supplie"), TEXT("se bat"), TEXT("creuse"), TEXT("soigne"), TEXT("appelle les siens"), TEXT("un corps"), TEXT("un corps sous un drap") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EGatherPose::Count, "un nom par posture");
 	return Names[(int32)Pose < (int32)EGatherPose::Count ? (int32)Pose : 0];
 }
 const TCHAR* GatherView::KindName(EGatherKind Kind)
 {
-	static const TCHAR* Names[] = { TEXT("rien"), TEXT("ceremonie"), TEXT("assemblee"), TEXT("fete") };
+	static const TCHAR* Names[] = { TEXT("rien"), TEXT("ceremonie"), TEXT("assemblee"), TEXT("fete"), TEXT("danger") };
 	return Names[(int32)Kind < (int32)EGatherKind::Count ? (int32)Kind : 0];
 }
 

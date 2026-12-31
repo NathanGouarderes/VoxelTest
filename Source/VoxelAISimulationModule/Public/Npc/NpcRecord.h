@@ -122,6 +122,9 @@ enum class ENpcActivity : uint8
 	Ceremony = 24,           // phase 11A : au lieu sacre, le jour de repos
 	Assembly = 25,           // phase 11C : sur la place, une fois par saison
 	Feast = 26,              // phase 11D : a une fete
+	React = 27,              // phase 12A : au danger. Laquelle : World.Reactions
+	Rescue = 28,             // phase 12A : il creuse dans les gravats
+	Trapped = 29,            // phase 12A : il est dessous
 	Count
 };
 
