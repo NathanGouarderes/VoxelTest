@@ -593,6 +593,7 @@ void ExecuteActivityEnd(FSimWorld& World, const FSimEvent& Event, FSimRandom& Rn
 				}
 				World.EmotionHoldNpc = PrevHold;
 				KillNpc(World, Event.Primary, EChronicleType::Famine);
+				RealmReport(World, EMail::Hunger, 1);
 				return;                                        // plus rien a choisir
 			}
 		}
@@ -977,7 +978,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateFaith(World, OutError)) { return false; }
+	if (!ValidateFaith(World, OutError) || !ValidateRealm(World, OutError)) { return false; }
 	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError) || !ValidatePlayerTrade(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.

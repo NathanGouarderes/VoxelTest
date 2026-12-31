@@ -828,6 +828,7 @@ void ExecuteVillageDay(FSimWorld& World)
 	AdventureVillageDay(World);                                // apres : les gardes sont rentres avec lui
 	PlayerTradeDay(World);                                     // phase 10E : prets, taches et ateliers des joueurs
 	SchoolVillageDay(World, Date);                             // phase 10C : l'ecole
+	RealmVillageDay(World, Date);                              // phase 11B : les cours, les lois, les voisins
 	FaithVillageDay(World, Date);                              // phase 11A : la foi, le clerge, la ceremonie du jour de repos
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs

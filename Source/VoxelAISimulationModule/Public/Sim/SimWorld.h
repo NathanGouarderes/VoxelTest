@@ -40,6 +40,7 @@
 #include "Sim/SimPlayerTrade.h"
 #include "Sim/SimPlayerShop.h"
 #include "Sim/SimFaith.h"
+#include "Sim/SimRealm.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -99,6 +100,7 @@ struct FSimWorldConfig
 	FJourneyRules      Journey;
 	FAdventureRules    Adventure;
 	FFaithRules        Faith;
+	FRealmRules        Realm;                   // phase 11B
 	FName              Country;                 // vide : celui de la carte. Les bancs et les essais en choisissent un
 	TSharedPtr<const FSchoolBook> Schools;      // phase 11A. Nul : le fichier livre
 	TArray<FTownSeed>  TownSeeds;               // phase 10D : les autres villes. Vide : aucune, et personne ne voyage
@@ -189,6 +191,7 @@ struct FSimWorld
 	FJourneyRules        JourneyRules;
 	FAdventureRules      Adventure;
 	FFaithRules          FaithRules;
+	FRealmRules          RealmRules;
 	TSharedPtr<const FSchoolBook> Schools;    // phase 11A : les ecoles ; une sauvegarde les ecrit par leur nom
 	TArray<FTownSeed>    TownSeeds;                 // configuration, jamais sauvegarde : ne sert qu'une fois
 	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
@@ -367,6 +370,7 @@ struct FSimWorld
 	TArray<FSimFaith>            Faiths;            // phase 11A : PARALLELE a Population. Sauvegarde. Vide : phase coupee
 	FSimCult                     Cult;              // phase 11A : le lieu sacre, l'ecole du village. Sauvegarde
 	TArray<FSimExplanation>      Explanations;      // phase 11A : les derniers malheurs, expliques. Sauvegarde, borne
+	FSimRealm                    Realm;             // phase 11B : les pays, leurs lois, leurs cours. Sauvegarde
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
@@ -403,6 +407,7 @@ struct FSimWorld
 	FHireStats                   HireStats;
 	FOrderStats                  OrderStats;
 	FFaithStats                  FaithStats;
+	FRealmStats                  RealmStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

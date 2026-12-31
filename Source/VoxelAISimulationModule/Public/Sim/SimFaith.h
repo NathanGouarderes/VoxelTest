@@ -68,6 +68,8 @@ namespace FaithFlag
 	constexpr uint8 Changed = 4;     // converti dans l'annee
 	constexpr uint8 Pupil = 8;       // l'eleve du clerge
 	constexpr uint8 SawProof = 16;
+	constexpr uint8 Hides = 32;      // phase 11B : il croit, et le cache a cause d'une loi
+	constexpr uint8 Stood = 64;      // phase 11B : la persecution l'a rendu plus croyant, une fois
 }
 
 struct FSimFaith                         // 4 octets, PARALLELE a Population

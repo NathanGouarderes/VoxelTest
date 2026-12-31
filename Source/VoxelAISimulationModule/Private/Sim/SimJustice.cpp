@@ -369,6 +369,14 @@ namespace
 			Kind = Severity < 500 ? ESentence::Jail : Severity < 850 ? ESentence::Banish : ESentence::Death;
 			Days = 90;
 			break;
+		case EFactType::Heresy:                                 // phase 11B : la mort seulement pour qui a deja ete condamne deux fois
+		{
+			int32 Before = 0;
+			for (const FSimCase& O : World.Cases) { Before += O.Fact == EFactType::Heresy && O.Accused == C->Accused && O.Verdict == (uint8)EVerdict::Guilty ? 1 : 0; }
+			Kind = Before >= 2 && Severity >= 900 ? ESentence::Death : Severity < 350 ? ESentence::Warning : Severity < 600 ? ESentence::Penance : Severity < 850 ? ESentence::Fine : ESentence::Banish;
+			World.RealmStats.HeresyWrong += IsHunted(World, *A) ? 0 : 1;
+			break;
+		}
 		default:
 			Kind = C->Grave || Severity >= 600 ? ESentence::Jail : ESentence::Fine;
 			Days = C->Grave ? 90 : 30;
@@ -389,6 +397,7 @@ namespace
 		AddFeeling(World, Accused, EEmotion::Shame, Kind == ESentence::Pillory ? 700 : 350, EFeelingCause::Danger, 0);
 		for (FSimGrievance& G : World.Grievances) { if ((G.Holder == C->Victim || G.Holder == C->Plaintiff) && G.Target == Accused) { G.Force = (int16)(G.Force * 6 / 10); } }   // il a obtenu quelque chose
 		JstProclaim(World, *C, Kind == ESentence::Pillory || Kind == ESentence::Death);
+		if (Kind == ESentence::Warning || Kind == ESentence::Penance) { JstRelease(World, Accused); return; }
 		if (Kind != ESentence::Restore && Kind != ESentence::Fine && SeekAsylum(World, Accused, CaseId)) { return; }   // phase 11A
 		JstExecute(World, CaseId, Days);
 	}
@@ -733,6 +742,19 @@ void AppointWatch(FSimWorld& World)
 		World.Offices.Add(O);
 	};
 	if (!FindOffice(World, EOffice::Provost).IsValid()) { Fill(EOffice::Provost, true); }
+	if (RealmOn(World) && !FindOffice(World, EOffice::Judge).IsValid())   // phase 11B : le regime designe le juge
+	{
+		const FNpcId Named = RoleHolder(World, WhoDecides(CountryOf(World).Regime, EMatter::HighJustice));
+		const FNpcRecord* N = JstLive(World, Named);
+		if (N && N->GetAgeYears(World.Now) >= 20 && N->GetAgeYears(World.Now) <= 70 && !FindHeld(World, Named) && !World.Offices.ContainsByPredicate([Named](const FSimOffice& O) { return O.Npc == Named; }))
+		{
+			FSimOffice O;
+			O.Npc = Named;
+			O.Office = (uint8)EOffice::Judge;
+			O.SinceDay = JstToday(World);
+			World.Offices.Add(O);
+		}
+	}
 	if (!FindOffice(World, EOffice::Judge).IsValid()) { Fill(EOffice::Judge, false); }
 	int32 Have = 0;
 	for (const FSimOffice& O : World.Offices) { Have += O.Office == (uint8)EOffice::Sergeant ? 1 : 0; }
@@ -793,7 +815,7 @@ uint32 OpenCase(FSimWorld& World, EFactType Fact, FNpcId Victim, FNpcId Plaintif
 	for (const FSimOffice& O : World.Offices) { JstAskLater(C, O.Npc); }
 	World.Cases.Add(MoveTemp(C));
 	++World.JusticeStats.Opened;
-	++World.JusticeStats.ByKind[Fact == EFactType::Killed ? 0 : Fact == EFactType::SetFire ? 1 : Fact == EFactType::Struck ? 2 : Fact == EFactType::Sabotaged ? 3 : 4];
+	if (Fact != EFactType::Heresy) { ++World.JusticeStats.ByKind[Fact == EFactType::Killed ? 0 : Fact == EFactType::SetFire ? 1 : Fact == EFactType::Struck ? 2 : Fact == EFactType::Sabotaged ? 3 : 4]; }
 	return World.LastCaseId;
 }
 
@@ -922,7 +944,7 @@ FString FormatCase(const FSimWorld& World, uint32 Id)
 {
 	static const TCHAR* Kinds[] = { TEXT("temoin direct"), TEXT("oui-dire"), TEXT("indice"), TEXT("conflit connu"), TEXT("alibi"), TEXT("nomme par l'accuse"), TEXT("aveu"), TEXT("se retracte"), TEXT("pot-de-vin") };
 	static const TCHAR* Verdicts[] = { TEXT("en cours"), TEXT("coupable"), TEXT("relache"), TEXT("sans preuve") };
-	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde"), TEXT("asile") };
+	static const TCHAR* Penalties[] = { TEXT("aucune"), TEXT("rendre"), TEXT("amende"), TEXT("pilori"), TEXT("cachot"), TEXT("bannissement"), TEXT("mort"), TEXT("garde"), TEXT("asile"), TEXT("avertissement"), TEXT("penitence") };
 	static_assert(UE_ARRAY_COUNT(Kinds) == (int32)EDepositionKind::Count && UE_ARRAY_COUNT(Verdicts) == (int32)EVerdict::Count && UE_ARRAY_COUNT(Penalties) == (int32)ESentence::Count, "un nom par valeur");
 	const FSimCase* C = FindCase(World, Id);
 	if (!C) { return FString::Printf(TEXT("Affaire %u : inconnue"), Id); }

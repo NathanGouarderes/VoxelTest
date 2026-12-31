@@ -62,6 +62,34 @@ namespace
 		NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeFaith(*V)); });
 	}
 
+	void NpcTradeCountry(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), Args.Num() > 0 ? *DescribeCountry(*V, FName(*Args[0])) : *DescribeRealm(*V)); });
+	}
+
+	void NpcTradeCourt(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeCourt(*V, Args.Num() > 0 ? FName(*Args[0]) : V->Country)); });
+	}
+
+	void NpcTradeLaw(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V)
+		{
+			const int32 c = Args.Num() >= 3 ? FindCountryState(*V, FName(*Args[0])) : INDEX_NONE;
+			const int32 Subject = Args.Num() >= 3 ? FCString::Atoi(*Args[1]) : -1;
+			if (c == INDEX_NONE || Subject < 0 || Subject >= (int32)ELaw::Count)
+			{
+				UE_LOG(LogNpcTradeCommand, Display, TEXT("Usage : VoxelAI.Decree <pays> <sujet 0 a %d> <valeur> [religion visee]"), (int32)ELaw::Count - 1);
+				for (int32 k = 0; k < (int32)ELaw::Count; ++k) { UE_LOG(LogNpcTradeCommand, Display, TEXT("  %d : %s"), k, LawName((ELaw)k)); }
+				return;
+			}
+			const uint32 Id = DecideLaw(*V, c, (ELaw)Subject, FCString::Atoi(*Args[2]), ELawReason::Command, 0, Args.Num() > 3 ? (uint8)FMath::Clamp(FCString::Atoi(*Args[3]), 0, 3) : 0);
+			const FSimLaw* L = V->Realm.Laws.FindByPredicate([Id](const FSimLaw& O) { return O.Id == Id; });
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), L ? *LawText(*V, *L) : TEXT("Refusee : elle ne changerait rien, ou la regle l'interdit"));
+		});
+	}
+
 	void NpcTradeTrips(const TArray<FString>&, UWorld* World)
 	{
 		NpcTradeRun(World, [](FSimWorld* V)
@@ -95,6 +123,12 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTowns));
 	FAutoConsoleCommandWithWorldAndArgs GNpcFaithCommand(TEXT("VoxelAI.Faith"), TEXT("Phase 11A : les ecoles, la foi, le clerge, le lieu sacre."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeFaith));
+	FAutoConsoleCommandWithWorldAndArgs GNpcCountryCommand(TEXT("VoxelAI.Country"), TEXT("Phase 11B : les pays, leurs lois, leurs voisins (serveur). Usage : VoxelAI.Country [nom]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeCountry));
+	FAutoConsoleCommandWithWorldAndArgs GNpcCourtCommand(TEXT("VoxelAI.Court"), TEXT("Phase 11B : une cour et son souverain (serveur). Usage : VoxelAI.Court [pays]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeCourt));
+	FAutoConsoleCommandWithWorldAndArgs GNpcDecreeCommand(TEXT("VoxelAI.Decree"), TEXT("Phase 11B : decider une loi (serveur). Usage : VoxelAI.Decree <pays> <sujet> <valeur> [religion visee]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeLaw));
 	FAutoConsoleCommandWithWorldAndArgs GNpcTripsCommand(TEXT("VoxelAI.Trips"), TEXT("Phase 10D : les voyages, les aventuriers, et ou chacun se trouve (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTrips));
 	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),

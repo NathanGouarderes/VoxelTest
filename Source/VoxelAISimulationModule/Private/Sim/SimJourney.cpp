@@ -212,7 +212,7 @@ namespace
 		for (int32 k = 0; k < FMath::Min(Bests.Num(), Rules.Destinations); ++k)
 		{
 			const FSimTown& T = World.Towns[Bests[k].Town];
-			const int64 Toll = Stake * (T.Country != World.Country ? CountryOf(World).Toll : 0) / JnyOne;
+			const int64 Toll = Stake * (T.Country != World.Country ? RealmOn(World) ? TollInto(World, T.Country) : CountryOf(World).Toll : 0) / JnyOne;
 			const int64 Gain = Bests[k].Out + Bests[k].Back - DayCost * 2 * JnyDays(World, T.RoadM) - Toll - Stake * Risk / JnyOne;
 			if (Gain > Plan.Gain) { Plan.Gain = Gain; Plan.Town = Bests[k].Town; Plan.Out = Bests[k].OutGood; Plan.Back = Bests[k].BackGood; }
 		}
@@ -390,7 +390,7 @@ namespace
 			for (const FSimStockLine& L : Cart->Stock) { if (L.GoodIndex.IsValid()) { Worth += L.Quantity * Market.BidOf(L.GoodIndex); } }
 			const TSharedPtr<const FCountryBook> Book = World.Countries.IsValid() ? World.Countries : LoadDefaultCountries();
 			const FCountryDef* Def = Book.IsValid() ? Book->List.FindByPredicate([&T](const FCountryDef& C) { return C.Id == T.Country; }) : nullptr;
-			const int64 Toll = FMath::Clamp<int64>(Worth * (Def ? Def->Toll : 0) / JnyOne, 0, FMath::Max<int64>(0, Cart->Money));
+			const int64 Toll = FMath::Clamp<int64>(Worth * (RealmOn(World) ? TollInto(World, T.Country) : Def ? Def->Toll : 0) / JnyOne, 0, FMath::Max<int64>(0, Cart->Money));
 			Cart->Money -= Toll;
 			T.Money += Toll;
 			S.Tolls += Toll;

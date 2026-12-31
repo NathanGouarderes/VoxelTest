@@ -710,6 +710,7 @@ bool FSimEmotionSaveTest::RunTest(const FString& Parameters)
 		SerializeAdventureBlock(Writer, P6);
 		SerializePlayerTradeBlock(Writer, P6);                    // la 10E
 		SerializeFaithBlock(Writer, P6);                          // la 11A
+		SerializeRealmBlock(Writer, P6);                          // la 11B
 		Bytes.SetNum(Bytes.Num() - Tail.Num());
 	}
 	bool bZeros = Bytes.Num() > 204;

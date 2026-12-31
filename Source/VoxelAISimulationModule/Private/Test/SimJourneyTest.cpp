@@ -10,6 +10,7 @@
 #include "Sim/SimMarket.h"
 #include "Sim/SimInjury.h"
 #include "Sim/SimOutlaw.h"
+#include "Sim/SimRealm.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -92,12 +93,12 @@ bool FJnTTradeTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	JnTWorld(World, 2402, 100);
-	const int64 Money = MoneyWithoutMint(World);
+	const int64 Money = MoneyOfAllWorlds(World);
 	for (int32 m = 0; m < 24; ++m)
 	{
 		AdvanceSimTo(World, World.Now + 30 * SimTime::Day);
 		if (!JnTOk(*this, World)) { return false; }
-		TestEqual(FString::Printf(TEXT("mois %d : l'argent, villes comprises"), m), MoneyWithoutMint(World), Money);
+		TestEqual(FString::Printf(TEXT("mois %d : l'argent, villes comprises"), m), MoneyOfAllWorlds(World), Money);
 	}
 	AddInfo(DescribeTowns(World));
 	AddInfo(DescribeJourneys(World));
@@ -181,7 +182,7 @@ bool FJnTAdventureTest::RunTest(const FString&)
 {
 	FSimWorld World;
 	JnTWorld(World, 2406, 100, 6, [](FSimWorldConfig& C) { C.Adventure.JoinPerMille = 0; });   // personne ne s'engage de lui-meme : l'essai choisit
-	const int64 Money = MoneyWithoutMint(World);
+	const int64 Money = MoneyOfAllWorlds(World);
 	const FJobId Labourer = World.Jobs[LabourerJob(World)].Id;
 	int32 Children = 0, Joined = 0;
 	TArray<FNpcId> All;
@@ -207,7 +208,7 @@ bool FJnTAdventureTest::RunTest(const FString&)
 	TestTrue(TEXT("des lettres confiees"), World.AdventureStats.Offered[(int32)EContract::Letter] > 0);
 	TestTrue(TEXT("et portees"), World.AdventureStats.Kept[(int32)EContract::Letter] > 0);
 	TestTrue(TEXT("contre de l'argent"), World.AdventureStats.Paid > 0);
-	TestEqual(TEXT("aucun denier cree, caisse de la guilde comprise"), MoneyWithoutMint(World), Money);
+	TestEqual(TEXT("aucun denier cree, caisse de la guilde comprise"), MoneyOfAllWorlds(World), Money);
 
 	const FJnTSite Site;
 	TestEqual(TEXT("un donjon, plus tard : sa distance"), Site.DistanceM(FIntPoint::ZeroValue), 500);
@@ -251,7 +252,7 @@ bool FJnTCampTest::RunTest(const FString&)
 		JnTWorld(World, Seed, 80, 1);                              // une seule ville : une seule route
 		for (int32 k = 0; k < 3; ++k) { JnTJob(World, TEXT("Merchant")); }
 		AdvanceSimTo(World, World.Now + 30 * SimTime::Day);
-		const int64 Money = MoneyWithoutMint(World);
+		const int64 Money = MoneyOfAllWorlds(World);
 		TArray<FNpcId> Men;
 		for (const FNpcRecord& R : World.Population)
 		{
@@ -265,7 +266,7 @@ bool FJnTCampTest::RunTest(const FString&)
 		Bands += Band;
 		AdvanceSimTo(World, World.Now + 200 * SimTime::Day);
 		if (!JnTOk(*this, World)) { return false; }
-		TestEqual(TEXT("le butin change de mains, il ne disparait pas"), MoneyWithoutMint(World), Money);
+		TestEqual(TEXT("le butin change de mains, il ne disparait pas"), MoneyOfAllWorlds(World), Money);
 		const FJourneyStats& S = World.JourneyStats;
 		All.Ambushes += S.Ambushes; All.LetPass += S.LetPass; All.Paid += S.Paid; All.Fought += S.Fought; All.Escaped += S.Escaped; All.Robbed += S.Robbed;
 		AddInfo(FString::Printf(TEXT("graine %llu : bande de %d ; %s"), Seed, Band, *S.RobStory));

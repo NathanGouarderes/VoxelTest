@@ -68,6 +68,7 @@ namespace
 		{ TEXT("porte un vrai pouvoir"),      0,  100,  950,  7300, ESimValue::Count,  false, false, false },
 		{ TEXT("a brise l'asile"),          -30,  100,  950,  7300, ESimValue::Faith,  false, false, false },
 		{ TEXT("a change de foi"),            0,  200,  600,  1095, ESimValue::Count,  false, false, false },
+		{ TEXT("prie comme la loi le defend"), 0, 700,  500,   730, ESimValue::Count,  false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

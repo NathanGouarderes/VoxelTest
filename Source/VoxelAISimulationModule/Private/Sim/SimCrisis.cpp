@@ -198,6 +198,7 @@ namespace
 		}
 		const FNpcId Leader = Who[Order[0]];
 		World.Crisis.LastRiotDay = Today;
+		RealmReport(World, EMail::Riot, 1);                        // un messager part
 		++World.Crisis.Riots;
 		World.Crisis.LastSize = Size;
 		World.Crisis.LastLeader = Leader;
@@ -350,6 +351,7 @@ int64 LordTax(FSimWorld& World, FSimLocation& From, ETaxKind Kind, int64 Value)
 	const int64 Pay = FMath::Clamp<int64>(Value * Rate / CriOne, 0, FMath::Max<int64>(0, From.Money));
 	PayMoney(From, *Hall, Pay);
 	World.CrisisStats.Taxes[(int32)Kind] += Pay;
+	RealmTaxed(World, Pay);                                        // phase 11B : la couronne en prendra sa part en janvier
 	return Pay;
 }
 

@@ -495,7 +495,7 @@ void AssignJobs(FSimWorld& World, FSimRandom& Rng)
 		Open.Reset();
 		for (int32 JobIndex = 0; JobIndex < NumJobs; ++JobIndex)
 		{
-			if (Workers[JobIndex] < Capacity[JobIndex] && PlacesIsEligible(World.Jobs[JobIndex], Age))
+			if (Workers[JobIndex] < Capacity[JobIndex] && PlacesIsEligible(World.Jobs[JobIndex], Age) && !IsTradeClosedTo(World, Record, World.Jobs[JobIndex]))
 			{
 				Open.Add(JobIndex);
 			}

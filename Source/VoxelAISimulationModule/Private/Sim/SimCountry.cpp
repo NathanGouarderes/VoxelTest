@@ -82,6 +82,14 @@ bool ParseCountries(const FString& Json, FCountryBook& Out, TArray<FString>& Out
 			if (!C.bSchoolForAll && School != TEXT("FamilyChoice")) { OutErrors.Add(FString::Printf(TEXT("Pays '%s' : School vaut WinterForAll ou FamilyChoice"), *Id)); }
 		}
 		(*Obj)->TryGetBoolField(TEXT("bAdventurerGuild"), C.bAdventurerGuild);
+		FString Regime;
+		if ((*Obj)->TryGetStringField(TEXT("Regime"), Regime))
+		{
+			static const TCHAR* Keys[(int32)ERegime::Count] = { TEXT("Kingdom"), TEXT("Council"), TEXT("Theocracy"), TEXT("Clans") };
+			int32 k = 0;
+			while (k < (int32)ERegime::Count && Regime != Keys[k]) { ++k; }
+			if (k == (int32)ERegime::Count) { OutErrors.Add(FString::Printf(TEXT("Pays '%s' : Regime vaut Kingdom, Council, Theocracy ou Clans"), *Id)); } else { C.Regime = (ERegime)k; }
+		}
 		auto Read = [&](const TCHAR* Field, int32& Value, int32 Min, int32 Max)
 		{
 			if (!(*Obj)->HasField(Field)) { return; }
@@ -129,23 +137,51 @@ TSharedPtr<const FCountryBook> LoadDefaultCountries()
 	return Cached;
 }
 
-int32 CountryOfTown(const FCountryBook& Book, uint64 WorldSeed, FIntPoint Town)
+ERole WhoDecides(ERegime Regime, EMatter Matter)
 {
-	if (Book.List.Num() <= 1) { return 0; }
+	//                                          souverain         terre et taxes      justice grave   maire            loi du village
+	static const ERole Table[(int32)ERegime::Count][(int32)EMatter::Count] = {
+		/* royaume           */ { ERole::Heir,     ERole::Lord,        ERole::Lord,    ERole::Lord,     ERole::Lord },
+		/* cite, conseil     */ { ERole::Notables, ERole::Council,     ERole::Judges,  ERole::Assembly, ERole::Assembly },
+		/* pouvoir religieux */ { ERole::Clergy,   ERole::Clergy,      ERole::Clergy,  ERole::Clergy,   ERole::Clergy },
+		/* clans             */ { ERole::Elders,   ERole::FamilyHeads, ERole::Elders,  ERole::Elders,   ERole::Assembly },
+	};
+	return Table[FMath::Clamp((int32)Regime, 0, (int32)ERegime::Count - 1)][FMath::Clamp((int32)Matter, 0, (int32)EMatter::Count - 1)];
+}
+
+const TCHAR* RegimeName(ERegime Regime)
+{
+	static const TCHAR* Names[(int32)ERegime::Count] = { TEXT("royaume"), TEXT("cite"), TEXT("pouvoir religieux"), TEXT("clans") };
+	return Names[(int32)Regime < (int32)ERegime::Count ? (int32)Regime : 0];
+}
+
+const TCHAR* RoleName(ERole Role)
+{
+	static const TCHAR* Names[(int32)ERole::Count] = { TEXT("l'heritier"), TEXT("les notables"), TEXT("le clerge"), TEXT("les anciens"), TEXT("le seigneur"), TEXT("le conseil"), TEXT("les chefs de famille"), TEXT("les juges"), TEXT("l'assemblee") };
+	return Names[(int32)Role < (int32)ERole::Count ? (int32)Role : 0];
+}
+
+int32 CountryOfTown(const FCountryBook& Book, uint64 WorldSeed, FIntPoint Town, bool bRealm)
+{
+	const int32 Num = bRealm ? Book.List.Num() : FMath::Min(2, Book.List.Num());   // les deux premieres fiches sont celles de la phase 10
+	if (Num <= 1) { return 0; }
 	// Une frontiere droite tous les BandMeters, dans une direction tiree de la graine : chaque pays est d'un seul tenant pour N bandes.
 	constexpr int64 BandMeters = 12000;
 	FSimRandom Rng(SimSeed::Combine(SimSeed::Combine(WorldSeed, (uint64)ESeedDomain::Lord), 99));
 	static const FIntPoint Ways[8] = { {1000, 0}, {924, 383}, {707, 707}, {383, 924}, {0, 1000}, {-383, 924}, {-707, 707}, {-924, 383} };
 	const FIntPoint W = Ways[Rng.RangeInt(0, 7)];
 	const int64 Shift = Rng.RangeInt(0, (int32)BandMeters - 1);
-	const int64 Along = ((int64)Town.X * W.X + (int64)Town.Y * W.Y) / 1000 + Shift + BandMeters * (Book.List.Num() / 2);
+	const int64 Along = ((int64)Town.X * W.X + (int64)Town.Y * W.Y) / 1000 + Shift + BandMeters * (Num / 2);
 	// Au-dela de la derniere bande, c'est encore le dernier pays : pas de second morceau.
-	return (int32)FMath::Clamp<int64>(FMath::FloorToInt64((double)Along / (double)BandMeters), 0, Book.List.Num() - 1);
+	const int32 Band = (int32)FMath::Clamp<int64>(FMath::FloorToInt64((double)Along / (double)BandMeters), 0, Num - 1);
+	// Sans ce decalage, un village a l'origine tomberait dans le meme pays pour toutes les graines.
+	return bRealm ? (Band + Rng.RangeInt(0, Num - 1)) % Num : Band;
 }
 
 const FCountryDef& CountryOf(const FSimWorld& World)
 {
 	static const FCountryDef None;
+	if (World.Realm.bSeeded) { return World.Realm.Here.Def; }       // phase 11B : la loi SUIVIE ici, pas celle de la capitale
 	if (!World.Countries.IsValid()) { return None; }
 	const FCountryDef* C = World.Countries->List.FindByPredicate([&World](const FCountryDef& X) { return X.Id == World.Country; });
 	return C ? *C : World.Countries->List.Num() > 0 ? World.Countries->List[0] : None;
@@ -155,7 +191,7 @@ void ApplyCountry(FSimWorld& World)
 {
 	if (!World.Domain.Barn.IsValid()) { return; }                  // 10C coupee : les regles d'avant
 	if (!World.Countries.IsValid()) { World.Countries = LoadDefaultCountries(); }
-	if (World.Country.IsNone()) { World.Country = World.Countries->List[CountryOfTown(*World.Countries, World.WorldSeed, FIntPoint(World.Town.OriginMeters.X, World.Town.OriginMeters.Y))].Id; }
+	if (World.Country.IsNone()) { World.Country = World.Countries->List[CountryOfTown(*World.Countries, World.WorldSeed, FIntPoint(World.Town.OriginMeters.X, World.Town.OriginMeters.Y), RealmRuled(World))].Id; }
 	const FCountryDef& C = CountryOf(World);
 	World.Tenure.RentPerMille = C.Rent;
 	World.Market.MarketDay = C.MarketDay;

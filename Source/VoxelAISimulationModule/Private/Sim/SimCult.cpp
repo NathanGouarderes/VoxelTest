@@ -425,7 +425,7 @@ bool SeekAsylum(FSimWorld& World, FNpcId Accused, uint32 Case)
 	const int32 Open = 500 + 3 * PersonalityAt(World, *P, EPersonalityAxis::Loyalty) + 3 * GetOpinion(World, Priest, Accused, World.Now);
 	if (CltDraw(World, 3, Accused.Value, Case) >= Run || CltDraw(World, 4, Accused.Value, Case) >= Open) { return false; }
 	++World.FaithStats.Asylum;
-	HoldNpc(World, Accused, ESentence::Asylum, World.FaithRules.AsylumDays, Case);
+	HoldNpc(World, Accused, ESentence::Asylum, AsylumDays(World), Case);
 	return true;
 }
 

@@ -119,7 +119,7 @@ void SeedTowns(FSimWorld& World, TConstArrayView<FTownSeed> Seeds)
 		T.Road = S.Road;
 		if (T.Road.Num() < 2) { T.Road = { World.VillageCenterMeters, S.Meters }; }
 		T.RoadM = FMath::Max(1, TwnLengthM(T.Road));
-		const int32 At = Book.IsValid() && Book->List.Num() > 0 ? CountryOfTown(*Book, World.WorldSeed, S.Meters) : INDEX_NONE;
+		const int32 At = Book.IsValid() && Book->List.Num() > 0 ? CountryOfTown(*Book, World.WorldSeed, S.Meters, RealmRuled(World)) : INDEX_NONE;
 		T.Country = Book.IsValid() && Book->List.IsValidIndex(At) ? Book->List[At].Id : World.Country;
 		T.Money = (int64)S.People * World.TownRules.MoneyPerHead;
 		World.InitialMoneyTotal += T.Money;                        // il existait deja ; on ne le comptait pas
@@ -262,7 +262,7 @@ int64 FSummaryTownMarket::AskOf(FGoodIndex Good) const
 
 int64 FSummaryTownMarket::BidOf(FGoodIndex Good) const
 {
-	return TownNeedPerThousand(World.Catalog->Goods[Good.Value].Id) > 0 ? TwnPrice(World, World.Towns[Town], Good.Value) * (TwnOne - World.Economy.HallMarginPerMille) / TwnOne : 0;
+	return TownNeedPerThousand(World.Catalog->Goods[Good.Value].Id) > 0 ? TwnPrice(World, World.Towns[Town], Good.Value) * (TwnOne - World.Economy.HallMarginPerMille) / TwnOne * WelcomePerMille(World, World.Towns[Town].Country) / TwnOne : 0;
 }
 
 int32 FSummaryTownMarket::SellTo(FSimLocation& Cart, FGoodIndex Good, int32 Quantity)

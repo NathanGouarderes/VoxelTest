@@ -83,7 +83,7 @@ namespace
 			}
 		}
 		if (bKill) { return bBlade ? EFightWeapon::Blade : bTool && Draw < 400 ? EFightWeapon::Tool : EFightWeapon::Knife; }   // un couteau, chaque maison en a un
-		if (Draw >= 1000 - World.Conflict.Plot.KnifePerMille * FMath::Max(0, 100 + PersonalityAt(World, R, EPersonalityAxis::Aggressiveness)) / 100) { return EFightWeapon::Knife; }   // chacun en a un ; le violent le sort plus vite
+		if (Draw >= 1000 - World.Conflict.Plot.KnifePerMille * (RealmOn(World) ? World.Realm.Here.Weapons : 50) / 50 * FMath::Max(0, 100 + PersonalityAt(World, R, EPersonalityAxis::Aggressiveness)) / 100) { return EFightWeapon::Knife; }   // chacun en a un ; le violent le sort plus vite
 		return Draw < 700 ? EFightWeapon::Fists : Draw < 950 || !bTool ? EFightWeapon::Stick : EFightWeapon::Tool;
 	}
 

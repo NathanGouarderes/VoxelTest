@@ -412,7 +412,15 @@ bool PlayerTakesTask(FSimWorld& World, FNpcId Player, FLocationId Employer)
 	{
 		if (!W.Good.IsValid() || World.Catalog->Good(W.Good).WeightG <= 0 || (Best && W.Urgency <= Best->Urgency)) { continue; }
 		const FMarketFind F = MarketFind(World, Employer, W.Good, false);
-		if (F.Offer > 0 && F.Place != Employer && L->Money >= F.Ask) { Best = &W; From = F.Place; }
+		if (F.Offer <= 0 || F.Place == Employer) { continue; }
+		// Il ne fait pas porter ce qu'il refuserait d'acheter : le premier prix demande, il le paierait ; et l'autre veut bien lui vendre.
+		const int64 First = FMath::DivideAndRoundUp<int64>((int64)F.Ask * World.Market.AskPerMille, PtrOne);
+		if (BuyerLimit(World, W.Good, W.Urgency) < First || L->Money < 2 * First) { continue; }
+		const FSimLocation* Shop = FindLocation(World, F.Place);
+		const FNpcRecord* Seller = Shop ? PtrKeeper(World, *Shop) : nullptr;
+		if (Seller && GetOpinion(World, Seller->Identity.Id, Keeper->Identity.Id, World.Now) <= World.Market.RefuseOpinion) { continue; }
+		Best = &W;
+		From = F.Place;
 	}
 	if (!Best) { return false; }
 	FSimPlayerTask T;

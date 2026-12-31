@@ -46,6 +46,7 @@ namespace
 		SimWorldTowns = 20,                                   // + les autres villes, les voyages
 		SimWorldPlayerTrade = 21,                             // + marchandages, taches, prets et ateliers des joueurs
 		SimWorldFaith = 22,                                   // + la foi de chacun, le lieu sacre
+		SimWorldRealm = 23,                                   // + les pays, les lois, les cours
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -411,6 +412,7 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.JourneyRules = Config.Journey;
 	World.Adventure = Config.Adventure;
 	World.FaithRules = Config.Faith;
+	World.RealmRules = Config.Realm;
 	if (!Config.Country.IsNone()) { World.Country = Config.Country; }
 	World.Schools = Config.Schools;
 	World.TownSeeds = Config.TownSeeds;
@@ -654,6 +656,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::CorpseFound:     ExecuteCorpseFound(World, Event.Primary, Event.Secondary); break;
 		case ESimEventType::TripStep:        ExecuteJourneyStep(World, Event.Primary, Event.Seq); break;
 		case ESimEventType::Ceremony:        ExecuteCeremony(World);                    break;
+		case ESimEventType::LawArrives:      ExecuteLawArrives(World);                  break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
@@ -1052,6 +1055,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 22 : la phase 11A. Plus ancien : chacun recevra sa foi la nuit prochaine, celle qu'il avait deja. ---
 	if (Version >= SimWorldFaith) { SerializeFaithBlock(Ar, World); }
 	else if (Ar.IsLoading()) { World.Faiths.Empty(); World.Cult = FSimCult(); World.Explanations.Empty(); }
+
+	// --- Version 23 : la phase 11B. Plus ancien : les pays naissent la nuit prochaine, avec leur fiche. ---
+	if (Version >= SimWorldRealm) { SerializeRealmBlock(Ar, World); }
+	else if (Ar.IsLoading()) { World.Realm = FSimRealm(); }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

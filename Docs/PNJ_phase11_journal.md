@@ -1,15 +1,15 @@
 # Phase 11 — journal
 
-État : **11A faite ; 11B à 11E à faire**.
+État : **11A et 11B faites ; 11C à 11E à faire**.
 
 ## 11A : croire
 
 **Fait** : trois religions et leurs écoles, foi de chacun, sept explications d'un malheur, conversions, foi cachée, clergé et succession, cérémonies, dîme et dons, asile, aide aux pauvres, noms des pouvoirs dans un seul fichier.
 Sauvegarde version 22. Commande `VoxelAI.Faith`. Options du banc : `-nofaith`, `-country=Valbrune`.
 
-**Vérifié** : 208 essais réussis sur 213 au premier passage. Les 5 échecs sont corrigés et ces essais, relancés seuls, passent. La suite entière n'a pas été rejouée sur la version finale
-- **sans la foi** : neuf villages de vingt ans identiques à la phase 10, 70 colonnes sur 70. Cette mesure date d'avant les dernières corrections ; elle est à refaire sur la version finale ;
-- **soixante ans à Valbrune, vingt villages, avec la dîme** : premier passage : population dans la fourchette (20 sur 20), mais 5 morts de faim dans un village. L'aide du lieu sacré a été corrigée ; le second passage n'est pas fini ;
+**Vérifié** : 208 essais réussis sur 213 au premier passage. Les 5 échecs sont corrigés et ces essais, relancés seuls, passent. La suite entière a été rejouée avec la 11B : aucun échec ne venait de la 11A
+- **sans la foi** : neuf villages de vingt ans identiques à la phase 10, 70 colonnes sur 70. Mesuré sur la version finale ;
+- **soixante ans à Valbrune, vingt villages, avec la dîme** : population dans la fourchette (20 sur 20, de 1,36 à 1,72 fois le départ), aucun mort de faim. Un défaut reste : jusqu'à 32 mois sans meunier dans un village, 12 dans deux autres. La 11C doit le corriger ;
 - **temps de calcul** : pas encore mesuré
 
 **Essais modifiés, et pourquoi**
@@ -22,4 +22,21 @@ Sauvegarde version 22. Commande `VoxelAI.Faith`. Options du banc : `-nofaith`, `
 **Écarts avec le document**
 - le joueur n'a pas encore de religion à lui dans une fenêtre du jeu ;
 - les cérémonies n'ont pas encore d'images : c'est la 11E.
+
+## 11B : le pays
+
+**Fait** : quatre pays, quatre régimes dans un seul tableau, une cour par pays (30 à 60 personnes simulées comme un petit village), lois et messagers, seigneur qui annonce, cache ou refuse, voisins et péages, impôt qui remonte à la couronne, persécution religieuse, fuite et asile.
+Sauvegarde version 23. Commandes `VoxelAI.Country`, `VoxelAI.Court`, `VoxelAI.Decree`. Options du banc : `-norealm`, `-nocourt`, `-nohunt`, `-courtthreads=N`.
+
+**Vérifié** : 222 essais, 218 réussis au premier passage. Les 4 échecs sont corrigés, et ces essais, relancés, passent. Trois comptaient l'argent sans la cour ; le quatrième a trouvé un défaut de la 10E (un transport de foin confié au joueur, puis refusé)
+- **sans les pays** : neuf villages de vingt ans identiques à la 11A, 71 colonnes sur 71 ;
+- **avec les pays** : neuf villages sur neuf au bout, aucun mort de faim au village ni dans les cours ;
+- **temps de calcul** : pas encore mesuré.
+
+**Écarts avec le document**
+- la commande des lois s'appelle `VoxelAI.Decree` : `VoxelAI.Law` était prise depuis la phase 9 ;
+- les autres villes d'un pays restent des résumés : seule la cour est simulée personne par personne ;
+- les scènes de la cour ne sont pas montrées dans le jeu.
+
+**À déclarer.** Une boutique demande de déclarer les scènes de persécution et de servitude. Cela peut relever l'âge conseillé.
 

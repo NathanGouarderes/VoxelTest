@@ -1,6 +1,10 @@
 [
-	{ "Id": "Valbrune", "Name": "Valbrune", "Money": "deniers", "School": "FamilyChoice", "bAdventurerGuild": false,
+	{ "Id": "Valbrune", "Name": "Valbrune", "Regime": "Kingdom", "Money": "deniers", "School": "FamilyChoice", "bAdventurerGuild": false,
 		"Rent": 83, "MarketTax": 20, "Mill": 50, "Oven": 40, "HomeTax": 30, "Tithe": 50, "UsuryTolerance": 0, "Learning": 45, "Tolerance": 45, "Law": 55, "Toll": 10, "Measure": 1000, "MarketDay": 2, "RestDay": 6 },
-	{ "Id": "Hautelande", "Name": "Hautelande", "Money": "sols", "School": "WinterForAll", "bAdventurerGuild": true,
-		"Rent": 70, "MarketTax": 30, "Mill": 40, "Oven": 30, "HomeTax": 45, "Tithe": 0, "UsuryTolerance": 40, "Learning": 70, "Tolerance": 70, "Law": 65, "Toll": 25, "Measure": 1100, "MarketDay": 3, "RestDay": 0 }
+	{ "Id": "Hautelande", "Name": "Hautelande", "Regime": "Council", "Money": "sols", "School": "WinterForAll", "bAdventurerGuild": true,
+		"Rent": 70, "MarketTax": 30, "Mill": 40, "Oven": 30, "HomeTax": 45, "Tithe": 0, "UsuryTolerance": 40, "Learning": 70, "Tolerance": 70, "Law": 65, "Toll": 25, "Measure": 1100, "MarketDay": 3, "RestDay": 0 },
+	{ "Id": "Clairmont", "Name": "Clairmont", "Regime": "Theocracy", "Money": "deniers", "School": "WinterForAll", "bAdventurerGuild": false,
+		"Rent": 70, "MarketTax": 15, "Mill": 40, "Oven": 40, "HomeTax": 25, "Tithe": 60, "UsuryTolerance": 0, "Learning": 55, "Tolerance": 30, "Law": 60, "Toll": 15, "Measure": 1000, "MarketDay": 4, "RestDay": 6 },
+	{ "Id": "Rochenoire", "Name": "Rochenoire", "Regime": "Clans", "Money": "deniers", "School": "FamilyChoice", "bAdventurerGuild": false,
+		"Rent": 90, "MarketTax": 10, "Mill": 30, "Oven": 20, "HomeTax": 40, "Tithe": 20, "UsuryTolerance": 60, "Learning": 20, "Tolerance": 25, "Law": 25, "Toll": 40, "Measure": 900, "MarketDay": 1, "RestDay": 5 }
 ]

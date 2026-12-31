@@ -294,6 +294,12 @@ namespace
 				{ TEXT("{S} aurait changé de foi, à ce qu'il paraît."), TEXT("They say {S} changed faith.") },
 				{ TEXT("J'ai changé de foi. J'ai mes raisons."), TEXT("I changed faith. I have my reasons.") },
 				{ TEXT("On raconte que tu as changé de foi."), TEXT("They say you changed faith.") } });
+			Add(EFactType::Heresy, {
+				{ TEXT("{S} prie comme la loi le défend, je l'ai vu de mes yeux."), TEXT("{S} prays in a way the law forbids, I saw it myself.") },
+				{ TEXT("{S} prie comme la loi le défend, on me l'a dit."), TEXT("{S} prays in a way the law forbids, or so I was told.") },
+				{ TEXT("{S} prierait comme la loi le défend, à ce qu'il paraît."), TEXT("They say {S} prays in a way the law forbids.") },
+				{ TEXT("Je prie comme priait ma mère. Où est le mal ?"), TEXT("I pray the way my mother prayed. Where is the harm?") },
+				{ TEXT("On raconte que tu pries comme la loi le défend."), TEXT("They say you pray in a way the law forbids.") } });
 			Add(EFactType::SeeksWork, {
 				{ TEXT("{S} cherche du travail, je l'ai vu de mes yeux."), TEXT("{S} is looking for work, I saw it myself.") },
 				{ TEXT("{S} cherche du travail, on me l'a dit."), TEXT("{S} is looking for work, or so I was told.") },

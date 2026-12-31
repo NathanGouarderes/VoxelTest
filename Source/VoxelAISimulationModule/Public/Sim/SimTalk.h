@@ -66,6 +66,7 @@ enum class EFactType : uint8
 	SawSign = 45,             // Object : 0. Subject : un porteur
 	BrokeAsylum = 46,         // Object : celui que l'asile protegeait. Subject : le juge
 	ChangedFaith = 47,        // Object : 0
+	Heresy = 48,              // phase 11B. Object : celui qui s'en plaint
 	Count
 };
 

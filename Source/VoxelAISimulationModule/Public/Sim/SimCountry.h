@@ -12,8 +12,30 @@ struct FSimDate;
 //  Le pays (phase 10C) : une fiche de regles, lue dans Content/SimCatalog/Countries.json.
 //  Une ville sauvegarde le NOM de son pays, jamais son rang : on peut ajouter ou deplacer une fiche.
 // =====================================================================
+/** Qui gouverne. Aucun autre fichier ne doit ecrire « si royaume » : on demande WhoDecides. */
+enum class ERegime : uint8 { Kingdom = 0, Council = 1, Theocracy = 2, Clans = 3, Count };
+enum class EMatter : uint8 { Sovereign = 0, LandAndTax = 1, HighJustice = 2, Mayor = 3, LocalLaw = 4, Count };
+enum class ERole : uint8
+{
+	Heir = 0,                            // l'heritier du precedent
+	Notables = 1,                        // leur vote, tous les six ans
+	Clergy = 2,
+	Elders = 3,                          // les anciens ; un defi est possible
+	Lord = 4,
+	Council = 5,
+	FamilyHeads = 6,
+	Judges = 7,                          // nommes par le conseil
+	Assembly = 8,                        // le village reuni
+	Count
+};
+/** Le tableau des quatre regimes (document, section 11.1). Des donnees, pas du code. */
+VOXELAISIMULATIONMODULE_API ERole WhoDecides(ERegime Regime, EMatter Matter);
+VOXELAISIMULATIONMODULE_API const TCHAR* RegimeName(ERegime Regime);
+VOXELAISIMULATIONMODULE_API const TCHAR* RoleName(ERole Role);
+
 struct FCountryDef
 {
+	ERegime Regime = ERegime::Kingdom;
 	FName   Id;
 	FString Name = TEXT("Pays");
 	FString Money = TEXT("deniers");
@@ -41,8 +63,9 @@ struct FCountryBook { TArray<FCountryDef> List; };
 VOXELAISIMULATIONMODULE_API bool ParseCountries(const FString& Json, FCountryBook& Out, TArray<FString>& OutErrors);
 /** Le fichier livre. Lu une fois. S'il manque : une seule fiche, les regles d'avant. */
 VOXELAISIMULATIONMODULE_API TSharedPtr<const FCountryBook> LoadDefaultCountries();
-/** Des zones d'un seul tenant : des bandes, dont la graine choisit la direction. */
-VOXELAISIMULATIONMODULE_API int32 CountryOfTown(const FCountryBook& Book, uint64 WorldSeed, FIntPoint TownMeters);
+/** Des zones d'un seul tenant : des bandes, dont la graine choisit la direction et l'ordre.
+ *  bRealm faux : la carte d'avant la phase 11B, deux pays, et l'origine toujours dans le second. */
+VOXELAISIMULATIONMODULE_API int32 CountryOfTown(const FCountryBook& Book, uint64 WorldSeed, FIntPoint TownMeters, bool bRealm = true);
 
 // =====================================================================
 //  La monnaie. Elle se cree (metal frappe) et se perd (bijoux, accidents). Le reste circule.
