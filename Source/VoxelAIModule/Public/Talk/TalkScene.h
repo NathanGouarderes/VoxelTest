@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Sim/SimHeard.h"
 #include "TalkScene.generated.h"
 
 struct FSimWorld;
 struct FSimScene;
+struct FSimFact;
 
 // =====================================================================
 //  PNJ, phase 8D : ce qu'un joueur peut entendre d'une conversation.
@@ -66,6 +68,7 @@ struct FTalkFact
 	UPROPERTY() uint8 Speaker = 0;
 	UPROPERTY() uint8 Degree = 0;        // 0 : je l'ai vu ; 1 : on m'a dit ; 2 : il parait
 	UPROPERTY() uint8 Disease = 0;       // Sick, BroughtSickness : position dans la table des maladies
+	static constexpr uint16 NoDate = MAX_uint16;             // on ne dit pas quand : la page garde le jour ou on l'a ENTENDU, pas celui du fait
 	UPROPERTY() uint16 DaysAgo = 0;
 	UPROPERTY() bool bDenied = false;
 	UPROPERTY() FTalkName Subject;
@@ -97,6 +100,12 @@ struct FTalkScene
 	UPROPERTY() TArray<FTalkFact> Facts;
 	UPROPERTY() TArray<FTalkLine> Lines; // 2 a 6
 
+	// Phase 11E : un discours. Un seul parle, Who[0]. Une cle de texte par replique ; vide : cette replique est un fait.
+	UPROPERTY() TArray<FString> Speech;
+	UPROPERTY() FString School;          // celle qu'il montre ; vide : aucune
+	UPROPERTY() uint16 Audience = 0;
+	bool IsSpeech() const { return Speech.Num() > 0; }
+
 	/** Vaut la peine d'etre ecrite a l'avance : mort, mariage, liaison, dispute, maladie, acte d'un joueur. */
 	bool IsImportant() const;
 };
@@ -109,6 +118,9 @@ namespace TalkScene
 
 	/** La simulation -> une scene. Faux si un des deux n'existe plus. PlayerName : le nom d'un joueur, d'apres son dossier. */
 	VOXELAIMODULE_API bool Build(const FSimWorld& World, const FSimScene& Source, TFunctionRef<FString(uint32)> PlayerName, FTalkScene& Out);
+	/** Phase 11E. Said : le fait raconte par le sermon, ou nul. Lines : ce que la page du joueur gardera, une entree par replique. */
+	VOXELAIMODULE_API bool BuildSpeech(const FSimWorld& World, FNpcId Who, const FSimFact* Said, const TArray<FSimHeard>& Lines, int32 Audience, TFunctionRef<FString(uint32)> PlayerName, uint32 Serial, FTalkScene& Out);
+	VOXELAIMODULE_API bool NameOf(const FSimWorld& World, uint32 Id, TFunctionRef<FString(uint32)> PlayerName, FTalkName& Out);
 	/** Les repliques, dans l'ordre, a partir des faits. */
 	VOXELAIMODULE_API void PlanLines(FTalkScene& Scene, bool bLand);
 }

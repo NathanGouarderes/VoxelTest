@@ -34,6 +34,7 @@ struct FTownRoomView
 	int32 BuildingId = 0;
 	uint8 Kind = 0;
 	uint8 Type = 0;                     // EBuildingType : quels meubles
+	uint8 Decor = 0;                    // EPowerSource : le decor du lieu sacre (phase 11E). 0 : aucun
 	TArray<FSimInsideView> People;
 };
 

@@ -44,6 +44,7 @@
 #include "Sim/SimSociety.h"
 #include "Sim/SimLegend.h"
 #include "Sim/SimFeast.h"
+#include "Sim/SimHeard.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -394,6 +395,7 @@ struct FSimWorld
 	int32                        RankYear = 0;
 	FSimLegends                  Legends;           // phase 11D : l'energie, les prieres, les branches. Sauvegarde
 	FSimFeasts                   Feasts;            // phase 11D. Sauvegarde
+	TArray<FSimHeard>            Heard;             // phase 11E : la page de chaque joueur. Sauvegarde ; aucune regle ne la lit
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui

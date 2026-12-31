@@ -18,7 +18,7 @@ namespace
 	}
 
 	// Tirage 0..1 de l'etape N d'un habitant (N peut etre negatif : avant le jour 0).
-	float Roll(uint32 Seed, int64 N, uint32 K)
+	float IdleRoll(uint32 Seed, int64 N, uint32 K)
 	{
 		return ToFloat01(Hash3(Seed, (uint32)(N & 0xffffffff), K));
 	}
@@ -192,7 +192,7 @@ FTownIdlePose TownIdle::Evaluate(const FTownIdleSpots& S, double RealSeconds)
 		const double U = T / S.PeriodS;
 		const int64 N = (int64)FMath::FloorToDouble(U);
 		const double In = (U - (double)N) * S.PeriodS;
-		auto PointOf = [&S](int64 K) { return S.Points[FMath::Min((int32)(Roll(S.Seed, K, 20u) * S.Points.Num()), S.Points.Num() - 1)]; };
+		auto PointOf = [&S](int64 K) { return S.Points[FMath::Min((int32)(IdleRoll(S.Seed, K, 20u) * S.Points.Num()), S.Points.Num() - 1)]; };
 		const FVector2D A = PointOf(N - 1);
 		const FVector2D B = PointOf(N);
 		const double WalkS = FVector2D::Distance(A, B) / S.SpeedCmS;
@@ -205,7 +205,7 @@ FTownIdlePose TownIdle::Evaluate(const FTownIdleSpots& S, double RealSeconds)
 		else
 		{
 			Out.Cm = B;
-			Out.Yaw = S.bFaceCenter ? YawOf(S.Center - B) : Roll(S.Seed, N, 21u) * 360.f - 180.f;
+			Out.Yaw = S.bFaceCenter ? YawOf(S.Center - B) : IdleRoll(S.Seed, N, 21u) * 360.f - 180.f;
 		}
 		break;
 	}
@@ -254,13 +254,13 @@ FTownIdlePose TownIdle::Evaluate(const FTownIdleSpots& S, double RealSeconds)
 	{
 		// Face au milieu du cercle ; son regard passe d'un voisin a l'autre.
 		const int64 N = (int64)FMath::FloorToDouble(T / S.PeriodS);
-		Out.Yaw = YawOf(S.Center - Out.Cm) + (Roll(S.Seed, N, 22u) - 0.5f) * 80.f;
+		Out.Yaw = YawOf(S.Center - Out.Cm) + (IdleRoll(S.Seed, N, 22u) - 0.5f) * 80.f;
 		break;
 	}
 	default:
 	{
 		const int64 N = (int64)FMath::FloorToDouble(T / S.PeriodS);
-		Out.Yaw = ToFloat01(Hash3(S.Seed, 2u, 0u)) * 360.f - 180.f + (Roll(S.Seed, N, 23u) - 0.5f) * 100.f;
+		Out.Yaw = ToFloat01(Hash3(S.Seed, 2u, 0u)) * 360.f - 180.f + (IdleRoll(S.Seed, N, 23u) - 0.5f) * 100.f;
 		break;
 	}
 	}

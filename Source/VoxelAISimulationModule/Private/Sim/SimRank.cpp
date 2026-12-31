@@ -183,6 +183,32 @@ const TCHAR* RankName(const FSimWorld& World, ERank Rank)
 	}
 }
 
+FString FormatRankSheet(const FSimWorld& World, FNpcId Id)
+{
+	const FNpcRecord* R = World.FindNpc(Id);
+	if (!R || !SocietyOn(World)) { return FString(); }
+	const FRankRules& X = World.Society.Rank;
+	const ERank Rank = RankOf(World, *R);
+	const FSimRank* L = RnkFind(World, Id);
+	FString Text = FString::Printf(TEXT("Rang : %s"), RankName(World, Rank));
+	if (R->GetAgeYears(World.Now) < 16) { Text += TEXT(", celui de ses parents"); }
+	else if (Rank == ERank::Common)
+	{
+		const ERankPath Path = RnkMeans(World, *R);
+		const FSimLocation* Home = FindLocation(World, R->State.Home);
+		if (Path == ERankPath::None && Home) { Text += FString::Printf(TEXT(" ; pour monter, il lui faut une charge, un groupe a mener, ou une bourse de %lld deniers (sa maison en a %lld)"), (long long)(X.RichTimes * RnkPurse(World, *Home)), (long long)Home->Money); }
+		else { Text += FString::Printf(TEXT(" ; il en a les moyens depuis %d ans sur %d. Il faut aussi une place libre, et l'accord de qui decide"), L ? (int32)L->Good : 0, X.RiseYears); }
+	}
+	else if (Rank == ERank::Notable && RnkBad(World, *R, true) != EFallCause::None) { Text += TEXT(" ; il est en train de le perdre"); }
+	Text += TEXT("\n");
+	for (const FSimMember& M : MembershipsOf(World, Id))
+	{
+		const FSimGroup* G = FindGroup(World, M.Group);
+		if (G) { Text += FString::Printf(TEXT("  Groupe %u : %s, %d membres ; loyaute %d%s\n"), G->Id, GroupKindName((EGroupKind)G->Kind), (int32)G->Members, (int32)M.Loyalty, G->Head == Id ? TEXT(" ; il le mene") : TEXT("")); }
+	}
+	return Text;
+}
+
 FString DescribeRanks(const FSimWorld& World)
 {
 	const FRankStats& S = World.RankStats;

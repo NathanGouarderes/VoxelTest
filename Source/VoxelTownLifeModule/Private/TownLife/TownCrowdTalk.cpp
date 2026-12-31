@@ -74,6 +74,7 @@ bool ATownCrowdActor::GetTalkerHead(uint32 Npc, FVector& OutCm) const
 {
 	const FVector* Head = TalkFeet.Find(Npc);
 	if (!Head) { Head = InsideHeads.Find(Npc); }
+	if (!Head) { Head = GatherLeads.Find(Npc); }
 	if (Head) { OutCm = *Head; }
 	return Head != nullptr;
 }

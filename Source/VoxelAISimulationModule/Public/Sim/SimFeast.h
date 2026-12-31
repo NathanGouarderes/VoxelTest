@@ -65,6 +65,8 @@ VOXELAISIMULATIONMODULE_API void ExecuteFeast(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void FeastVillageDay(FSimWorld& World, const FSimDate& Date);
 /** Le vainqueur parmi ceux-ci. Les combats regles passent par IFightResolver : personne n'y est blesse. */
 VOXELAISIMULATIONMODULE_API FNpcId HoldContest(const FSimWorld& World, EContest Kind, TConstArrayView<FNpcId> Who);
+/** Ceux qui se mesureront ce soir, du plus hardi au moins hardi, et a quoi. None : pas de concours. Lecture seule. */
+VOXELAISIMULATIONMODULE_API void FeastContenders(const FSimWorld& World, EContest& OutKind, TArray<FNpcId>& Out);
 VOXELAISIMULATIONMODULE_API void SerializeFeasts(FArchive& Ar, FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool ValidateFeasts(const FSimWorld& World, FString& OutError);
 VOXELAISIMULATIONMODULE_API FString DescribeFeasts(const FSimWorld& World);

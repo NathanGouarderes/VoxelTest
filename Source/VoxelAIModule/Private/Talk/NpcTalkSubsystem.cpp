@@ -218,6 +218,21 @@ bool UNpcTalkSubsystem::IsWallBetween(const FVector& A, const FVector& B, const 
 	return GetWorld()->LineTraceTestByObjectType(A, B, Objects, Params);
 }
 
+bool UNpcTalkSubsystem::ListenerOf(const APlayerController& PC, ETalkLanguage& OutLanguage, FNpcId& OutNpc) const
+{
+	const FListener* L = Listeners.FindByPredicate([&PC](const FListener& X) { return X.PC == &PC; });
+	if (!L) { return false; }
+	OutNpc = L->Npc;
+	OutLanguage = L->Ear.IsValid() ? L->Ear->Language : LocalLanguage();
+	return true;
+}
+
+void UNpcTalkSubsystem::WriteSpeech(const FTalkScene& Scene, ETalkLanguage Language, TFunction<void(const TArray<FString>& Lines, const FString& Why)> OnLines)
+{
+	EnsureModel();
+	if (Writer->IsReady()) { Writer->RequestLines(Scene, Language, MoveTemp(OnLines)); }
+}
+
 void UNpcTalkSubsystem::TickServer(UNpcLandSubsystem& Land, double GameSeconds, double Scale)
 {
 	const double NowReal = FPlatformTime::Seconds();
@@ -477,7 +492,7 @@ void UNpcTalkSubsystem::AskModel(FLive& Talk, const FVector2D& Spot)
 void UNpcTalkSubsystem::SpeakLine(UNpcLandSubsystem& Land, FLive& Talk, int32 Line, double GameSeconds, double Scale)
 {
 	using TalkHearing::EVoice;
-	const FSimWorld& Village = *Land.GetVillage();
+	FSimWorld& Village = *Land.GetVillage();
 	const FTalkLine& L = Talk.Scene.Lines[Line];
 	const FVector2D Spot[2] = { Talk.View.Who[0].In.Last(), Talk.View.Who[1].In.Last() };
 	if (Talk.Line != Line)
@@ -543,6 +558,15 @@ void UNpcTalkSubsystem::SpeakLine(UNpcLandSubsystem& Land, FLive& Talk, int32 Li
 		}
 		++Sent;
 		++Ear->LinesSent;
+		// Phase 11E : ce qu'il entend dire de la foi entre dans sa page, vrai ou faux. Rien s'ils ont change de sujet devant lui.
+		if (Voice != EVoice::Changed && P.Npc.IsValid() && L.Topic == ETalkTopic::Fact && Talk.Scene.Facts.IsValidIndex(L.Fact) && Heard::IsAboutFaith(Talk.Scene.Facts[L.Fact].Type))
+		{
+			const FTalkFact& Told = Talk.Scene.Facts[L.Fact];
+			FSimHeard H;
+			H.Player = P.Npc; H.Who = FNpcId(Talk.View.Who[L.Who].Npc); H.About = FNpcId(Told.Subject.Id);
+			H.Kind = (uint8)EHeard::Fact; H.Subject = Told.Type; H.Degree = Told.Degree; H.Side = Told.bDenied ? -1 : 1;
+			Heard::Keep(Village, H);
+		}
 		Ear->ClientHear(Talk.Scene.Serial, (uint8)Line, Talk.View.Who[L.Who].Npc, TalkText::FirstName(Talk.Scene.Who[L.Who].Name), Text, (float)Left, Voice == EVoice::Low, Voice == EVoice::Changed);
 	}
 }

@@ -40,6 +40,16 @@ enum class ETownGesture : uint8
 	Nurse,       // penche sur un malade
 	Slump,       // assis, abattu
 	Pilloried,   // debout, les mains a hauteur du cou, tete basse
+	// Phase 11E, dans un rassemblement :
+	Preach,      // parle a une foule : un bras se leve, l'autre s'ouvre
+	PrayKi,      // le ki : bien campe, les mains devant le ventre, un souffle lent
+	PrayMana,    // le mana : les mains ouvertes devant soi, comme un livre
+	PrayFruit,   // les fruits : la main sur la poitrine, le regard au loin
+	HandUp,      // il vote oui
+	Dance,
+	Spar,        // un concours a mains nues : garde haute, coups retenus
+	Mourn,       // les mains jointes, la tete basse
+	Count
 };
 
 enum class ETownProp : uint8 { None, Hoe, Spear, Mug, SeedBag, Sickle, Sheaf };

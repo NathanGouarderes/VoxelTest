@@ -27,6 +27,8 @@
 // =====================================================================
 static TAutoConsoleVariable<int32> CVarNpcVillage(TEXT("VoxelAI.VillageSite"), -1,
 	TEXT("Site dont les habitants sont simules un par un (a regler avant la partie). -1 : le premier village. -2 : aucun."));
+static TAutoConsoleVariable<FString> CVarNpcVillageSchool(TEXT("VoxelAI.VillageSchool"), TEXT(""),
+	TEXT("Impose l'ecole du village simule, par sa cle dans Religions.json (a donner au lancement, pour un essai). Vide : celle du lieu."));
 static TAutoConsoleVariable<float> CVarNpcVillageBudgetMs(TEXT("VoxelAI.VillageBudgetMs"), 0.5f,
 	TEXT("Temps maximal par frame pour faire vivre le village simule, en ms."));
 
@@ -317,6 +319,7 @@ bool UNpcLandSubsystem::TryStartBuild()
 	Config.Talk.bRecordTalks = true;                         // les 20 000 dernieres paroles, pour VoxelAI.Rumour (borne, jamais sauvegarde)
 	Config.Town.OriginMeters = FIntVector(NpcLandToMeters(Site->CenterVox.X, VoxCm), NpcLandToMeters(Site->CenterVox.Y, VoxCm), NpcLandToMeters(Site->GroundZ, VoxCm));
 	Config.Town.HousePositionsMeters = Houses;
+	Config.Faith.ForcedSchool = FName(*CVarNpcVillageSchool.GetValueOnGameThread());
 	Config.Town.bHasCemetery = bChurch;
 	Config.Town.CemeteryMeters = ChurchMeters;
 

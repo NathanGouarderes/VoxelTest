@@ -5,6 +5,7 @@
 #include "TownLife/TownPopulation.h"
 #include "Sim/SimFieldView.h"
 #include "Sim/SimTalkView.h"
+#include "TownLife/TownGather.h"
 #include "TownLife/TownInterior.h"
 #include "TownLifeSubsystem.generated.h"
 
@@ -97,6 +98,11 @@ public:
 	// sur un serveur sans ecran : c'est la qu'il choisit qui se parle ou.
 	const FTownRoom* GetRoom(int32 BuildingId);
 	const TownPrison::FSite& GetPrison(int32 SiteId);
+	// Phase 11E : les rassemblements proches de CE joueur (ANpcGatherActor).
+	void SetSimGathers(const TArray<FTownGatherView>& Views) { SimGathers = Views; }
+	const TArray<FTownGatherView>& GetSimGathers() const { return SimGathers; }
+	// Serveur : ou se rassembler pres de ce batiment. Garde en memoire : le meme endroit a chaque fois. Searching : redemander un peu plus tard.
+	EGatherSite GetGatherSite(const FVector2D& NearCm, double RadiusCm, FVector2D& OutCm);
 	const FSimFieldView& GetSimView() const { return SimView; }
 
 protected:
@@ -142,6 +148,11 @@ private:
 	TArray<FSimTalkView> SimTalks;
 	int32 SimSiteId = INDEX_NONE;
 	TArray<FTownRoomView> SimRooms;
+	TArray<FTownGatherView> SimGathers;
+	struct FGatherSite { FIntVector Key; bool bFound = false; FVector2D Cm = FVector2D::ZeroVector; TAtomic<bool> bDone{ false }; };
+	TArray<TSharedPtr<FGatherSite, ESPMode::ThreadSafe>> GatherSites;
+	const FSettlementPlan* GatherPlan = nullptr;
+	void CollectWet(double ExtraCm, TArray<FVector>& Out) const;
 	struct FRoomJob { FTownRoom Room; double Ms = 0.0; TAtomic<bool> bDone{ false }; };
 	TSharedPtr<FRoomJob, ESPMode::ThreadSafe> RoomJob;
 	TMap<int32, FTownRoom> RoomCache;

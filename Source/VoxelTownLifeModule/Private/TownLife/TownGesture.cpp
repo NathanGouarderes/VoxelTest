@@ -58,6 +58,14 @@ const TCHAR* TownGesture::Name(ETownGesture Gesture)
 	case ETownGesture::Nurse:      return TEXT("soigne");
 	case ETownGesture::Slump:      return TEXT("abattu");
 	case ETownGesture::Pilloried:  return TEXT("au pilori");
+	case ETownGesture::Preach:     return TEXT("parle a tous");
+	case ETownGesture::PrayKi:     return TEXT("prie, le souffle lent");
+	case ETownGesture::PrayMana:   return TEXT("prie, les mains ouvertes");
+	case ETownGesture::PrayFruit:  return TEXT("prie, la main sur la poitrine");
+	case ETownGesture::HandUp:     return TEXT("leve la main");
+	case ETownGesture::Dance:      return TEXT("danse");
+	case ETownGesture::Spar:       return TEXT("se mesure");
+	case ETownGesture::Mourn:      return TEXT("se recueille");
 	default:                       return TEXT("?");
 	}
 }
@@ -248,6 +256,74 @@ FTownGesturePose TownGesture::Sample(ETownGesture Gesture, double RealSeconds, u
 		SetHand(P, 1, FVector(20.f, -38.f, 142.f), 0.7f);
 		P.Bend = 14.f;
 		P.HeadPitch = -24.f + 4.f * Wave01(T, 0.13, 0.f);
+		break;
+
+	case ETownGesture::Preach:
+	{
+		// Un bras monte sur les mots forts, puis redescend ; l'autre s'ouvre vers la foule.
+		const int64 N = Cycle(T, 6.0, X);
+		const float Up = Pulse(0.05f, 0.25f, 0.55f, 0.85f, X);
+		const int32 Side = Roll(Seed, N, 9u) < 0.6f ? 0 : 1;
+		const float Y = Side == 0 ? 1.f : -1.f;
+		SetHand(P, Side, FMath::Lerp(FVector(30.f, 22.f * Y, 108.f), FVector(34.f, 30.f * Y, 176.f), Up));
+		SetHand(P, 1 - Side, FVector(36.f + 5.f * Wave01(T, 0.4, 0.f), -34.f * Y, 112.f + 6.f * Wave01(T, 0.55, 0.3f)));
+		P.HeadYaw = 32.f * Wave01(T, 0.09, 0.f);
+		P.HeadPitch = 6.f * Up;
+		P.Twist = 8.f * Wave01(T, 0.09, 0.f);
+		break;
+	}
+	case ETownGesture::PrayKi:
+	{
+		const float Breath = Wave01(RealSeconds, 0.14, 0.f);              // tous respirent ensemble
+		SetHand(P, 0, FVector(26.f + 3.f * Breath, 9.f, 104.f + 9.f * Breath), 0.2f);
+		SetHand(P, 1, FVector(26.f + 3.f * Breath, -9.f, 104.f + 9.f * Breath), 0.2f);
+		P.Bend = 2.f - 2.f * Breath;
+		P.HeadPitch = -5.f;
+		break;
+	}
+	case ETownGesture::PrayMana:
+		SetHand(P, 0, FVector(36.f, 17.f, 122.f + 3.f * Wave01(T, 0.17, 0.f)));
+		SetHand(P, 1, FVector(36.f, -17.f, 122.f + 3.f * Wave01(T, 0.17, 0.f)));
+		P.HeadPitch = -14.f + 4.f * Wave01(T, 0.11, 0.2f);                // il lit
+		P.HeadYaw = 5.f * Wave01(T, 0.2, 0.f);
+		break;
+	case ETownGesture::PrayFruit:
+		SetHand(P, 0, FVector(17.f, -5.f, 131.f), 0.3f);
+		P.HeadPitch = 7.f;
+		P.HeadYaw = 10.f * Wave01(T, 0.05, 0.f);                          // l'horizon
+		break;
+	case ETownGesture::HandUp:
+		SetHand(P, 0, FVector(12.f, 24.f + 2.f * Wave01(T, 0.3, 0.f), 200.f));
+		P.HeadPitch = 5.f;
+		break;
+	case ETownGesture::Dance:
+	{
+		const float Beat = Wave01(RealSeconds, 1.0, 0.f);                 // une seule mesure pour tous
+		SetHand(P, 0, FVector(18.f, 46.f, 132.f + 14.f * Beat));
+		SetHand(P, 1, FVector(18.f, -46.f, 132.f - 14.f * Beat));
+		P.Twist = 13.f * Beat;
+		P.Bend = 4.f + 3.f * Wave01(RealSeconds, 2.0, 0.f);
+		P.HeadPitch = 6.f;
+		break;
+	}
+	case ETownGesture::Spar:
+	{
+		const int64 N = Cycle(T, 1.8, X);
+		const float Hit = Roll(Seed, N, 10u) < 0.55f ? Pulse(0.1f, 0.22f, 0.26f, 0.45f, X) : 0.f;
+		const int32 Side = Roll(Seed, N, 11u) < 0.5f ? 0 : 1;
+		FVector Guard[2] = { FVector(30.f, 13.f, 138.f), FVector(36.f, -13.f, 134.f) };
+		Guard[Side] = FMath::Lerp(Guard[Side], FVector(58.f, Side == 0 ? 5.f : -5.f, 142.f), Hit);
+		SetHand(P, 0, Guard[0], 1.f);
+		SetHand(P, 1, Guard[1], 1.f);
+		P.Bend = 12.f + 4.f * Hit;
+		P.Twist = (Side == 0 ? -16.f : 16.f) * Hit;
+		break;
+	}
+	case ETownGesture::Mourn:
+		SetHand(P, 0, FVector(23.f, 3.f, 96.f), 0.4f);
+		SetHand(P, 1, FVector(24.f, -3.f, 94.f), 0.4f);
+		P.Bend = 7.f;
+		P.HeadPitch = -22.f + 2.f * Wave01(T, 0.12, 0.f);
 		break;
 
 	case ETownGesture::Cower:

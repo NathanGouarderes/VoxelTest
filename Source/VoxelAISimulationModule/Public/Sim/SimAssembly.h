@@ -97,11 +97,16 @@ struct FAssemblyStats                    // jamais sauvegarde
 	int32 Topics[(int32)ETopic::Count] = {}, Answers[(int32)EVerdictOnLord::Count] = {};
 	int64 Aid = 0, WatchPaid = 0;
 	FString Vote, Fall;                  // des recits, pour le rapport
+	// ---------- Phase 11E : le dernier vote, pour le montrer. Un oubli au chargement est sans effet ----------
+	int32 ShownDay = -1;
+	TArray<uint32> Hands;                // qui a leve la main, tries
 };
 
 VOXELAISIMULATIONMODULE_API void AssemblyVillageDay(FSimWorld& World, const FSimDate& Date);
 VOXELAISIMULATIONMODULE_API void AddAssemblyOptions(const FSimWorld& World, const FNpcRecord& Record, FActivityOptions& Options);
 VOXELAISIMULATIONMODULE_API void ExecuteAssembly(FSimWorld& World);
+/** Ceux qui parlent (ou parleraient si l'on votait maintenant), du plus hardi au moins hardi. Sides : +1 pour, -1 contre. */
+VOXELAISIMULATIONMODULE_API void AssemblySpeakers(const FSimWorld& World, TArray<FNpcId>& Out, TArray<int32>* Sides = nullptr);
 /** Cette maison garde sa redevance. Lu a la moisson. */
 VOXELAISIMULATIONMODULE_API bool IsOnStrike(const FSimWorld& World, FLocationId Home);
 VOXELAISIMULATIONMODULE_API int32 WatchersTonight(const FSimWorld& World);

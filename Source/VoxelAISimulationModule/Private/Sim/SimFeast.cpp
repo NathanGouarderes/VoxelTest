@@ -135,7 +135,7 @@ namespace
 		return Heard.HitsA != Heard.HitsB ? Heard.HitsA > Heard.HitsB : A.Value < B.Value;
 	}
 
-	void FstContest(FSimWorld& World, EFeast Kind, const TArray<int32>& Here)
+	EContest FstBold(const FSimWorld& World, const TArray<int32>& Here, TArray<FNpcId>& Who)
 	{
 		const FFeastRules& X = World.FeastRules;
 		TArray<TPair<int32, FNpcId>> Bold;
@@ -148,10 +148,17 @@ namespace
 			const int32 Will = PersonalityAt(World, R, C == EContest::Riddles ? EPersonalityAxis::Curiosity : EPersonalityAxis::Courage) + PersonalityAt(World, R, EPersonalityAxis::Ambition) + FstDraw(World, 1, R.Identity.Id.Value, (uint64)FstToday(World), 80);
 			if (Will >= 50) { Bold.Add({ Will, R.Identity.Id }); }
 		}
-		if (Bold.Num() < X.ContestMin) { return; }
+		if (Bold.Num() < X.ContestMin) { return EContest::None; }
 		Bold.Sort([](const TPair<int32, FNpcId>& A, const TPair<int32, FNpcId>& B) { return A.Key != B.Key ? A.Key > B.Key : A.Value.Value < B.Value.Value; });
-		TArray<FNpcId> Who;
 		for (int32 k = 0; k < FMath::Min(Bold.Num(), X.ContestMax); ++k) { Who.Add(Bold[k].Value); }
+		return C;
+	}
+
+	void FstContest(FSimWorld& World, EFeast Kind, const TArray<int32>& Here)
+	{
+		TArray<FNpcId> Who;
+		const EContest C = FstBold(World, Here, Who);
+		if (C == EContest::None) { return; }
 		const FNpcId Won = HoldContest(World, C, Who);
 		World.Feasts.LastContest = (uint8)C;
 		++World.FeastStats.Contests[(int32)C];
@@ -168,6 +175,20 @@ namespace
 		}
 		World.FeastStats.Contest = FString::Printf(TEXT("jour %d : %s, %d concurrents. %u (%d ans) l'emporte."), FstToday(World), ContestName(C), Who.Num(), Won.Value, World.FindNpc(Won)->GetAgeYears(World.Now));
 	}
+}
+
+void FeastContenders(const FSimWorld& World, EContest& OutKind, TArray<FNpcId>& Out)
+{
+	OutKind = EContest::None;
+	const EFeast Kind = (EFeast)World.Feasts.Tonight.Kind;
+	if (World.Feasts.Tonight.Day != FstToday(World) || (Kind != EFeast::School && Kind != EFeast::Harvest && Kind != EFeast::Court)) { return; }
+	TArray<int32> Here;
+	for (int32 i = 0; i < World.Population.Num(); ++i)
+	{
+		const FNpcRecord& R = World.Population[i];
+		if (R.State.Activity.Type == ENpcActivity::Feast && R.State.Activity.Arrive <= World.Now && IsSimulatedNpc(R)) { Here.Add(i); }
+	}
+	OutKind = FstBold(World, Here, Out);
 }
 
 const TCHAR* FeastName(EFeast Kind)

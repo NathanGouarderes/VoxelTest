@@ -76,6 +76,7 @@ enum class EFactType : uint8
 	FeastedInDearth = 55,
 	Emptied = 56,             // il est tombe, sans fievre ni blessure
 	SaysMasterFell = 57,      // il raconte qu'un grand maitre est tombe
+	StrangerAtPrayer = 58,    // phase 11E. Object : 0. Subject : un joueur, vu a une ceremonie
 	Count
 };
 

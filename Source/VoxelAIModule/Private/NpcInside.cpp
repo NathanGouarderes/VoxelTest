@@ -17,6 +17,7 @@
 #include "Player/NpcTrade.h"
 #include "Settlement/FSettlementPlan.h"
 #include "Sim/SimDailyLife.h"
+#include "Sim/SimFaith.h"
 #include "Sim/SimJustice.h"
 #include "Sim/SimOutlaw.h"
 #include "Sim/SimWorld.h"
@@ -42,6 +43,7 @@ namespace
 		if (Place == TEXT("Market")) { return T == EBuildingType::MarketHall; }
 		if (Place == TEXT("Mill")) { return T == EBuildingType::Mill; }
 		if (Place == TEXT("Forge")) { return T == EBuildingType::Workshop; }
+		if (Place == TEXT("Church")) { return T == EBuildingType::Church; }
 		return false;                                            // champ, mine, coupe de bois, camp : dehors
 	}
 }
@@ -80,6 +82,7 @@ void ANpcInsideActor::SetRooms(const TArray<FTownRoomView>& In)
 		R.Building = In[i].BuildingId;
 		R.Kind = In[i].Kind;
 		R.Type = In[i].Type;
+		R.Decor = In[i].Decor;
 		R.People.SetNum(In[i].People.Num());
 		for (int32 k = 0; k < In[i].People.Num(); ++k)
 		{
@@ -105,6 +108,7 @@ void ANpcInsideActor::Publish()
 		V.BuildingId = R.Building;
 		V.Kind = R.Kind;
 		V.Type = R.Type;
+		V.Decor = R.Decor;
 		for (const FNpcInsideRep& P : R.People)
 		{
 			FSimInsideView& X = V.People.AddDefaulted_GetRef();
@@ -170,7 +174,7 @@ void UNpcInsideSubsystem::MapBuildings(UNpcLandSubsystem& Land)
 				if (D < BestCm) { BestCm = D; Best = B.Id; }
 			}
 			// Un petit village n'a pas de batiment de ce type : on boit, ou l'on forge, dans la maison libre la plus proche.
-			if (Best == INDEX_NONE && Pass == 1 && (L.PlaceType == TEXT("Tavern") || L.PlaceType == TEXT("Forge")))
+			if (Best == INDEX_NONE && Pass == 1 && (L.PlaceType == TEXT("Tavern") || L.PlaceType == TEXT("Forge") || L.PlaceType == TEXT("Church")))
 			{
 				for (const FBuildingDesc& B : Plan.Buildings)
 				{
@@ -270,7 +274,8 @@ void UNpcInsideSubsystem::TickServer(UNpcLandSubsystem& Land)
 			R.Type = N.Type;
 			InteriorView::CollectInside(Village, FLocationId{ N.Place }, R.People);
 			if (Trade) { R.People.RemoveAll([Trade](const FSimInsideView& P) { return Trade->IsOutside(P.Npc); }); }   // phase 10E : il est derriere son etal, dehors
-			if (R.People.Num() > 0) { Rooms.Add(MoveTemp(R)); }
+			if (Village.Cult.Place.Value == N.Place && Village.Cult.Place.IsValid()) { R.Decor = (uint8)PowerOfSchool(Village, Village.Cult.Dominant); }   // phase 11E
+			if (R.People.Num() > 0 || R.Decor != 0) { Rooms.Add(MoveTemp(R)); }
 		}
 		if (Viewers.Num() == 0) { TickWounded(Rooms); }
 		if (Wounded.IsValid()) { for (FTownRoomView& R : Rooms) { for (FSimInsideView& P : R.People) { if (P.Npc == WoundedNpc) { P.Npc = 0; } } } }

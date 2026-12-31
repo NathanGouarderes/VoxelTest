@@ -316,6 +316,38 @@ void AddFaithOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOptio
 	O.AddTerm(EScoreTerm::Fatigue, C[1]);
 }
 
+FSermonPlan PlanSermon(const FSimWorld& World)
+{
+	FSermonPlan Out;
+	const FNpcId Priest = FindClergy(World);
+	const FNpcRecord* P = CltLive(World, Priest);
+	if (!P) { return Out; }
+	const uint8 School = World.Faiths[*World.IndexById.Find(Priest.Value)].School;
+	const int32 Zeal = CltZeal(World, *P);
+	int32 Best = 0;
+	for (const FSimFact& F : FactsOf(World, Priest))
+	{
+		const FFactDef& D = FactDef(F.Type);
+		const FNpcRecord* Who = World.FindNpc(F.Subject);
+		if (!Who || F.Subject == Priest || D.Sensitivity > 500 || F.Certainty() < 600 || CltToday(World) - FactDay(*P, F) > 40) { continue; }
+		const bool bBad = D.Opinion < 0;
+		const FSimFaith* Theirs = FaithOf(World, *Who);
+		const bool bOther = Theirs && PowerOfSchool(World, Theirs->School) != PowerOfSchool(World, School);
+		// Designer quelqu'un d'une autre foi est une hostilite religieuse : le ki ne le fait jamais.
+		if (bBad && Zeal < World.FaithRules.ZealFrom) { continue; }
+		if (bBad && bOther && !MayStartReligiousHostility(World, School)) { ++Out.PassedOver; continue; }
+		const int32 Note = D.Importance + (bBad && bOther ? 200 : 0);
+		if (Note > Best) { Best = Note; Out.Said = &F; Out.Kind = bBad ? 3 : 0; Out.bOther = bBad && bOther; }
+	}
+	if (Out.Kind == 3) { return Out; }
+	Out.bOther = false;
+	if (World.HelpRequests.Num() > 0) { Out.Kind = 2; return Out; }
+	int32 Hot = 0;                                                 // de vraies haines dans le village : il appelle au calme
+	for (const FSimGrievance& G : World.Grievances) { Hot += G.Force >= 500 ? 1 : 0; }
+	Out.Kind = Hot > World.MouthsTotal / 60 ? 1 : 0;
+	return Out;
+}
+
 void ExecuteCeremony(FSimWorld& World)
 {
 	const FNpcId Priest = FindClergy(World);
@@ -348,42 +380,14 @@ void ExecuteCeremony(FSimWorld& World)
 	}
 
 	// Le sermon : un VRAI fait du village, pris dans le carnet du clerge.
-	const FSimFact* Said = nullptr;
-	int32 Kind = 0;
-	if (P)
+	const FSermonPlan Sermon = PlanSermon(World);
+	const FSimFact* Said = Sermon.Said;
+	const int32 Kind = Sermon.Kind;
+	S.KiPassedOver += Sermon.PassedOver;
+	if (Kind == 3 && Sermon.bOther)
 	{
-		const uint8 School = World.Faiths[*World.IndexById.Find(Priest.Value)].School;
-		const int32 Zeal = CltZeal(World, *P);
-		int32 Best = 0;
-		for (const FSimFact& F : FactsOf(World, Priest))
-		{
-			const FFactDef& D = FactDef(F.Type);
-			const FNpcRecord* Who = World.FindNpc(F.Subject);
-			if (!Who || F.Subject == Priest || D.Sensitivity > 500 || F.Certainty() < 600 || CltToday(World) - FactDay(*P, F) > 40) { continue; }
-			const bool bBad = D.Opinion < 0;
-			const FSimFaith* Theirs = FaithOf(World, *Who);
-			const bool bOther = Theirs && PowerOfSchool(World, Theirs->School) != PowerOfSchool(World, School);
-			// Designer quelqu'un d'une autre foi est une hostilite religieuse : le ki ne le fait jamais.
-			if (bBad && Zeal < World.FaithRules.ZealFrom) { continue; }
-			if (bBad && bOther && !MayStartReligiousHostility(World, School)) { ++S.KiPassedOver; continue; }
-			const int32 Note = D.Importance + (bBad && bOther ? 200 : 0);
-			if (Note > Best) { Best = Note; Said = &F; Kind = bBad ? 3 : 0; }
-		}
-		if (Kind != 3 && World.HelpRequests.Num() > 0) { Kind = 2; }
-		else if (Kind != 3)                                        // de vraies haines dans le village : il appelle au calme
-		{
-			int32 Hot = 0;
-			for (const FSimGrievance& G : World.Grievances) { Hot += G.Force >= 500 ? 1 : 0; }
-			Kind = Hot > World.MouthsTotal / 60 ? 1 : 0;
-		}
-		if (Kind == 3)
-		{
-			const FNpcRecord* Who = World.FindNpc(Said->Subject);
-			const FSimFaith* Theirs = Who ? FaithOf(World, *Who) : nullptr;
-			const bool bOther = Theirs && PowerOfSchool(World, Theirs->School) != PowerOfSchool(World, School);
-			int32& Count = PowerOfSchool(World, School) == EPowerSource::Ki ? S.KiHostile : S.OtherHostile;   // KiHostile mesure la regle : doit rester a zero
-			Count += bOther ? 1 : 0;
-		}
+		int32& Count = PowerOfSchool(World, World.Faiths[*World.IndexById.Find(Priest.Value)].School) == EPowerSource::Ki ? S.KiHostile : S.OtherHostile;   // KiHostile mesure la regle : doit rester a zero
+		++Count;
 	}
 	++S.Sermons[Kind];
 	const bool bSaid = Said != nullptr;

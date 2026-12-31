@@ -25,9 +25,9 @@ static TAutoConsoleVariable<float> CVarTownFieldsBudgetMs(
 
 namespace
 {
-	constexpr int32 Segs = 20;               // un rang est coupe tous les ~1,94 m
-	constexpr double SegM = TownFields::RowLengthM / Segs;
-	constexpr int32 NodeRows = TownFields::Rows + 1;
+	constexpr int32 FieldSegs = 20;               // un rang est coupe tous les ~1,94 m
+	constexpr double SegM = TownFields::RowLengthM / FieldSegs;
+	constexpr int32 FieldNodeRows = TownFields::Rows + 1;
 	constexpr int32 MaxHoles = 4000;
 
 	// Formes, couleurs et hauteurs : partagees avec les champs du village simule (TownFieldMeshes.h).
@@ -203,18 +203,18 @@ void ATownFieldsActor::BuildStrip(const FSettlementField& Field, int32 Strip, co
 	{
 		if (View.Ground.Num() == 0)
 		{
-			View.Ground.SetNumUninitialized(NodeRows * (Segs + 1));
-			for (int32 r = 0; r < NodeRows; ++r)
+			View.Ground.SetNumUninitialized(FieldNodeRows * (FieldSegs + 1));
+			for (int32 r = 0; r < FieldNodeRows; ++r)
 			{
-				for (int32 k = 0; k <= Segs; ++k) View.Ground[r * (Segs + 1) + k] = (float)Ground(RowPoint(Field, Strip, r - 0.5, k * SegM, VoxCm));
+				for (int32 k = 0; k <= FieldSegs; ++k) View.Ground[r * (FieldSegs + 1) + k] = (float)Ground(RowPoint(Field, Strip, r - 0.5, k * SegM, VoxCm));
 			}
 		}
 		// Un point du lopin (rang, metres), au sol de cette grille.
 		auto Point = [&](double Row, double AlongM)
 		{
-			const double R = FMath::Clamp(Row + 0.5, 0.0, NodeRows - 1.0001), K = FMath::Clamp(AlongM / SegM, 0.0, Segs - 0.0001);
+			const double R = FMath::Clamp(Row + 0.5, 0.0, FieldNodeRows - 1.0001), K = FMath::Clamp(AlongM / SegM, 0.0, FieldSegs - 0.0001);
 			const int32 r = (int32)R, k = (int32)K;
-			auto N = [&View](int32 a, int32 b) { return (double)View.Ground[a * (Segs + 1) + b]; };
+			auto N = [&View](int32 a, int32 b) { return (double)View.Ground[a * (FieldSegs + 1) + b]; };
 			const FVector2D P = RowPoint(Field, Strip, Row, AlongM, VoxCm);
 			return FVector(P.X, P.Y, FMath::Lerp(FMath::Lerp(N(r, k), N(r, k + 1), K - k), FMath::Lerp(N(r + 1, k), N(r + 1, k + 1), K - k), R - r));
 		};
@@ -246,7 +246,7 @@ void ATownFieldsActor::BuildStrip(const FSettlementField& Field, int32 Strip, co
 			auto IsDone = [&](double AlongM) { return bFromEnd ? AlongM > RowLengthM - Done : AlongM < Done; };
 
 			// Les sillons : partout, sauf la ou le laboureur n'est pas encore passe, et en jachere.
-			for (int32 k = 0; k < Segs && S.Work != ETownFieldWork::Fallow; ++k)
+			for (int32 k = 0; k < FieldSegs && S.Work != ETownFieldWork::Fallow; ++k)
 			{
 				const double M0 = k * SegM, M1 = (k + 1) * SegM;
 				if (S.Work == ETownFieldWork::Plough && !IsDone((M0 + M1) * 0.5)) continue;

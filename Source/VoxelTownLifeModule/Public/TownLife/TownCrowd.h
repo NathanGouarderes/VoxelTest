@@ -10,6 +10,8 @@
 
 class AChunckManager;
 struct FSimFieldView;
+struct FTownGatherView;
+class UPointLightComponent;
 struct FSimTalkView;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
@@ -66,7 +68,7 @@ struct FTownCrowdStats
 	int32 Reacting = 0;          // parmi les affiches : en fuite, vers un abri, ou en reviennent
 	int32 Indoors = 0;           // caches derriere une porte par une reaction
 	int32 Sheltered = 0, Fled = 0, Alerted = 0;   // depuis le debut : abrites de la pluie, en fuite, gardes en alerte
-	int32 Gestures[24] = {};     // personnages animes par geste (indice : ETownGesture)
+	int32 Gestures[(int32)ETownGesture::Count] = {};     // personnages animes par geste (indice : ETownGesture)
 	int32 Looking = 0;           // parmi eux : regardent quelqu'un
 	int32 Waved = 0;             // saluts au joueur, depuis le debut
 	double SpeedMin = 0.0, SpeedAvg = 0.0, SpeedMax = 0.0;   // vitesse a l'ecran des marcheurs affiches (m/s reels)
@@ -114,6 +116,11 @@ public:
 	void UpdateInside(const TArray<FTownRoomView>& Rooms, TFunctionRef<const FTownRoom*(int32)> RoomOf, const TownPrison::FSite& Prison, const TArray<FSimTalkView>& Talks,
 		const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
 	void ReleaseInside();
+	// PNJ, phase 11E (TownCrowdGather.cpp) : ceremonies, assemblees et fetes, dehors.
+	void UpdateGather(const TArray<FTownGatherView>& Views, const AChunckManager& Manager, double GameSeconds, double TimeScale, const TArray<FVector>& ViewersCm);
+	void ReleaseGather();
+	FString DescribeGather() const;
+	void ResetGatherWorst() { GatherStats.WorstMs = 0.0; }
 	virtual void ShowWound(uint32 Npc, uint8 Part, uint8 Severity, uint8 Weapon) override;
 	FString DescribeInside() const;
 	void ResetInsideWorst() { InsideStats.WorstMs = 0.0; }
@@ -265,6 +272,27 @@ private:
 	uint32 FurnitureKey = 0, InsideTurn = 0;
 	double InsideLastReal = 0.0;
 	void EnsureFurniture();
+	// Phase 11E : dans un rassemblement.
+	struct FGatherBody { ATownResidentActor* Actor = nullptr; FVector2D Cm = FVector2D::ZeroVector, Away = FVector2D::ZeroVector; float Yaw = 0.f; double LeaveAt = 0.0; uint8 Cloth = 0, Badge = 0; };
+	struct FGatherStats { int32 Scenes = 0, People = 0, Simple = 0, Hands = 0; double AvgMs = 0.0, WorstMs = 0.0, BodiesMs = 0.0, CrowdMs = 0.0, PropsMs = 0.0, OneMs = 0.0; int32 WorstFresh = 0, WorstChanged = 0; };
+	TMap<uint32, FGatherBody> GatherBodies;
+	UPROPERTY() TMap<uint32, TObjectPtr<ATownResidentActor>> GatherActors;   // les memes, gardes en vie
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> GatherProps;
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> GatherCrowd;   // une par tenue
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> GatherHeads;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> GatherArms;
+	UPROPERTY() TObjectPtr<UPointLightComponent> GatherFire;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GatherBanner;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> OutfitCloths;
+	TSet<uint32> GatherKnown;
+	TMap<uint32, FVector> GatherLeads;                                  // celui qui parle a tous : haut de la tete
+	FGatherStats GatherStats;
+	bool bGatherWarm = false;
+	uint32 GatherPropKey = 0, GatherCrowdKey = 0;
+	double GatherLastReal = 0.0, GatherNextCrowd = 0.0;
+	void EnsureGather();
+	UMaterialInstanceDynamic* OutfitFor(int32 Outfit);
+	void Dress(ATownResidentActor& Actor, uint32 Look, float HeightCm, uint8 Cloth, uint8 Badge);
 	void GiveBack(ATownResidentActor* Actor);                           // rendu a la reserve de son sexe
 	bool bCharactersLoaded = false;
 	double LastFrameReal = 0.0;

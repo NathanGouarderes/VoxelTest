@@ -21,6 +21,7 @@ enum class EInsidePosture : uint8
 	Questioner,    // le prevot, en face
 	Covered,       // un corps sous un drap, sur l'estrade
 	Watch,         // dans la foule qui regarde (adultes seulement)
+	PrayKi, PrayMana, PrayFruit,   // phase 11E : une courte priere avant le repas ou le travail
 	Count
 };
 

@@ -252,6 +252,53 @@ void AddAssemblyOptions(const FSimWorld& World, const FNpcRecord& R, FActivityOp
 	O.AddTerm(EScoreTerm::Fatigue, C[1]);
 }
 
+namespace
+{
+	/** Une voix par foyer : l'adulte present le plus age. Trie par maison, donc toujours le meme ordre. */
+	void AsmVoters(const FSimWorld& World, TArray<int32>& Voters)
+	{
+		TMap<uint32, int32> Eldest;                                // recherche seulement
+		for (int32 i = 0; i < World.Population.Num(); ++i)
+		{
+			const FNpcRecord& R = World.Population[i];
+			if (R.State.Activity.Type != ENpcActivity::Assembly || R.State.Activity.Arrive > World.Now || !AsmFit(World, R) || IsNoble(World, R)) { continue; }
+			int32* Had = Eldest.Find(R.State.Home.Value);
+			if (!Had) { Eldest.Add(R.State.Home.Value, Voters.Add(i)); }
+			else if (R.Identity.BirthTime < World.Population[Voters[*Had]].Identity.BirthTime) { Voters[*Had] = i; }
+		}
+		Voters.Sort([&World](int32 L, int32 R) { return World.Population[L].State.Home.Value < World.Population[R].State.Home.Value; });
+	}
+	/** Trois a cinq orateurs : l'audace et ce qu'ils ont a y gagner. */
+	void AsmTalkers(const FSimWorld& World, ETopic Topic, const TArray<int32>& Voters, TArray<int32>& Out)
+	{
+		const FAssemblyRules& X = World.Society.Assembly;
+		TArray<TPair<int32, int32>> Bold;
+		for (const int32 i : Voters)
+		{
+			const FNpcRecord& R = World.Population[i];
+			const int32 Note = PersonalityAt(World, R, EPersonalityAxis::Courage) + PersonalityAt(World, R, EPersonalityAxis::Ambition) / 2 + FMath::Abs(AsmInterest(World, R, Topic)) + (R.Identity.Id == World.Assembly.Mayor ? 60 : 0);
+			if (Note > 40) { Bold.Add({ Note, i }); }
+		}
+		Bold.Sort([](const TPair<int32, int32>& L, const TPair<int32, int32>& R) { return L.Key != R.Key ? L.Key > R.Key : L.Value < R.Value; });
+		const int32 Talkers = FMath::Min(Bold.Num(), FMath::Clamp(Voters.Num() / 15, X.SpeakersMin, X.SpeakersMax));
+		for (int32 k = 0; k < Talkers; ++k) { Out.Add(Bold[k].Value); }
+	}
+}
+
+void AssemblySpeakers(const FSimWorld& World, TArray<FNpcId>& Out, TArray<int32>* Sides)
+{
+	const ETopic Topic = (ETopic)World.Assembly.Topic;
+	if (!SocietyOn(World) || World.Assembly.Day != AsmToday(World) || Topic == ETopic::None) { return; }
+	TArray<int32> Voters, Talkers;
+	AsmVoters(World, Voters);
+	AsmTalkers(World, Topic, Voters, Talkers);
+	for (const int32 i : Talkers)
+	{
+		Out.Add(World.Population[i].Identity.Id);
+		if (Sides) { Sides->Add(AsmInterest(World, World.Population[i], Topic) >= 0 ? 1 : -1); }
+	}
+}
+
 void ExecuteAssembly(FSimWorld& World)
 {
 	FSimAssembly& A = World.Assembly;
@@ -260,33 +307,18 @@ void ExecuteAssembly(FSimWorld& World)
 	const int32 Today = AsmToday(World);
 	if (!SocietyOn(World) || A.Day != Today || Topic == ETopic::None) { return; }
 	A.Day = 0; A.Topic = 0; A.LastDay = Today; A.LastTopic = (uint8)Topic;
-	// 1) Une voix par foyer : l'adulte present le plus age. Trie par maison, donc toujours le meme ordre.
-	TMap<uint32, int32> Eldest;                                    // recherche seulement
+	// 1) Une voix par foyer.
 	TArray<int32> Voters;
-	for (int32 i = 0; i < World.Population.Num(); ++i)
-	{
-		const FNpcRecord& R = World.Population[i];
-		if (R.State.Activity.Type != ENpcActivity::Assembly || R.State.Activity.Arrive > World.Now || !AsmFit(World, R) || IsNoble(World, R)) { continue; }
-		int32* Had = Eldest.Find(R.State.Home.Value);
-		if (!Had) { Eldest.Add(R.State.Home.Value, Voters.Add(i)); }
-		else if (R.Identity.BirthTime < World.Population[Voters[*Had]].Identity.BirthTime) { Voters[*Had] = i; }
-	}
-	Voters.Sort([&World](int32 L, int32 R) { return World.Population[L].State.Home.Value < World.Population[R].State.Home.Value; });
+	AsmVoters(World, Voters);
 	if (Voters.Num() < 5) { return; }                              // trop peu : on se reverra a la saison prochaine
 	// 2) Trois a cinq orateurs : l'audace et ce qu'ils ont a y gagner.
-	TArray<TPair<int32, int32>> Bold;
-	for (const int32 i : Voters)
-	{
-		const FNpcRecord& R = World.Population[i];
-		const int32 Note = PersonalityAt(World, R, EPersonalityAxis::Courage) + PersonalityAt(World, R, EPersonalityAxis::Ambition) / 2 + FMath::Abs(AsmInterest(World, R, Topic)) + (R.Identity.Id == A.Mayor ? 60 : 0);
-		if (Note > 40) { Bold.Add({ Note, i }); }
-	}
-	Bold.Sort([](const TPair<int32, int32>& L, const TPair<int32, int32>& R) { return L.Key != R.Key ? L.Key > R.Key : L.Value < R.Value; });
-	const int32 Talkers = FMath::Min(Bold.Num(), FMath::Clamp(Voters.Num() / 15, X.SpeakersMin, X.SpeakersMax));
+	TArray<int32> Bold;
+	AsmTalkers(World, Topic, Voters, Bold);
+	const int32 Talkers = Bold.Num();
 	TArray<FSpeakerView> Speakers;
 	for (int32 k = 0; k < Talkers; ++k)
 	{
-		const FNpcRecord& R = World.Population[Bold[k].Value];
+		const FNpcRecord& R = World.Population[Bold[k]];
 		FSpeakerView& S = Speakers.AddDefaulted_GetRef();
 		S.Talent = FMath::Clamp(50 + PersonalityAt(World, R, EPersonalityAxis::Sociability) / 2, 5, 100);
 		S.Side = AsmInterest(World, R, Topic) >= 0 ? 1 : -1;
@@ -301,12 +333,16 @@ void ExecuteAssembly(FSimWorld& World)
 		V.Courage = PersonalityAt(World, R, EPersonalityAxis::Courage);
 		V.bAgainstLord = Topic == ETopic::Complaint;
 		V.School = Topic == ETopic::Aid ? (ValueAt(World, R, ESimValue::Faith) - 50) / 2 : 0;
-		for (int32 k = 0; k < Talkers; ++k) { const FNpcId S = World.Population[Bold[k].Value].Identity.Id; V.SpeakerOpinion.Add(S == R.Identity.Id ? 0 : GetOpinion(World, R.Identity.Id, S, World.Now)); }
+		for (int32 k = 0; k < Talkers; ++k) { const FNpcId S = World.Population[Bold[k]].Identity.Id; V.SpeakerOpinion.Add(S == R.Identity.Id ? 0 : GetOpinion(World, R.Identity.Id, S, World.Now)); }
 	}
 	const FVoteResult Vote = HoldVote(X, Views, Speakers);
 	A.Yes = (uint16)Vote.Yes; A.No = (uint16)Vote.No; A.bPassed = Vote.Passed() ? 1 : 0;
 	FAssemblyStats& S = World.AssemblyStats;
 	++S.Held; S.Passed += A.bPassed; S.Present += Voters.Num(); S.Changed += Vote.Changed; ++S.Topics[(int32)Topic];
+	S.ShownDay = Today;
+	S.Hands.Reset();
+	for (int32 v = 0; v < Voters.Num(); ++v) { if (Vote.Hands[v]) { S.Hands.Add(World.Population[Voters[v]].Identity.Id.Value); } }
+	S.Hands.Sort();
 	// 4) La main se voit. Le prevot regarde pour le seigneur.
 	if (Topic == ETopic::Complaint)
 	{
@@ -319,7 +355,7 @@ void ExecuteAssembly(FSimWorld& World)
 			for (const FNpcId W : { World.Domain.Head, Eyes }) { if (W.IsValid() && W != Id && AsmLive(World, W)) { WitnessFact(World, W, EFactType::VotedAgainst, Id, World.Domain.Head.Value); } }
 		}
 	}
-	const FNpcId First = Talkers > 0 ? World.Population[Bold[0].Value].Identity.Id : FNpcId();
+	const FNpcId First = Talkers > 0 ? World.Population[Bold[0]].Identity.Id : FNpcId();
 	S.Vote = FString::Printf(TEXT("jour %d, sujet : %s. %d foyers, %d orateurs (le premier : %u, %s). Pour %d, contre %d, %d ont change d'avis en ecoutant."), Today, TopicName(Topic), Voters.Num(), Talkers, First.Value,
 		Speakers.Num() > 0 && Speakers[0].Side > 0 ? TEXT("pour") : TEXT("contre"), Vote.Yes, Vote.No, Vote.Changed);
 	// 5) Une decision a un effet, tout de suite. Fermer la porte est aussi une decision.

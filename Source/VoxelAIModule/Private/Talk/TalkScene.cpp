@@ -89,6 +89,39 @@ bool FTalkScene::IsImportant() const
 	return false;
 }
 
+bool TalkScene::NameOf(const FSimWorld& World, uint32 Id, TFunctionRef<FString(uint32)> PlayerName, FTalkName& Out) { return TalkSceneName(World, Id, PlayerName, Out); }
+
+bool TalkScene::BuildSpeech(const FSimWorld& World, FNpcId Who, const FSimFact* Said, const TArray<FSimHeard>& Lines, int32 Audience, TFunctionRef<FString(uint32)> PlayerName, uint32 Serial, FTalkScene& Out)
+{
+	Out = FTalkScene();
+	Out.Serial = Serial;
+	const FSimDate Date = SimCalendar::ToDate(World.Now);
+	Out.Season = (uint8)Date.Season;
+	Out.Hour = (uint8)Date.Hour;
+	Out.Audience = (uint16)FMath::Clamp(Audience, 0, 65535);
+	if (Lines.Num() == 0 || Lines.Num() > MaxLines || !TalkScenePerson(World, Who, Who, PlayerName, Out.Who[0])) { return false; }
+	Out.Who[0].Likes = 0;
+	Out.Who[1] = Out.Who[0];
+	Out.Who[1].Name = FTalkName();                               // il ne parle a personne en particulier
+	Out.School = Lines[0].School.IsNone() ? FString() : Lines[0].School.ToString();
+	for (const FSimHeard& L : Lines)
+	{
+		FTalkLine& T = Out.Lines.AddDefaulted_GetRef();
+		Out.Speech.Add(Heard::SpeechKey(L));
+		if (L.Kind != (uint8)EHeard::Fact) { continue; }
+		FTalkFact F;
+		if (!Said || !TalkSceneName(World, Said->Subject.Value, PlayerName, F.Subject)) { return false; }
+		if (TalkSceneObjectIsNpc(Said->Type) && !TalkSceneName(World, Said->Object, PlayerName, F.Object)) { return false; }
+		F.Type = (uint8)Said->Type;
+		F.Degree = L.Degree;
+		if (const FNpcRecord* Teller = World.FindNpc(Who)) { F.DaysAgo = (uint16)FMath::Clamp((int32)(World.Now / SimTime::Day) - FactDay(*Teller, *Said), 0, FTalkFact::NoDate - 1); }
+		if (Said->Type == EFactType::Sick || Said->Type == EFactType::BroughtSickness) { F.Disease = (uint8)FMath::Clamp((int32)Said->Object - 1, 0, 255); }
+		T.Topic = ETalkTopic::Fact;
+		T.Fact = (int8)Out.Facts.Add(F);
+	}
+	return true;
+}
+
 void TalkScene::PlanLines(FTalkScene& Scene, bool bLand)
 {
 	Scene.Lines.Reset();
@@ -139,7 +172,7 @@ bool TalkScene::Build(const FSimWorld& World, const FSimScene& Source, TFunction
 		F.Type = (uint8)Type;
 		F.Speaker = L.bFromA ? 0 : 1;
 		F.bDenied = L.bDenied;
-		F.DaysAgo = (uint16)FMath::Clamp(Today - L.Day, 0, 65535);
+		F.DaysAgo = (uint16)FMath::Clamp(Today - L.Day, 0, FTalkFact::NoDate - 1);
 		const bool bSeen = L.Fact.Source == Speaker || !L.Fact.Source.IsValid() || L.Fact.Subject == Speaker;
 		F.Degree = bSeen ? 0 : L.Fact.Certainty() >= 600 ? 1 : 2;
 		if (Type == EFactType::Sick || Type == EFactType::BroughtSickness) { F.Disease = (uint8)FMath::Clamp((int32)L.Fact.Object - 1, 0, 255); }

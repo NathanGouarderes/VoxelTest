@@ -77,6 +77,12 @@ public:
 	void TurnModelOff();
 	/** Ceux que l'on dessine en train de se parler : pour savoir qui est a cet endroit. */
 	void ForEachView(TFunctionRef<void(const FSimTalkView&)> Do) const { for (const FLive& L : Live) { Do(L.View); } }
+	// Phase 11E : les discours passent par le meme modele, la meme oreille et les memes murs.
+	bool ListenerOf(const APlayerController& PC, ETalkLanguage& OutLanguage, FNpcId& OutNpc) const;
+	FString PlayerNameOf(uint32 Npc) const { const FString* N = PlayerNames.Find(Npc); return N ? *N : FString(); }
+	/** OnLines n'est pas appele si le modele est coupe, absent ou deborde : les phrases simples suffisent. */
+	void WriteSpeech(const FTalkScene& Scene, ETalkLanguage Language, TFunction<void(const TArray<FString>& Lines, const FString& Why)> OnLines);
+	bool IsWallBetween(const FVector& A, const FVector& B, const APlayerController* PC) const;
 
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
@@ -134,6 +140,5 @@ private:
 	void AskModel(FLive& Talk, const FVector2D& Spot);
 	void PublishViews(UNpcLandSubsystem& Land);
 	void EnsureModel();
-	bool IsWallBetween(const FVector& A, const FVector& B, const APlayerController* PC) const;
 	double NearestListenerCm(const FVector2D& Cm) const;
 };

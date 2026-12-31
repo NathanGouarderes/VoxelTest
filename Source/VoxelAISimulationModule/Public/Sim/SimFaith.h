@@ -7,6 +7,7 @@
 #include "Sim/SimNames.h"
 
 struct FSimWorld;
+struct FSimFact;
 struct FSimDate;
 struct FSimEvent;
 
@@ -216,6 +217,15 @@ VOXELAISIMULATIONMODULE_API int32 RestDayWeight(const FSimWorld& World, const FN
 VOXELAISIMULATIONMODULE_API void PayTithe(FSimWorld& World, FGoodIndex Crop, int32 Kg);
 VOXELAISIMULATIONMODULE_API void AddFaithOptions(const FSimWorld& World, const FNpcRecord& Record, FActivityOptions& Options);
 VOXELAISIMULATIONMODULE_API void ExecuteCeremony(FSimWorld& World);
+/** Ce que dira le sermon : un vrai fait du carnet du clerge. Lecture seule ; ExecuteCeremony et l'affichage lisent la meme chose. */
+struct FSermonPlan
+{
+	const FSimFact* Said = nullptr;      // valide tant que les carnets ne bougent pas
+	int32 Kind = 0;                      // 0 espoir ; 1 calme ; 2 « aidez-les » ; 3 il designe quelqu'un
+	bool  bOther = false;                // celui qu'il designe est d'une autre religion
+	int32 PassedOver = 0;                // des reproches que le ki refuse de faire
+};
+VOXELAISIMULATIONMODULE_API FSermonPlan PlanSermon(const FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void SeedFaiths(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void FaithVillageDay(FSimWorld& World, const FSimDate& Date);
 /** Il demande l'asile au lieu de sa peine. Une fois par affaire. */

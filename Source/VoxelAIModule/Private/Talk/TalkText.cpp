@@ -1,4 +1,5 @@
 #include "Talk/TalkScene.h"
+#include "Sim/SimNames.h"
 #include "Internationalization/Text.h"
 #include "Internationalization/TextFormatter.h"
 #include "Sim/SimTalk.h"
@@ -136,7 +137,7 @@ namespace
 				{ TEXT("{S} a tué {O}. Je l'ai vu de mes yeux."), TEXT("{S} killed {O}. I saw it myself.") },
 				{ TEXT("{S} a tué {O}, on me l'a dit."), TEXT("{S} killed {O}, or so I was told.") },
 				{ TEXT("{S} aurait tué {O}, à ce qu'il paraît."), TEXT("They say {S} killed {O}.") },
-				{ TEXT("J'ai tué {O}. Dieu me pardonne."), TEXT("I killed {O}. God forgive me.") },
+				{ TEXT("J'ai tué {O}. Je ne me le pardonne pas."), TEXT("I killed {O}. I cannot forgive myself.") },
 				{ TEXT("On raconte que tu as tué {O}."), TEXT("They say you killed {O}.") } });
 			Add(EFactType::Stole, {
 				{ TEXT("{S} a volé chez {O}, je l'ai vu de mes yeux."), TEXT("{S} stole from {O}, I saw it myself.") },
@@ -166,7 +167,7 @@ namespace
 				{ TEXT("{S} a mis le feu chez {O}, je l'ai vu de mes yeux."), TEXT("{S} set fire to the house of {O}, I saw it myself.") },
 				{ TEXT("{S} a mis le feu chez {O}, on me l'a dit."), TEXT("{S} set fire to the house of {O}, or so I was told.") },
 				{ TEXT("{S} aurait mis le feu chez {O}, à ce qu'il paraît."), TEXT("They say {S} set fire to the house of {O}.") },
-				{ TEXT("J'ai mis le feu chez {O}. Dieu me pardonne."), TEXT("I set fire to the house of {O}. God forgive me.") },
+				{ TEXT("J'ai mis le feu chez {O}. Je ne me le pardonne pas."), TEXT("I set fire to the house of {O}. I cannot forgive myself.") },
 				{ TEXT("On raconte que tu as mis le feu chez {O}."), TEXT("They say you set fire to the house of {O}.") } });
 			Add(EFactType::FalseWitness, {
 				{ TEXT("{S} a accusé {O} à tort, je l'ai vu de mes yeux."), TEXT("{S} accused {O} falsely, I saw it myself.") },
@@ -348,6 +349,12 @@ namespace
 				{ TEXT("Il paraît que {S} parle d'un grand maître du ki qui serait tombé."), TEXT("They say {S} speaks of a great ki master who has fallen.") },
 				{ TEXT("Un grand maître du ki est tombé. Je n'en dors plus."), TEXT("A great ki master has fallen. I cannot sleep.") },
 				{ TEXT("C'est toi qui racontes qu'un grand maître du ki est tombé ?"), TEXT("Are you the one saying a great ki master has fallen?") } });
+			Add(EFactType::StrangerAtPrayer, {
+				{ TEXT("{S} se tenait au fond, à la cérémonie. Je l'ai vu de mes yeux."), TEXT("{S} stood at the back during the ceremony. I saw it myself.") },
+				{ TEXT("{S} est venu à la cérémonie, on me l'a dit."), TEXT("{S} came to the ceremony, or so I was told.") },
+				{ TEXT("{S} serait venu à la cérémonie, à ce qu'il paraît."), TEXT("They say {S} came to the ceremony.") },
+				{ TEXT("Je suis venu à la cérémonie, pour écouter."), TEXT("I came to the ceremony, to listen.") },
+				{ TEXT("Tu étais à la cérémonie. On t'a remarqué."), TEXT("You were at the ceremony. People noticed you.") } });
 			// Seuls les membres le savent, et son importance est nulle : personne n'en parle de lui-meme. Ces phrases ne nomment rien.
 			Add(EFactType::JoinedSecret, {
 				{ TEXT("{S} est des nôtres. N'en parle à personne."), TEXT("{S} is one of us. Tell no one.") },
@@ -394,7 +401,7 @@ namespace
 		{ TEXT("Il va falloir faire attention."), TEXT("We had better be careful.") } };
 	const FTalkPhrase TalkTextSad[] = {
 		{ TEXT("Quelle misère."), TEXT("What a sorrow.") },
-		{ TEXT("Que Dieu nous garde."), TEXT("God keep us all.") } };
+		{ TEXT("Que le malheur passe loin de nous."), TEXT("May misfortune pass us by.") } };
 	const FTalkPhrase TalkTextNews[] = {
 		{ TEXT("C'est une bonne nouvelle."), TEXT("That is good news.") },
 		{ TEXT("On en parlera encore longtemps."), TEXT("They will talk about it for a long time.") } };
@@ -544,7 +551,7 @@ namespace
 			Table.Add((uint8)EFactType::SetFire, {
 				{ TEXT("{S} a mis le feu à ma maison."), TEXT("{S} set fire to my house.") },
 				{ TEXT("{S} a mis le feu à ta maison, à ce qu'on dit."), TEXT("They say {S} set fire to your house.") },
-				{ TEXT("J'ai mis le feu à ta maison. Dieu me pardonne."), TEXT("I set fire to your house. God forgive me.") },
+				{ TEXT("J'ai mis le feu à ta maison. Je ne me le pardonne pas."), TEXT("I set fire to your house. I cannot forgive myself.") },
 				{ TEXT("Tu as mis le feu à ma maison. Je ne l'oublie pas."), TEXT("You set fire to my house. I do not forget it.") } });
 			Table.Add((uint8)EFactType::FalseWitness, {
 				{ TEXT("{S} m'a {H}|gender(accusé,accusée) à tort."), TEXT("{S} accused me falsely.") },
@@ -609,7 +616,7 @@ namespace
 			bWhen = P == &V->OtherMe;
 		}
 		FString Text = TalkTextFormat(TalkTextPick(*P, Language), Scene, F.Speaker, &F, Language);
-		if (!Text.IsEmpty() && Type != EFactType::Sick && bWhen)
+		if (!Text.IsEmpty() && Type != EFactType::Sick && bWhen && F.DaysAgo != FTalkFact::NoDate)
 		{
 			const FString When = TalkTextPick(TalkTextWhen[TalkTextWhenIndex(F.DaysAgo)], Language);
 			if (Text.Len() + 1 + When.Len() <= TalkScene::MaxChars) { Text += TEXT(" ") + When; }
@@ -670,6 +677,11 @@ FString TalkText::SimpleLine(const FTalkScene& Scene, int32 Line, ETalkLanguage 
 {
 	if (!Scene.Lines.IsValidIndex(Line)) { return FString(); }
 	const FTalkLine& L = Scene.Lines[Line];
+	if (Scene.Speech.IsValidIndex(Line) && !Scene.Speech[Line].IsEmpty())   // phase 11E : une phrase d'un discours
+	{
+		const TCHAR* Code = Language == ETalkLanguage::English ? TEXT("en") : TEXT("fr");
+		if (HasSimName(Code, Scene.Speech[Line])) { return SimNameTextIn(Code, Scene.Speech[Line]).Left(TalkScene::MaxChars); }
+	}
 	const int32 Speaker = L.Who & 1;
 	const FTalkPerson& Me = Scene.Who[Speaker];
 	const FTalkFact* Fact = Scene.Facts.IsValidIndex(L.Fact) ? &Scene.Facts[L.Fact] : nullptr;

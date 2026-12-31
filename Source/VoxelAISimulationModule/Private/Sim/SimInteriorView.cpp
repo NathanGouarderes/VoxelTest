@@ -1,6 +1,8 @@
 #include "Sim/SimInteriorView.h"
 
 #include "Sim/SimWorld.h"
+#include "Sim/SimFaith.h"
+#include "Sim/SimGather.h"
 #include "Sim/SimDailyLife.h"
 #include "Sim/SimHealth.h"
 #include "Sim/SimInjury.h"
@@ -29,6 +31,22 @@ namespace
 	EInsidePosture InsPosture(const FSimWorld& World, const FNpcRecord& R)
 	{
 		if (IsBedridden(World, R.Identity.Id)) { return EInsidePosture::SickBed; }
+		// Phase 11E : trois minutes de priere avant le repas ou le travail, pour qui montre une foi assez forte.
+		const FNpcActivity& A = R.State.Activity;
+		if ((A.Type == ENpcActivity::Eat || A.Type == ENpcActivity::Work) && World.Now >= A.Arrive && World.Now - A.Arrive < 180)
+		{
+			const FSimFaith* F = FaithOf(World, R);
+			if (F && (F->Faith >= 50 || F->Has(FaithFlag::Pretends)))
+			{
+				switch (GatherView::ShownPower(World, R))
+				{
+				case EPowerSource::Ki:    return EInsidePosture::PrayKi;
+				case EPowerSource::Mana:  return EInsidePosture::PrayMana;
+				case EPowerSource::Fruit: return EInsidePosture::PrayFruit;
+				default: break;
+				}
+			}
+		}
 		switch (R.State.Activity.Type)
 		{
 		case ENpcActivity::Sleep:    return EInsidePosture::Sleep;
@@ -61,6 +79,7 @@ void InteriorView::CollectInside(const FSimWorld& World, FLocationId Where, TArr
 		const FNpcActivity& A = R.State.Activity;
 		if (A.Location != Where || !IsSimulatedNpc(R) || A.Arrive > World.Now || A.Type == ENpcActivity::None) { continue; }
 		if (JusticeOn(World) && FindHeld(World, R.Identity.Id)) { continue; }          // il est chez le prevot
+		if (A.Type == ENpcActivity::Ceremony || A.Type == ENpcActivity::Assembly || A.Type == ENpcActivity::Feast) { continue; }   // phase 11E : dehors, avec les autres
 		if (Out.Num() >= MaxPerRoom) { break; }
 		Out.Add(InsBody(World, R, InsPosture(World, R)));
 	}
@@ -113,7 +132,8 @@ void InteriorView::CollectPrison(const FSimWorld& World, TArray<FSimInsideView>&
 const TCHAR* InteriorView::PostureName(EInsidePosture P)
 {
 	static const TCHAR* Names[] = { TEXT("debout"), TEXT("dort"), TEXT("assis"), TEXT("mange"), TEXT("boit"), TEXT("travaille"), TEXT("soigne"), TEXT("alite"),
-		TEXT("enferme"), TEXT("au pilori"), TEXT("interroge"), TEXT("interroge les autres"), TEXT("sous un drap"), TEXT("regarde") };
+		TEXT("enferme"), TEXT("au pilori"), TEXT("interroge"), TEXT("interroge les autres"), TEXT("sous un drap"), TEXT("regarde"),
+		TEXT("prie (ki)"), TEXT("prie (mana)"), TEXT("prie (fruits)") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EInsidePosture::Count);
 	return P < EInsidePosture::Count ? Names[(int32)P] : TEXT("?");
 }

@@ -1,4 +1,6 @@
 #include "Talk/TalkScene.h"
+#include "Sim/SimLegend.h"
+#include "Sim/SimNames.h"
 #include "Sim/SimEmotion.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -99,6 +101,45 @@ namespace
 		return false;
 	}
 
+	// Phase 11E : le nom d'une legende ou d'un maitre. Il n'est jamais dans une demande, il ne doit donc jamais revenir.
+	bool TalkPromptLegend(const FString& Lower)
+	{
+		static const TSet<FString> Names = []
+		{
+			TSet<FString> Out;
+			const TSharedPtr<const FLegendBook> Book = LoadDefaultLegends();
+			auto Add = [&Out](const FString& Name) { TArray<FTalkPromptToken> Parts; TalkPromptTokens(Name, Parts); for (const FTalkPromptToken& P : Parts) { if (P.Text.Len() > 2) { Out.Add(P.Text.ToLower()); } } };
+			if (Book.IsValid()) { for (const FLegendDef& L : Book->Legends) { Add(L.Name); } for (const FMasterDef& M : Book->Masters) { Add(M.Name); } }
+			return Out;
+		}();
+		return Names.Contains(Lower);
+	}
+
+	// Phase 11E : la consigne d'un discours. Il recoit l'ecole, le sujet, les faits, le caractere et le public ; il ne decide de rien.
+	void TalkPromptSpeech(const FTalkScene& S, ETalkLanguage Language, FString& OutSystem, FString& OutUser)
+	{
+		const bool bFr = Language == ETalkLanguage::French;
+		const FTalkPerson& P = S.Who[0];
+		OutSystem = bFr
+			? TEXT("Tu donnes sa voix à une personne qui parle devant tout un village du Moyen Âge, dans un jeu. Chaque phrase est donnée avec son sens exact. Dis la même chose autrement, avec ses mots à elle : simple, à voix haute, sans emphase. ")
+			  TEXT("Règles : même nombre de répliques, même ordre, « qui » vaut toujours 0. Une phrase courte, deux au plus. N'ajoute aucun événement, aucun nom, aucun nombre, aucune force, aucun dieu. Garde tous les noms cités, et le doute (« on m'a dit »). Aucun mot moderne. Écris en français.")
+			: TEXT("You give a voice to one person who speaks before a whole medieval village, in a game. Each line is given with its exact meaning. Say the same thing differently, in their own words: plain, aloud, without pomp. ")
+			  TEXT("Rules: same number of lines, same order, \"qui\" is always 0. One short sentence, two at most. Add no event, no name, no number, no strength, no god. Keep every name given, and any doubt (\"I was told\"). No modern word. Write in English.");
+		const FString First = TalkText::FirstName(P.Name);
+		OutUser = bFr
+			? FString::Printf(TEXT("Saison : %s. Public : %d villageois.\n0 = %s, %d ans, %s"), TalkPromptSeasons[S.Season & 3].Fr, (int32)S.Audience, *First, (int32)P.Age, P.Name.bFemale ? TEXT("une femme") : TEXT("un homme"))
+			: FString::Printf(TEXT("Season: %s. Audience: %d villagers.\n0 = %s, %d years old, %s"), TalkPromptSeasons[S.Season & 3].En, (int32)S.Audience, *First, (int32)P.Age, P.Name.bFemale ? TEXT("a woman") : TEXT("a man"));
+		if (P.Trait != 0)
+		{
+			const FTalkPromptWord& W = TalkPromptTraits[(FMath::Abs(P.Trait) - 1) % UE_ARRAY_COUNT(TalkPromptTraits)][P.Trait < 0 ? 1 : 0];
+			OutUser += bFr ? FString::Printf(TEXT(", caractère %s"), W.Fr) : FString::Printf(TEXT(", %s by nature"), W.En);
+		}
+		if (!S.School.IsEmpty()) { OutUser += (bFr ? TEXT(", école : ") : TEXT(", school: ")) + SimNameTextIn(bFr ? TEXT("fr") : TEXT("en"), FString::Printf(TEXT("School.%s.The"), *S.School)); }
+		OutUser += bFr ? TEXT("\nRépliques :\n") : TEXT("\nLines:\n");
+		for (int32 i = 0; i < S.Lines.Num(); ++i) { OutUser += FString::Printf(TEXT("%d. qui 0 : %s\n"), i + 1, *TalkText::SimpleLine(S, i, Language)); }
+		OutUser += bFr ? TEXT("Écris ces répliques en français.") : TEXT("Write these lines in English.");
+	}
+
 	int32 TalkPromptNumber(const FString& Lower)
 	{
 		static const TMap<FString, int32> Numbers = {
@@ -115,6 +156,7 @@ void TalkText::BuildPrompt(const FTalkScene& Scene, ETalkLanguage Language, FStr
 {
 	TArray<FString> Real;
 	const FTalkScene S = TalkPromptMask(Scene, Real);
+	if (S.IsSpeech()) { TalkPromptSpeech(S, Language, OutSystem, OutUser); return; }
 	const bool bFr = Language == ETalkLanguage::French;
 	OutSystem = bFr
 		? TEXT("Tu donnes leur voix à deux villageois du Moyen Âge, dans un jeu. Chaque réplique est donnée avec son sens exact. ")
@@ -230,7 +272,7 @@ bool TalkText::CheckAnswer(const FTalkScene& Scene, ETalkLanguage Language, cons
 	TSharedPtr<FJsonObject> Root;
 	const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
 	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<TCHAR>::Create(Json), Root) || !Root.IsValid() || !Root->TryGetArrayField(TEXT("lignes"), Rows)) { return Fail(TEXT("JSON illisible")); }
-	if (Rows->Num() != Scene.Lines.Num() || Rows->Num() < TalkScene::MinLines || Rows->Num() > TalkScene::MaxLines) { return Fail(FString::Printf(TEXT("%d repliques au lieu de %d"), Rows->Num(), Scene.Lines.Num())); }
+	if (Rows->Num() != Scene.Lines.Num() || Rows->Num() < (Scene.IsSpeech() ? 1 : TalkScene::MinLines) || Rows->Num() > TalkScene::MaxLines) { return Fail(FString::Printf(TEXT("%d repliques au lieu de %d"), Rows->Num(), Scene.Lines.Num())); }
 
 	TArray<FString> Real;
 	const FTalkScene S = TalkPromptMask(Scene, Real);
@@ -288,6 +330,7 @@ bool TalkText::CheckAnswer(const FTalkScene& Scene, ETalkLanguage Language, cons
 			const FString& Word = Tokens[t].Text;
 			const FString Lower = Word.ToLower();
 			if (Names.Contains(Lower)) { continue; }
+			if (TalkPromptLegend(Lower)) { return FString::Printf(TEXT("nom de legende absent de la demande : %s"), *Word); }
 			if (Lower.StartsWith(TEXT("joueur_"))) { return FString::Printf(TEXT("joueur inconnu : %s"), *Word); }
 			const bool bCapital = FChar::IsUpper(Word[0]);
 			const bool bKnown = IsKnownName(Word);

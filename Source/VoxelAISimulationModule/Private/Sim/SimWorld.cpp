@@ -49,6 +49,7 @@ namespace
 		SimWorldRealm = 23,                                   // + les pays, les lois, les cours
 		SimWorldSociety = 24,                                 // + les groupes, l'assemblee, les rangs, la servitude
 		SimWorldLegend = 25,                                  // + l'energie, les legendes, les branches, les fetes. Jamais la vraie force
+		SimWorldSeen = 26,                                    // + ce que chaque joueur a entendu dire
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -1080,6 +1081,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 25 : la phase 11D. Plus ancien : chacun recoit son energie la nuit prochaine. ---
 	if (Version >= SimWorldLegend) { SerializeLegendBlock(Ar, World); SerializeFeasts(Ar, World); }
 	else if (Ar.IsLoading()) { World.Legends = FSimLegends(); World.Feasts = FSimFeasts(); if (!World.LegendBook.IsValid()) { World.LegendBook = LoadDefaultLegends(); } }
+
+	// --- Version 26 : la phase 11E. Plus ancien : la page est vide. ---
+	if (Version >= SimWorldSeen) { SerializeHeard(Ar, World); }
+	else if (Ar.IsLoading()) { World.Heard.Empty(); }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

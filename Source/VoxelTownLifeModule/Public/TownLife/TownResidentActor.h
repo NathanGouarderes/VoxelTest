@@ -62,6 +62,8 @@ public:
 	USkeletalMeshComponent* GetBody() const { return Body; }
 	// Phase 9D : un bandage par partie du corps blessee (2 bits par EFightPart). 0 : aucun.
 	void SetWounds(uint8 Wounds);
+	// Phase 11E : l'embleme sur la poitrine. Shape vide et Mesh nul : aucun. Mesh : le modele de l'utilisateur.
+	void SetEmblem(const FString& Shape, UMaterialInterface* Look, UStaticMesh* Mesh);
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Vie des villes") TObjectPtr<USkeletalMeshComponent> Body;
@@ -70,6 +72,7 @@ private:
 
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Bandages[4];
 	uint8 WoundsShown = 0;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Emblem[2];
 
 	enum class EGait : uint8 { Idle, Walk, Run };   // dans l'ordre des animations de UTownAnimInstance
 

@@ -7,6 +7,20 @@
 // Phase 11A : les noms. Prefixe "Nam".
 namespace
 {
+	// Phase 11E : les discours simples, a part des noms.
+	FName NamSpeeches(const TCHAR* Language)
+	{
+		static const FName Fr = TEXT("SimSpeechesFr"), En = TEXT("SimSpeechesEn");
+		static const bool bLoaded = []
+		{
+			LOCTABLE_FROMFILE_GAME("SimSpeechesFr", "SimSpeechesFr", "SimCatalog/Speeches_fr.csv");
+			LOCTABLE_FROMFILE_GAME("SimSpeechesEn", "SimSpeechesEn", "SimCatalog/Speeches_en.csv");
+			return true;
+		}();
+		(void)bLoaded;
+		return FCString::Strcmp(Language, TEXT("en")) == 0 ? En : Fr;
+	}
+
 	FName NamTable(const TCHAR* Language)
 	{
 		// Une table par langue, chargee une fois. Le fichier est dans Content : DefaultGame.ini l'empaquete deja.
@@ -23,7 +37,7 @@ namespace
 
 	bool NamFind(const TCHAR* Language, const FString& Key, FString& Out)
 	{
-		const FStringTableConstPtr Table = FStringTableRegistry::Get().FindStringTable(NamTable(Language));
+		const FStringTableConstPtr Table = FStringTableRegistry::Get().FindStringTable(Key.StartsWith(TEXT("Speech.")) ? NamSpeeches(Language) : NamTable(Language));
 		return Table.IsValid() && Table->GetSourceString(Key, Out);
 	}
 }

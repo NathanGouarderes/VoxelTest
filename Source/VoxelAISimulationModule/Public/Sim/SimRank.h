@@ -47,6 +47,8 @@ VOXELAISIMULATIONMODULE_API ERank NextRank(const FRankRules& Rules, const FRankV
 VOXELAISIMULATIONMODULE_API ERank RankOf(const FSimWorld& World, const FNpcRecord& Record);
 VOXELAISIMULATIONMODULE_API void RankNewYear(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API const TCHAR* RankName(const FSimWorld& World, ERank Rank);
+/** Phase 11E, pour la fiche : ses groupes, sa loyaute, son rang et ce qui lui manque pour monter. */
+VOXELAISIMULATIONMODULE_API FString FormatRankSheet(const FSimWorld& World, FNpcId Id);
 VOXELAISIMULATIONMODULE_API FString DescribeRanks(const FSimWorld& World);
 VOXELAISIMULATIONMODULE_API bool ValidateRanks(const FSimWorld& World, FString& OutError);
 VOXELAISIMULATIONMODULE_API FArchive& operator<<(FArchive& Ar, FSimRank& R);

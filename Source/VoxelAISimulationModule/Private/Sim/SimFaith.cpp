@@ -871,7 +871,7 @@ FString FormatFaithSheet(const FSimWorld& World, FNpcId Id)
 	const FNpcRecord* R = World.FindNpc(Id);
 	const FSimFaith* F = R ? FaithOf(World, *R) : nullptr;
 	if (!F) { return FString(); }
-	FString Text = FString::Printf(TEXT("Foi : %s, %d/100%s%s%s%s\n"), *SchoolText(World, F->School), F->Faith, F->Has(FaithFlag::Pretends) ? TEXT(" ; il fait semblant") : TEXT(""),
+	FString Text = FString::Printf(TEXT("Foi : %s, %d/100, energie %d%s%s%s%s\n"), *SchoolText(World, F->School), F->Faith, (int32)F->Potential, F->Has(FaithFlag::Pretends) ? *FString::Printf(TEXT(" ; il fait semblant, et montre %s"), *SchoolText(World, World.Cult.Dominant)) : TEXT(""),
 		F->Has(FaithFlag::Bearer) ? TEXT(" ; porteur") : TEXT(""), F->Has(FaithFlag::Changed) ? TEXT(" ; converti dans l'annee") : TEXT(""), F->Has(FaithFlag::Pupil) ? TEXT(" ; eleve du clerge") : TEXT(""));
 	if (const FSchoolDef* S = SchoolDef(World, F->School))
 	{

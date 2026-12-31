@@ -584,6 +584,7 @@ void UTownLifeSubsystem::TickCrowd()
 	Crowd->UpdateSimTalks(SimTalks, *M, GameSeconds, Population.TimeScale, Viewers);   // d'abord : un paysan qui parle quitte son sillon
 	Crowd->UpdateSimWorkers(SimView, *M, GameSeconds, Population.TimeScale, Viewers);
 	Crowd->UpdateInside(SimRooms, [this](int32 Id) { return GetRoom(Id); }, GetPrison(SimSiteId), SimTalks, *M, GameSeconds, Population.TimeScale, Viewers);
+	Crowd->UpdateGather(SimGathers, *M, GameSeconds, Population.TimeScale, Viewers);
 }
 
 void UTownLifeSubsystem::SetSimVillage(int32 SiteId, const FSimFieldView& View)
@@ -598,6 +599,7 @@ void UTownLifeSubsystem::ClearSimVillage()
 	SimView = FSimFieldView();
 	SimTalks.Reset();
 	SimRooms.Reset();
+	SimGathers.Reset();
 }
 
 const FTownRoom* UTownLifeSubsystem::GetRoom(int32 BuildingId)
@@ -633,6 +635,50 @@ const FTownRoom* UTownLifeSubsystem::GetRoom(int32 BuildingId)
 	return nullptr;
 }
 
+void UTownLifeSubsystem::CollectWet(double ExtraCm, TArray<FVector>& Out) const
+{
+	const AChunckManager* M = Manager.Get();
+	if (!M) return;
+	for (const FRiverTrace& R : M->GetGeneratedRivers())
+	{
+		for (int32 k = 0; k < R.Points.Num(); ++k)
+		{
+			const double Bed = R.WidthM.IsValidIndex(k) ? R.WidthM[k] * 50.0 : 500.0;
+			Out.Emplace(R.Points[k].X * (double)VoxelSizeCm, R.Points[k].Y * (double)VoxelSizeCm, Bed + ExtraCm);
+		}
+	}
+}
+
+EGatherSite UTownLifeSubsystem::GetGatherSite(const FVector2D& NearCm, double RadiusCm, FVector2D& OutCm)
+{
+	if (!BuiltFrom.IsValid()) return EGatherSite::Searching;
+	if (GatherPlan != BuiltFrom.Get()) { GatherPlan = BuiltFrom.Get(); GatherSites.Reset(); }
+	// Le rayon par pas de 3 m : dix personnes de plus ne deplacent pas l'assemblee.
+	const int32 Size = FMath::DivideAndRoundUp((int32)RadiusCm, 300);
+	const FIntVector Key((int32)(NearCm.X / 100.0), (int32)(NearCm.Y / 100.0), Size);
+	if (const TSharedPtr<FGatherSite, ESPMode::ThreadSafe>* Known = GatherSites.FindByPredicate([&Key](const TSharedPtr<FGatherSite, ESPMode::ThreadSafe>& X) { return X->Key == Key; }))
+	{
+		const FGatherSite& S = **Known;
+		if (!S.bDone) return EGatherSite::Searching;
+		OutCm = S.Cm;
+		return S.bFound ? EGatherSite::Found : EGatherSite::None;
+	}
+	// La recherche prend jusqu'a 15 ms dans une rue serree : hors du fil principal, comme les interieurs.
+	const TSharedPtr<FGatherSite, ESPMode::ThreadSafe> S = MakeShared<FGatherSite, ESPMode::ThreadSafe>();
+	S->Key = Key;
+	GatherSites.Add(S);
+	TArray<FVector> Wet;
+	CollectWet(200.0, Wet);
+	UE::Tasks::Launch(UE_SOURCE_LOCATION, [S, Plan = BuiltFrom, NearCm, Size, Vox = VoxelSizeCm, Wet = MoveTemp(Wet)]()
+	{
+		const double T0 = FPlatformTime::Seconds();
+		S->bFound = TownGather::FindSite(*Plan, NearCm, Size * 300.0, Vox, Wet, S->Cm);
+		UE_LOG(LogTownLife, Display, TEXT("RASSEMBLEMENTS | %s en (%.0f m, %.0f m), rayon %d m, %.2f ms hors du fil principal"), S->bFound ? TEXT("une place") : TEXT("AUCUNE place"), S->Cm.X / 100.0, S->Cm.Y / 100.0, Size * 3, (FPlatformTime::Seconds() - T0) * 1000.0);
+		S->bDone = true;
+	});
+	return EGatherSite::Searching;
+}
+
 const TownPrison::FSite& UTownLifeSubsystem::GetPrison(int32 SiteId)
 {
 	if (SiteId != PrisonFor && BuiltFrom.IsValid())
@@ -640,18 +686,7 @@ const TownPrison::FSite& UTownLifeSubsystem::GetPrison(int32 SiteId)
 		PrisonFor = SiteId;
 		// Les rivieres : le plan des rues ne les connait pas, et le decor se posait dans l'eau.
 		TArray<FVector> Wet;
-		if (const AChunckManager* M = Manager.Get())
-		{
-			const double Half = 0.5 * FMath::Max(TownPrison::WidthCm, TownPrison::DepthCm) * UE_SQRT_2;
-			for (const FRiverTrace& R : M->GetGeneratedRivers())
-			{
-				for (int32 k = 0; k < R.Points.Num(); ++k)
-				{
-					const double Bed = R.WidthM.IsValidIndex(k) ? R.WidthM[k] * 50.0 : 500.0;
-					Wet.Emplace(R.Points[k].X * (double)VoxelSizeCm, R.Points[k].Y * (double)VoxelSizeCm, Bed + Half + 600.0);
-				}
-			}
-		}
+		CollectWet(0.5 * FMath::Max(TownPrison::WidthCm, TownPrison::DepthCm) * UE_SQRT_2 + 600.0, Wet);
 		PrisonSite = SiteId == INDEX_NONE ? TownPrison::FSite() : TownPrison::FindSite(*BuiltFrom, SiteId, VoxelSizeCm, Wet);
 		if (PrisonSite.bFound) UE_LOG(LogTownLife, Display, TEXT("INTERIEURS | decor du prevot en (%.0f m, %.0f m)"), PrisonSite.Cm.X / 100.0, PrisonSite.Cm.Y / 100.0);
 	}

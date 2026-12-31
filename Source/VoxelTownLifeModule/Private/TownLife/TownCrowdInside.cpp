@@ -5,6 +5,7 @@
 #include "Sim/SimFight.h"
 #include "Sim/SimTalkView.h"
 #include "TownLife/TownCharacterSet.h"
+#include "TownLife/TownGather.h"
 #include "TownLife/TownInterior.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -44,6 +45,9 @@ namespace
 		case EInsidePosture::Questioner: Act.Gesture = ETownGesture::Speak; break;
 		case EInsidePosture::Pillory:    Act.Gesture = ETownGesture::Pilloried; break;
 		case EInsidePosture::Watch:      Act.Gesture = ETownGesture::Listen; break;
+		case EInsidePosture::PrayKi:     Act.Gesture = ETownGesture::PrayKi; break;
+		case EInsidePosture::PrayMana:   Act.Gesture = ETownGesture::PrayMana; break;
+		case EInsidePosture::PrayFruit:  Act.Gesture = ETownGesture::PrayFruit; break;
 		default: break;
 		}
 	}
@@ -247,10 +251,23 @@ void ATownCrowdActor::UpdateInside(const TArray<FTownRoomView>& Rooms, TFunction
 			for (int32 k = 0; k < 2; ++k)
 			{
 				const int32 At = P.Room->Spots.Num() - 1 - k;
-				if (At < 4 || At < P.View->People.Num()) { continue; }
+				if (At < 4 || At < P.View->People.Num() || P.View->Decor > 0) { continue; }
 				const FTownSpot& S = P.Room->Spots[At];
 				if (k == 0) { Put(4, S.Cm + FVector(0.0, 0.0, 45.0), 0.f, FVector(60.0, 60.0, 90.0)); }
 				else { Put(0, S.Cm + FVector(0.0, 0.0, 25.0), S.Yaw + 90.f, FVector(95.0, 48.0, 50.0)); }
+			}
+			// Le lieu sacre : des objets de sa religion, aux places que personne ne prend (les dernieres d'abord).
+			for (int32 k = 0; P.View->Decor > 0 && k < 6; ++k)
+			{
+				const int32 At = P.Room->Spots.Num() - 1 - k;
+				if (At < P.View->People.Num() || At < 0) { break; }
+				const FTownSpot& S = P.Room->Spots[At];
+				TArray<TownGather::FPiece> Pieces;
+				TownGather::ChurchPieces((EPowerSource)P.View->Decor, k, Pieces);
+				const FRotator Turn(0.f, S.Yaw, 0.f);
+				static const int32 Slot[7] = { 0, 1, 2, 3, 4, 5, 1 };       // la flamme d'une lampe : du metal clair
+				for (const TownGather::FPiece& B : Pieces) { Put(Slot[FMath::Min<int32>(B.Look, 6)], S.Cm + Turn.RotateVector(B.Center), S.Yaw + B.Yaw, B.Size); }
+				Key = HashCombineFast(Key, (uint32)At + 500u * P.View->Decor);
 			}
 			Key = HashCombineFast(Key, (uint32)P.View->BuildingId);
 		}

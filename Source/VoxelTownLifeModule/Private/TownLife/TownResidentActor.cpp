@@ -102,6 +102,7 @@ void ATownResidentActor::Assign(int32 InResident, uint32 InSeed, float HeightCm,
 void ATownResidentActor::Release()
 {
 	ResidentIndex = INDEX_NONE;
+	SetEmblem(FString(), nullptr, nullptr);
 	SetActorHiddenInGame(true);
 	Body->SetComponentTickEnabled(false);
 }
@@ -198,6 +199,41 @@ void ATownResidentActor::SetWounds(uint8 Wounds)
 			Bandages[k] = C;
 		}
 		if (Bandages[k]) Bandages[k]->SetVisibility(Severity >= 2);
+	}
+}
+
+void ATownResidentActor::SetEmblem(const FString& Shape, UMaterialInterface* Look, UStaticMesh* Mesh)
+{
+	// Des formes simples, plates, cousues sur la poitrine. X : l'os (vers le haut), Y : devant, Z : le cote.
+	struct FPart { bool bRound; FVector At, Size; float Roll; };
+	TArray<FPart, TInlineAllocator<2>> Parts;
+	if (Mesh) { Parts.Add({ false, FVector(9.0, 12.0, 0.0), FVector(100.0), 0.f }); }
+	else if (Shape == TEXT("Disc")) { Parts.Add({ true, FVector(9.0, 13.0, 0.0), FVector(12.0, 12.0, 2.0), 0.f }); }
+	else if (Shape == TEXT("Ring")) { Parts.Add({ true, FVector(9.0, 13.0, 0.0), FVector(14.0, 14.0, 2.0), 0.f }); Parts.Add({ true, FVector(9.0, 14.2, 0.0), FVector(8.0, 8.0, 1.6), 0.f }); }
+	else if (Shape == TEXT("Bar")) { Parts.Add({ false, FVector(9.0, 13.0, 0.0), FVector(16.0, 2.0, 4.5), 0.f }); }
+	else if (Shape == TEXT("Square")) { Parts.Add({ false, FVector(9.0, 13.0, 0.0), FVector(11.0, 2.0, 11.0), 0.f }); }
+	else if (Shape == TEXT("Diamond")) { Parts.Add({ false, FVector(9.0, 13.0, 0.0), FVector(10.0, 2.0, 10.0), 45.f }); }
+	else if (Shape == TEXT("Wave")) { Parts.Add({ false, FVector(12.0, 13.0, -1.5), FVector(3.0, 2.0, 13.0), 0.f }); Parts.Add({ false, FVector(6.5, 13.0, 1.5), FVector(3.0, 2.0, 13.0), 0.f }); }
+	static const FName Bone(TEXT("spine_03"));
+	for (int32 k = 0; k < 2; ++k)
+	{
+		const bool bOn = Parts.IsValidIndex(k) && Body->GetBoneIndex(Bone) != INDEX_NONE;
+		if (bOn && !Emblem[k])
+		{
+			UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetCastShadow(false);
+			C->SetupAttachment(Body, Bone);
+			C->RegisterComponent();
+			Emblem[k] = C;
+		}
+		if (!Emblem[k]) continue;
+		Emblem[k]->SetVisibility(bOn);
+		if (!bOn) continue;
+		Emblem[k]->SetStaticMesh(Mesh ? Mesh : Parts[k].bRound ? PropLook.Cylinder : PropLook.Cube);
+		if (!Mesh) Emblem[k]->SetMaterial(0, k == 1 && Shape == TEXT("Ring") ? PropLook.Cloth : Look);
+		const FQuat Turn = Parts[k].bRound ? FRotator(0.f, 0.f, 90.f).Quaternion() : FRotator(Parts[k].Roll, 0.f, 0.f).Quaternion();
+		Emblem[k]->SetRelativeTransform(FTransform(Turn, Parts[k].At, Parts[k].Size / 100.0));
 	}
 }
 

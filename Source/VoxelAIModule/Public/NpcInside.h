@@ -34,6 +34,7 @@ struct FNpcRoomRep
 	UPROPERTY() int32 Building = 0;
 	UPROPERTY() uint8 Kind = 0;
 	UPROPERTY() uint8 Type = 0;
+	UPROPERTY() uint8 Decor = 0;                             // phase 11E : EPowerSource, pour le lieu sacre
 	UPROPERTY() TArray<FNpcInsideRep> People;
 };
 

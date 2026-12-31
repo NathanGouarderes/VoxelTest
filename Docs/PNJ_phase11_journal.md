@@ -1,6 +1,6 @@
 # Phase 11 — journal
 
-État : **11A à 11D faites ; 11E à faire**.
+État : **terminée**.
 
 ## 11A : croire
 
@@ -90,4 +90,21 @@ Sauvegarde version 25. Commandes `VoxelAI.Legend`, `VoxelAI.Drain`, `VoxelAI.Mas
 **À confirmer par toi** : les trois grands maîtres ne peuvent pas tomber (`bCanFall` à `false`), sauf par `VoxelAI.Master.Fall`.
 
 **Avant une publication** : les noms de pouvoirs repris d'œuvres existantes doivent être remplacés. Ils ne sont que dans `Names_fr.csv` et `Names_en.csv`.
+
+## 11E : voir
+
+**Fait** : les cérémonies, les assemblées et les fêtes se voient dehors ; un geste de prière par religion ; une courte prière avant le repas ou le travail ; le vrai vote à main levée ; tables, feu, danse et concours ; le lieu sacré décoré selon sa religion ; une table de tenues et d'emblèmes ; des discours écrits par le modèle de langage, avec au moins trois textes de secours ; une page « ce que j'ai entendu » (touche `N`) ; le rang dans la fiche.
+Le joueur assiste seulement. Sauvegarde version 26. Réglage d'essai : `VoxelAI.VillageSchool`.
+
+**Vérifié** : 263 essais réussis sur 263. Une correction de la 11C (la servitude s'arrête à l'heure où la loi est lue) est arrivée ensuite : les essais de la société et des pays ont été rejoués, 23 sur 23.
+- **regarder ne change rien** : neuf villages de vingt ans donnent, jour par jour, les mêmes 73 colonnes que la 11D ;
+- **dans le vrai jeu** : une cérémonie de chaque religion, un vote et une fête, photographiés ;
+- **affichage** : 0,19 à 0,26 ms par image en moyenne, dans les cinq scènes, avec 40 personnages et 360 silhouettes, 1,8 ms au pire pour 2 permises ;
+- **serveur** : 1,2 ms au pire
+- **coût de calcul de toute la phase 11** : +8,9 % par rapport à la phase 10, pour 10 % permis (six paires, machine calme). Les cours des pays y comptent pour 1,6 %.
+
+**Écarts avec le document**
+- 400 personnes envoyées au plus par scène, dont 40 vrais personnages ; les autres sont des silhouettes ;
+- les 40 vrais personnages portent tous le même habit, faute de modèles : `Outfits.json` attend les tiens ;
+- le joueur ne prie pas, ne vote pas et ne participe pas aux concours : c'est ta décision.
 
