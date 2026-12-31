@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "FVoxelBrushIndex.h"
+#include "Collapse/VoxelCollapse.h"
 
 /**
  * Sol analytique : briques pures (aucun UObject, aucun etat), testables hors du moteur.
@@ -19,6 +20,11 @@ namespace VoxelColumn
         for (const int32 OpIndex : OpIndices)
         {
             const FVoxelBrushOp& Op = Index.GetOp(OpIndex);
+            if (Op.Type == EVoxelBrushType::Patch)
+            {
+                if (Op.Patch.IsValid()) { Op.Patch->ApplyColumn(X, Y, ZMin, 1, Count, Mats); }   // [Effondrement]
+                continue;
+            }
             const int64 R = FMath::Max<int64>(Op.RadiusVoxels, 0);
             const int64 DX = (int64)X - Op.CenterVoxel.X;
             const int64 DY = (int64)Y - Op.CenterVoxel.Y;

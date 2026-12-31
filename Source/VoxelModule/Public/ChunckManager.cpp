@@ -1722,13 +1722,18 @@ void AChunckManager::FlushReplicatedBrushOps()
     int32 Applied = 0;                                          // compteur du budget de cette frame
     while (Applied < MaxReplicatedOpsPerFrame)                  // plafond : un late joiner avec 5 000 ops ne gele pas l'image
     {
+        if (!IsNextPatchReady())
+        {
+            break;                                              // [Effondrement] son contenu se calcule sur un autre fil
+        }
         FVoxelBrushOp Op;                                       // copie locale de l'operation
         if (!PendingReplicatedOps.RemoveAndCopyValue(NextSeqToApply, Op))   // la suivante dans l'ordre est-elle la ?
         {
             break;                                              // non : un trou, la ligne n'est pas encore arrivee, on attend
         }
         ApplyBrushOpToWorld(Op);                                // exactement le chemin du serveur
-        OnBrushOpCommitted.Broadcast(Op);
+        if (Op.Type == EVoxelBrushType::Patch) { OnPatchCommitted.Broadcast(Op); }   // [Effondrement] ce n'est pas un trou
+        else { OnBrushOpCommitted.Broadcast(Op); }
         ++NextSeqToApply;                                       // on avance d'un cran dans l'ordre global
         ++Applied;                                              // consomme le budget
     }
@@ -3110,6 +3115,10 @@ bool AChunckManager::ApplyBrushOp(TArray<FVoxelDataStructure>& Voxels,
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_ApplyBrushOp);
 
+    if (Op.Type == EVoxelBrushType::Patch)
+    {
+        return ApplyPatchOp(Voxels, ChunkCoord, LOD, ChunkSize, Op);   // [Effondrement] voir ChunckManagerCollapse.cpp
+    }
     bool bModified = false;
     int32 Step = 1 << LOD; 
     int32 SubSize = ChunkSize >> LOD;

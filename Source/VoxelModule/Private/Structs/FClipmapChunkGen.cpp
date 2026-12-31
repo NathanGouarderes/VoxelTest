@@ -1,4 +1,5 @@
 #include "../../Public/Structs/FClipmapChunkGen.h"
+#include "Collapse/VoxelCollapse.h"
 #include "../../Public/ChunckManager.h"   // AChunckManager::GenerateGreedyMeshVolume (statique)
 
 namespace
@@ -136,6 +137,15 @@ void FClipmapChunkGen::Run(const FClipmapChunkJob& Job, FTerrainGenerator& Gener
         TRACE_CPUPROFILER_EVENT_SCOPE(Voxel_ClipmapChunkBrush);
         for (const FVoxelBrushOp& Op : Job.BrushOps)
         {
+            if (Op.Type == EVoxelBrushType::Patch)
+            {
+                for (int32 i = 0; Op.Patch.IsValid() && i < PS * PS; ++i)   // [Effondrement] une colonne a la fois
+                {
+                    Op.Patch->ApplyColumn((int32)(O[0] + (i % PS - 1) * Step), (int32)(O[1] + (i / PS - 1) * Step), (int32)(O[2] - Step),
+                        (int32)Step, PS, &Pad[i].Material.Id, PS * PS * (int32)sizeof(FVoxelDataStructure));
+                }
+                continue;
+            }
             const int64 R = Op.RadiusVoxels;
             const int64 R2 = R * R;
             const int64 C[3] = { Op.CenterVoxel.X, Op.CenterVoxel.Y, Op.CenterVoxel.Z };

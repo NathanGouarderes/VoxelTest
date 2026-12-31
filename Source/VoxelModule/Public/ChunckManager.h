@@ -216,6 +216,20 @@ public:
 	void ShutdownWorldJournals();  // debut de EndPlay
 	void PublishBrushOpToNetJournal(const FVoxelBrushOp& Op);
 
+	// ---- [Effondrement] corps dans Private/Collapse/ChunckManagerCollapse.cpp ----
+	/** SERVEUR : ajoute une ligne « resultat d'effondrement » au journal et l'applique. Rend son Seq. */
+	int32 CommitPatch(FVoxelBrushOp Op);
+	/** Photo du monde pour un calcul sur un autre fil. Les editions ponctuelles de la boite sont copiees. */
+	void SnapshotForCollapse(const FIntVector& MinVox, const FIntVector& MaxVox, struct FCollapseWorld& Out) const;
+	int32 LastBrushSeq() const { return NextBrushSeq - 1; }
+	/** CLIENT : pose le contenu d'une ligne recue sans lui. */
+	void SetPendingPatch(int32 Seq, const TSharedPtr<const FVoxelPatch, ESPMode::ThreadSafe>& Patch);
+	static bool ApplyPatchOp(TArray<FVoxelDataStructure>& Voxels, FIntVector ChunkCoord, int32 LOD, int32 ChunkSize, const FVoxelBrushOp& Op);
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnPatchNeeded, const FVoxelBrushOp&);
+	FOnBrushOpCommitted OnPatchCommitted;   // une chute vient d'entrer dans le monde
+	FOnPatchNeeded OnPatchNeeded;           // CLIENT : la prochaine ligne attend son contenu
+	bool IsNextPatchReady();
+
 
 
 	bool IsChunkGuaranteedEmpty(const FIntVector& Coord) const;

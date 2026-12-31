@@ -1,6 +1,6 @@
 # Phase 12 — journal
 
-État : **faites : 12A ; à faire : 12B, 12C, 12D, 12E, 12F**.
+État : **faites : 12A, 12B ; à faire : 12C, 12D, 12E, 12F**.
 
 ## 12A : le danger
 
@@ -20,4 +20,40 @@ Sauvegarde version 27. Commandes `VoxelAI.Attack x y z|sol rayon énergie [auteu
 - la famine qui suit un village rasé n'est pas réglée ici : elle dépend du camp et de l'aide, en 12D.
 
 **À déclarer.** Un enfant peut mourir dans une destruction, et son corps peut être montré, intact puis couvert. Beaucoup de boutiques et de pays sont sévères sur ce point. `bShowChildBodies` permet de ne pas le montrer.
+
+## 12B : l'effondrement
+
+**Fait** : après un trou, ce qu'il vient de détacher tombe ; ce qui n'est plus assez porté cède ; les gravats sont calculés d'avance, puis posés, voxel pour voxel ; un à huit gros blocs animés par bâtiment, 64 au plus ; craquements, ensevelis, bâtiments dangereux achevés par la pluie ; une seule ligne au journal, avec somme de contrôle ; les voxels gardés dans la sauvegarde ; interface `IVoxelCollapse` avec ma version et la tienne, vide.
+Journal des trous version 3, les anciens mondes se relisent. Aucune nouvelle donnée dans la sauvegarde du village.
+Commandes : `Voxel.Collapse.Impl 0|1`, `Voxel.Collapse.Check [monde [km]]`, `Voxel.Collapse.Look`, `VoxelAI.Bench.HundredBuildings`. Coupure : `FCollapseRules::bEnabled`.
+
+**Vérifié** : la suite complète passe : 308 tests, 308 réussites, aucun échec (31 décembre, code de sortie 0).
+- **monde d'origine** : 27 495 bâtiments de 39 sites et 100 km² de relief, rien ne tombe tout seul
+- **cent maisons d'un coup** : deux villages, +2,40 et +3,98 ms par image en moyenne pour 4 permises ; 29 et 4 chutes ; écriture 1,58 ms au pire pour 2 permises ; aucun écart de somme. **La limite de 33 ms par image n'est pas tenue** : 57 et 61 ms au pire. Le dessin du monde prend déjà 28 à 31 ms par temps calme sur ce banc
+- **grand trou dans un champ** : 200 m de rayon : +1,08 ms par image en moyenne, 38,5 ms au pire, six images au-delà de 33 ms
+- **en jeu** : un trou de 5,5 m au pied d'une maison. 37 881 voxels tombés et posés, 0 sans place. Recherche de 308 ms hors du jeu.
+
+**Points d'accroche dans le cœur voxel** (sept, leur diff est dans le cours)
+1. `FChunkEditLayer.h` : un nouveau type de ligne, et son contenu ;
+2. `AChunckManager::ApplyBrushOp` : écrire ce contenu dans un tronçon ;
+3. `FVoxelColumnQuery.h` : le lire dans une colonne ;
+4. `FClipmapChunkGen.cpp` : le lire au loin ;
+5. `WorldJournalSave.cpp` : le sauver, version 3 ;
+6. `ChunckManager.h` : les déclarations ;
+7. `FlushReplicatedBrushOps` : attendre que le contenu soit calculé.
+
+Tout le reste est dans de nouveaux fichiers, sous `Collapse/`.
+
+**Deux défauts trouvés en route, corrigés**
+- la première règle d'appui faisait tomber 1 074 maisons sur 3 600 sans raison ;
+- des gravats posés sur un plancher intact ensevelissaient les gens du dessous.
+
+**Écarts avec le document**
+- **arbres** : le jeu n'en pose aucun aujourd'hui (`PopulateChunkTree` n'est appelée nulle part). Rien ne tombe donc ;
+- **la file** suit l'ordre des numéros, et non « le plus proche du joueur d'abord ». Le résultat final est le même ; seul l'ordre à l'écran change ;
+- **le vent** n'achève pas les maisons : la météo du village ne connaît que la pluie et les crues ;
+- un trou de plusieurs centaines de mètres est étudié avec des cellules plus grosses que 2 m, pour rester sous quatre millions ;
+- les bois cassés gardent la matière « bois », faute d'une texture de débris ;
+- le chaume et le calcaire partagent un numéro de matière, donc la même résistance ;
+- les champs couverts de gravats ne perdent pas leur récolte.
 

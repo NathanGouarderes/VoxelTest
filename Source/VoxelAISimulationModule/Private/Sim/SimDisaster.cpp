@@ -455,7 +455,7 @@ namespace
 	}
 
 	// ---------- Les batiments ----------
-	void DisHit(FSimWorld& World, int32 Index, FAttackResult& Out, int32 Known = -1, bool bOld = false)
+	void DisHit(FSimWorld& World, int32 Index, FAttackResult& Out, int32 Known = -1, bool bOld = false, EBuildState AtLeast = EBuildState::Intact)
 	{
 		const FDisasterRules& X = World.Disaster;
 		const FLocationId Id = World.Locations[Index].Id;
@@ -463,18 +463,19 @@ namespace
 		const bool bHad = World.BuildStates.IsValidIndex(At) && World.BuildStates[At].Place == Id;
 		const int32 Old = bHad ? World.BuildStates[At].Missing : 0;
 		const int32 Missing = Known >= 0 ? FMath::Min(DisOne, Known) : MissingPerMille(World, World.Locations[Index], bHad ? World.BuildStates[At].Repaired : 0);
-		if (Missing <= Old) { return; }
+		const uint8 OldState = bHad ? World.BuildStates[At].State : 0;
+		if (Missing <= Old && (uint8)AtLeast <= OldState) { return; }
 		if (!bHad) { FSimBuildState New; New.Place = Id; World.BuildStates.Insert(New, At); }
 		FSimBuildState& B = World.BuildStates[At];
-		const EBuildState Now = BuildStateOf(X, Missing);
+		const EBuildState Now = (EBuildState)FMath::Max3((uint8)BuildStateOf(X, Missing), (uint8)AtLeast, OldState);
 		const bool bWasUsable = B.State < (uint8)EBuildState::Uninhabitable;
-		B.Missing = (uint16)Missing;
+		B.Missing = (uint16)FMath::Max(Missing, Old);
 		B.State = (uint8)Now;
 		B.ReadyDay = Now >= EBuildState::Damaged ? DisToday(World) + X.RepairDays + Missing * X.RepairDaysPerMille / DisOne : 0;
 		const int32 Ready = B.ReadyDay;
 		++Out.Buildings;
 		// Ce qui etait dedans : la part de ce qui tenait encore debout. L'argent, en metal, reste sous les pierres.
-		if (!bOld) { BreakStock(World, Id, (Missing - Old) * DisOne / FMath::Max(1, DisOne - Old)); }   // un vieux trou a deja casse ce qu'il devait casser
+		if (!bOld && Missing > Old) { BreakStock(World, Id, (Missing - Old) * DisOne / FMath::Max(1, DisOne - Old)); }   // un vieux trou a deja casse ce qu'il devait casser
 		if (Now >= EBuildState::Uninhabitable && World.Locations[Index].Kind == ELocationKind::House)
 		{
 			Out.Homes += bWasUsable ? 1 : 0;
@@ -482,7 +483,7 @@ namespace
 		}
 	}
 
-	void DisBury(FSimWorld& World, FNpcId Npc, FLocationId Building, bool bDead, EWoundSeverity Severity, uint32 Crater)
+	void DisBury(FSimWorld& World, FNpcId Npc, FLocationId Building, bool bDead, EWoundSeverity Severity, uint32 Crater, int32 Depth = 0)
 	{
 		const FDisasterRules& X = World.Disaster;
 		const int32 At = DisLowerBuried(World, Npc);
@@ -491,7 +492,7 @@ namespace
 		B.Npc = Npc;
 		B.Building = Building;
 		B.SinceMinute = DisMinute(World);
-		B.DepthCm = (uint16)(X.DepthMinCm + DisDraw(World, 5, Npc.Value, Crater, X.DepthMaxCm - X.DepthMinCm));
+		B.DepthCm = (uint16)(Depth > 0 ? FMath::Clamp(Depth, X.DepthMinCm / 2, 1000) : X.DepthMinCm + DisDraw(World, 5, Npc.Value, Crater, X.DepthMaxCm - X.DepthMinCm));
 		B.NeedLitres = (int32)B.DepthCm * X.LitresPerMetre / 100;
 		B.Severity = (uint8)Severity;
 		B.bDead = bDead ? 1 : 0;
@@ -653,12 +654,17 @@ EBuildState BuildStateOf(const FDisasterRules& X, int32 Missing)
 	return Missing >= X.DestroyedFrom ? EBuildState::Destroyed : Missing >= X.UninhabitableFrom ? EBuildState::Uninhabitable : Missing >= X.DamagedFrom ? EBuildState::Damaged : EBuildState::Intact;
 }
 
-bool NoteOldDamage(FSimWorld& World, FLocationId Place, int32 MissingPerMille)
+EBuildState StateFromVoxels(const FDisasterRules& X, int32 Margin, int32 Roof)
+{
+	return Roof >= X.RoofOpenFrom ? EBuildState::Uninhabitable : Margin < X.DangerousMargin ? EBuildState::Dangerous : EBuildState::Intact;
+}
+
+bool NoteOldDamage(FSimWorld& World, FLocationId Place, int32 MissingPerMille, EBuildState AtLeast)
 {
 	const int32 Index = World.Locations.IndexOfByPredicate([Place](const FSimLocation& L) { return L.Id == Place; });
-	if (!DisasterOn(World) || !World.Locations.IsValidIndex(Index) || !DisIsBuilding(World, World.Locations[Index]) || MissingPerMille <= 0) { return false; }
+	if (!DisasterOn(World) || !World.Locations.IsValidIndex(Index) || !DisIsBuilding(World, World.Locations[Index]) || (MissingPerMille <= 0 && AtLeast == EBuildState::Intact)) { return false; }
 	FAttackResult Out;
-	DisHit(World, Index, Out, MissingPerMille, true);
+	DisHit(World, Index, Out, MissingPerMille, true, AtLeast);
 	return Out.Buildings > 0;
 }
 
@@ -827,7 +833,7 @@ FAttackResult ApplyAttack(FSimWorld& World, const FSimAttack& A)
 		if (!R || !R->State.bAlive) { continue; }
 		const FSimBuildState* B = V.Building.IsValid() ? FindBuildState(World, V.Building) : nullptr;
 		const bool bFell = B && B->State >= (uint8)EBuildState::Uninhabitable;
-		const bool bUnder = bFell && DisDraw(World, 4, V.Npc.Value, Key) < (int32)B->Missing * X.BuryPerMille / DisOne;
+		const bool bUnder = bFell && !(A.Flags & AttackFlag::Collapses) && DisDraw(World, 4, V.Npc.Value, Key) < (int32)B->Missing * X.BuryPerMille / DisOne;
 		const bool bDead = V.Row == 0 || (V.Row == 1 && DisDraw(World, 2, V.Npc.Value, Key) < X.GraveDies);
 		const EWoundSeverity Severity = V.Row == 1 ? EWoundSeverity::Grave
 			: V.Row == 2 ? (DisDraw(World, 3, V.Npc.Value, Key) < X.StrongPerMille ? EWoundSeverity::Strong : EWoundSeverity::Light)
@@ -882,6 +888,95 @@ FAttackResult ApplyAttack(FSimWorld& World, const FSimAttack& A)
 	{
 		const FNpcRecord* R = World.FindNpc(Q.Npc);
 		if (R && R->State.bAlive && !FindBuried(World, Q.Npc)) { World.PendingReactions.Add(Q); ++Out.Reacting; }
+	}
+	return Out;
+}
+
+// Phase 12B. L'heure est celle de l'attaque : le jeu retient le village pendant la recherche.
+FAttackResult ApplyCollapse(FSimWorld& World, TConstArrayView<FSimFallen> Fallen, FNpcId Author, bool bAlarm)
+{
+	FAttackResult Out;
+	if (!DisasterOn(World)) { return Out; }
+	const FDisasterRules& X = World.Disaster;
+	TArray<const FSimFallen*> Sorted;                            // l'ordre des morceaux ne change rien
+	for (const FSimFallen& F : Fallen) { Sorted.Add(&F); }
+	Sorted.StableSort([](const FSimFallen& A, const FSimFallen& B) { return A.Place.Value < B.Place.Value; });
+	FNpcId FirstDead;
+	FLocationId Where;
+	for (const FSimFallen* F : Sorted)
+	{
+		const int32 Index = (int32)F->Place.Value - 1;
+		if (!World.Locations.IsValidIndex(Index) || !DisIsBuilding(World, World.Locations[Index])) { continue; }
+		if (!Where.IsValid()) { Where = F->Place; }
+		// Qui est la ? Avant de changer l'etat : apres, ils auront deja un autre toit.
+		TArray<FNpcId> In;
+		for (const FNpcRecord& R : World.Population)
+		{
+			const FSimLocation* L = IsSimulatedNpc(R) && !FindBuried(World, R.Identity.Id) ? DisInside(World, R) : nullptr;
+			if (L && L->Id == F->Place) { In.Add(R.Identity.Id); }
+		}
+		DisHit(World, Index, Out, F->Missing, false, StateFromVoxels(X, F->Margin, F->Roof));
+		if (!F->bFell) { continue; }
+		const uint32 Key = (uint32)SimSeed::Combine((uint64)World.Now, (uint64)F->Place.Value);
+		for (const FNpcId Id : In)
+		{
+			const FNpcRecord* R = World.FindNpc(Id);
+			if (!R || !R->State.bAlive) { continue; }
+			// L'etage : en haut pour dormir, sinon ou il veut.
+			const int32 Floors = FMath::Clamp<int32>(F->Floors, 1, 4);
+			const bool bSleeps = R->State.Activity.Type == ENpcActivity::Sleep;
+			const int32 Floor = Floors == 1 ? 0 : bSleeps ? Floors - 1 : DisDraw(World, 30, Id.Value, Key, Floors - 1);
+			if (F->WarnSeconds > 0 && !bSleeps)
+			{
+				const int32 Age = R->GetAgeYears(World.Now), Pace = Age < 8 || Age > 65 ? X.StepCmPerSecond / 2 : X.StepCmPerSecond;
+				if (DisDraw(World, 31, Id.Value, Key, X.ExitCm) + Floor * X.StairsCm <= F->WarnSeconds * Pace) { ++World.DisasterStats.GotOut; continue; }
+			}
+			if (DisDraw(World, 32, Id.Value, Key) >= F->Under[Floor]) { continue; }
+			const int32 Depth = FMath::Max<int32>(1, F->DepthCm[Floor]);
+			// Sous plus d'un metre, une fois sur dix, c'est fini tout de suite ; trois fois sur dix sous trois metres.
+			const bool bDead = DisDraw(World, 33, Id.Value, Key) < FMath::Clamp(Depth, 0, 300);
+			const EWoundSeverity Severity = DisDraw(World, 34, Id.Value, Key) < 400 ? EWoundSeverity::Strong : EWoundSeverity::None;
+			if (bDead)
+			{
+				if (!FirstDead.IsValid()) { FirstDead = Id; }
+				++Out.Dead;
+				KillNpc(World, Id, EChronicleType::Disaster, false);
+				DisBury(World, Id, F->Place, true, EWoundSeverity::None, Key, Depth);
+				continue;
+			}
+			++Out.Buried;
+			DisBury(World, Id, F->Place, false, Severity, Key, Depth);
+		}
+		if (!bAlarm) { continue; }
+		// Personne ne l'attendait : ceux qui sont pres ont peur, comme d'un petit trou.
+		const FIntPoint Center = DisAt(World.Locations[Index]);
+		const int32 Zone = 15 + X.SightMeters;
+		for (const FNpcRecord& R : World.Population)
+		{
+			if (!IsSimulatedNpc(R) || FindBuried(World, R.Identity.Id)) { continue; }
+			const int64 Sq = DisSq(NpcPositionMeters(World, R, World.Now), Center);
+			if (Sq > (int64)Zone * Zone) { continue; }
+			FSimPendingReaction Q;
+			Q.Npc = R.Identity.Id;
+			Q.X = Center.X; Q.Y = Center.Y;
+			Q.RadiusM = 5;
+			Q.Fear = FMath::Clamp((int32)(1100 - 850 * DisISqrt(Sq) / Zone), 200, 1100);
+			Q.Author = Author;
+			World.PendingReactions.Add(Q);
+			++Out.Reacting;
+		}
+	}
+	World.DisasterStats.Dead += Out.Dead;
+	World.DisasterStats.Buried += Out.Buried;
+	if (Author.IsValid() && (Out.Dead > 0 || Out.Homes > 0))
+	{
+		FSimCrime Crime;
+		Crime.Author = Author;
+		Crime.Victim = FirstDead;
+		Crime.Amount = Out.Dead;
+		Crime.Kind = (uint8)ECrimeKind::Disaster;
+		Crime.Where = Where;
+		FCrimeTruth::Record(World, Crime);
 	}
 	return Out;
 }
@@ -1158,6 +1253,26 @@ void DisasterVillageDay(FSimWorld& World, const FSimDate& Date)
 		B.Repaired = World.LastCrater;
 	}
 
+	// Phase 12B. La pluie et les crues achevent un batiment dangereux. Avec des voxels, le jeu dira ce qui tombe ; sinon, on l'estime.
+	if (World.Weather.IsValid() && (World.Weather->DayAt(Today).RainMm >= X.YieldRainMm || World.Weather->DayAt(Today).FloodDm > 0))
+	{
+		TArray<FSimFallen> Yield;
+		for (const FSimBuildState& B : World.BuildStates)
+		{
+			if (B.State != (uint8)EBuildState::Dangerous || DisDraw(World, 35, B.Place.Value, (uint64)Today) >= X.YieldPerMille) { continue; }
+			++World.DisasterStats.Yielded;
+			if (X.bVoxelsTell) { World.YieldAsked.AddUnique(B.Place); continue; }
+			FSimFallen& F = Yield.AddDefaulted_GetRef();
+			F.Place = B.Place;
+			F.Missing = FMath::Max<int32>(B.Missing, X.YieldMissing);
+			F.bFell = 1;
+			F.WarnSeconds = (uint8)(DisDraw(World, 36, B.Place.Value, (uint64)Today) < 400 ? 2 + DisDraw(World, 37, B.Place.Value, (uint64)Today, 4) : 0);
+			F.Under[0] = (int16)FMath::Min(1000, F.Missing * X.BuryPerMille / DisOne);
+			F.DepthCm[0] = (int16)((X.DepthMinCm + X.DepthMaxCm) / 2);
+		}
+		if (Yield.Num() > 0) { ApplyCollapse(World, Yield, FNpcId(), true); }
+	}
+
 	// Plus de blesses que de soins : le guerisseur choisit, et ce choix se voit.
 	const bool bBlasted = World.Injuries.ContainsByPredicate([](const FSimInjury& I) { return I.Weapon == (uint8)EFightWeapon::Blast || I.Weapon == (uint8)EFightWeapon::Rubble; });
 	if (bBlasted)
@@ -1259,7 +1374,7 @@ FString DescribeDisasters(const FSimWorld& World)
 		S.Contagion, S.Calmed, S.FalseAlarms, S.FalseFled, S.Recognised, S.Wrong, S.WrongPlace, S.Untreated);
 	int32 States[(int32)EBuildState::Count] = {};
 	for (const FSimBuildState& B : World.BuildStates) { ++States[B.State]; }
-	Text += FString::Printf(TEXT("\n  Trous : %d. Batiments : %d abimes, %d dangereux, %d inhabitables, %d detruits."), World.Craters.Num(), States[1], States[2], States[3], States[4]);
+	Text += FString::Printf(TEXT("\n  Trous : %d. Batiments : %d abimes, %d dangereux, %d inhabitables, %d detruits ; %d ont cede sous la pluie, %d personnes sorties pendant les craquements."), World.Craters.Num(), States[1], States[2], States[3], States[4], S.Yielded, S.GotOut);
 	for (const FString* Story : { &S.Parent, &S.False, &S.Freeing }) { if (!Story->IsEmpty()) { Text += TEXT("\n  ") + *Story; } }
 	return Text;
 }

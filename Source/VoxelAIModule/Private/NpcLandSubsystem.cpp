@@ -6,6 +6,8 @@
 #include "NpcGather.h"
 #include "Components/InstancedStaticMeshComponent.h"   // ChunckManager.h le nomme sans le declarer
 #include "ChunckManager.h"
+#include "Collapse/VoxelCollapseSubsystem.h"
+#include "NpcInside.h"
 #include "Clock/WorldClockSubsystem.h"
 #include "Settlement/FSettlementPlan.h"
 #include "Settlement/SettlementGrowth.h"
@@ -384,6 +386,12 @@ void UNpcLandSubsystem::FinishBuild()
 	// Les trous deja dans le journal du monde : sauvegarde rechargee, ou creuses pendant le calcul. Rejouer deux fois le
 	// meme trou ne change rien, donc aucun risque a tout relire.
 	BrushHandle = M->OnBrushOpCommitted.AddUObject(this, &UNpcLandSubsystem::HandleBrushOp);
+	if (UVoxelCollapseSubsystem* Collapse = UVoxelCollapseSubsystem::Get(this))
+	{
+		Collapse->Manager();
+		CollapseHandle = Collapse->OnDecided.AddUObject(this, &UNpcLandSubsystem::HandleCollapse);
+	}
+	Village->Disaster.bVoxelsTell = CollapsesAreTold();
 	int32 Touched = 0;
 	for (const FVoxelEditEntry& Entry : M->EditJournal.Items) { Touched += ApplyOp(Entry.Op); }
 
@@ -412,6 +420,23 @@ void UNpcLandSubsystem::AdvanceVillage()
 	const UWorldClockSubsystem* Clock = UWorldClockSubsystem::Get(GetWorld());
 	if (!Clock || !Clock->IsReady()) { return; }
 	const FSimTime Target = Clock->GetSimTime();
+	// Phase 12B : un trou vient d'etre fait. La mort et l'etat des maisons sont a l'heure du trou, donc le temps attend la reponse.
+	Village->Disaster.bVoxelsTell = CollapsesAreTold();
+	if (UVoxelCollapseSubsystem* Collapse = Village->Disaster.bVoxelsTell ? UVoxelCollapseSubsystem::Get(this) : nullptr)
+	{
+		if (Village->YieldAsked.Num() > 0)
+		{
+			const UNpcInsideSubsystem* Inside = UNpcInsideSubsystem::Get(GetWorld());
+			for (const FLocationId L : Village->YieldAsked) { if (const int32 B = Inside ? Inside->BuildingOf(L) : INDEX_NONE; B > 0) { Collapse->Yield(B); } }
+			Village->YieldAsked.Reset();
+		}
+		if (!Collapse->IsDeciding()) { WaitSince = 0.0; }
+		else
+		{
+			if (WaitSince == 0.0) { WaitSince = FPlatformTime::Seconds(); }
+			if (FPlatformTime::Seconds() - WaitSince < 10.0) { return; }      // jamais plus de dix secondes : quelqu'un creuse sans cesse
+		}
+	}
 	if (Target <= Village->Now) { return; }                  // horloge reculee a la main : le village attend qu'elle le rejoigne
 
 	// Par tranches de 10 minutes de jeu, jusqu'au budget. Un saut de l'horloge (commande) se rattrape sur plusieurs frames.
@@ -457,6 +482,7 @@ void UNpcLandSubsystem::ReadOldDamage()
 	bOldDamageRead = true;
 	TArray<TPair<FLocationId, int32>> Missing;                   // les trous sont dans l'ordre : la derniere mesure d'un lieu est la plus grande
 	for (const FVoxelEditEntry& Entry : M->EditJournal.Items) { Trade->NoteHole(*this, Entry.Op, &Missing); }
+	AskOldStates();                                              // phase 12B
 	int32 Hurt = 0;
 	for (int32 k = Missing.Num() - 1; k >= 0; --k) { Hurt += NoteOldDamage(*Village, Missing[k].Key, Missing[k].Value) ? 1 : 0; }
 	if (Hurt > 0)
@@ -464,6 +490,90 @@ void UNpcLandSubsystem::ReadOldDamage()
 		NoteVillageChanged();
 		UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d batiments deja abimes par d'anciens trous"), Hurt);
 	}
+}
+
+bool UNpcLandSubsystem::CollapsesAreTold() const
+{
+	const UVoxelCollapseSubsystem* Collapse = UVoxelCollapseSubsystem::Get(this);
+	return Collapse && Collapse->IsOn();
+}
+
+// Phase 12B. Un batiment en voxels peut abriter plusieurs lieux de la simulation : une boutique et un logement.
+void UNpcLandSubsystem::PlacesOf(TConstArrayView<FCollapsePart> Parts, TArray<FSimFallen>& Out) const
+{
+	const UNpcInsideSubsystem* Inside = UNpcInsideSubsystem::Get(GetWorld());
+	if (!Inside || !Village.IsValid()) { return; }
+	TMultiMap<int32, FLocationId> Places;
+	for (const FSimLocation& L : Village->Locations) { if (const int32 B = Inside->BuildingOf(L.Id); B > 0) { Places.Add(B, L.Id); } }
+	for (const FCollapsePart& P : Parts)
+	{
+		if (P.Ticket.Part == 0) { continue; }
+		TArray<FLocationId> Here;
+		Places.MultiFind(P.Ticket.Part, Here);
+		for (const FLocationId L : Here)
+		{
+			FSimFallen& F = Out.AddDefaulted_GetRef();
+			F.Place = L;
+			F.Missing = P.MissingPerMille;
+			F.Margin = P.MarginPerMille;
+			F.Roof = P.RoofPerMille;
+			F.bFell = P.Fallen > 0 ? 1 : 0;
+			F.Floors = (uint8)FMath::Clamp(P.Floors, 1, 4);
+			F.WarnSeconds = (uint8)P.WarnSeconds;
+			for (int32 k = 0; k < 4; ++k) { F.Under[k] = (int16)P.UnderPerMille[k]; F.DepthCm[k] = (int16)FMath::Min(P.DepthCm[k], 30000); }
+		}
+	}
+	Out.StableSort([](const FSimFallen& A, const FSimFallen& B) { return A.Place.Value < B.Place.Value; });
+}
+
+void UNpcLandSubsystem::HandleCollapse(const FCollapseNews& News)
+{
+	if (!Village.IsValid() || !DisasterOn(*Village)) { return; }
+	TArray<FSimFallen> Fallen;
+	PlacesOf(News.Parts, Fallen);
+	const FNpcId Author = News.bYield ? FNpcId() : LastStriker;
+	if (!News.bYield) { LastStriker = FNpcId(); }
+	if (Fallen.Num() == 0) { return; }
+	const double Start = FPlatformTime::Seconds();
+	const FAttackResult Hit = ApplyCollapse(*Village, Fallen, Author, News.bYield);
+	ReactionBatch = 0;
+	NoteVillageChanged();
+	UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %s : %d lieux changes, %d ensevelis, %d tues net, %d foyers sans toit, %d personnes sorties a temps depuis le debut (%.2f ms)"),
+		News.bYield ? TEXT("un batiment dangereux a cede") : TEXT("chutes apres un trou"), Hit.Buildings, Hit.Buried, Hit.Dead, Hit.Homes, Village->DisasterStats.GotOut, (FPlatformTime::Seconds() - Start) * 1000.0);
+}
+
+// Phase 12B. Les chutes d'une partie precedente sont dans les voxels, pas dans le village refait : on relit l'etat vrai des maisons.
+void UNpcLandSubsystem::AskOldStates()
+{
+	AChunckManager* M = Manager.Get();
+	UVoxelCollapseSubsystem* Collapse = UVoxelCollapseSubsystem::Get(this);
+	const UNpcInsideSubsystem* Inside = UNpcInsideSubsystem::Get(GetWorld());
+	if (!M || !Collapse || !Collapse->IsOn() || !Inside || !M->SettlementPlan.IsValid()) { return; }
+	TSet<int32> Ours;
+	for (const FSimLocation& L : Village->Locations) { if (const int32 B = Inside->BuildingOf(L.Id); B > 0) { Ours.Add(B); } }
+	TArray<int32> Ids;
+	for (const FBuildingDesc& B : M->SettlementPlan->Buildings)
+	{
+		if (!Ours.Contains(B.Id)) { continue; }
+		const FIntPoint C = BuildingCenterXY(B);
+		const double Half = FVector2D(B.SizeXY).Size() * 0.5 + 10.0;
+		for (const FVoxelEditEntry& E : M->EditJournal.Items)
+		{
+			if (E.Op.MaterialId != 0 && E.Op.Type != EVoxelBrushType::Patch) { continue; }
+			if (FVector2D::Distance(FVector2D(E.Op.CenterVoxel.X, E.Op.CenterVoxel.Y), FVector2D(C)) <= E.Op.RadiusVoxels + Half) { Ids.Add(B.Id); break; }
+		}
+	}
+	Collapse->AskStates(MoveTemp(Ids), [Weak = TWeakObjectPtr<UNpcLandSubsystem>(this)](const TArray<FCollapsePart>& Parts)
+	{
+		UNpcLandSubsystem* Me = Weak.Get();
+		if (!Me || !Me->Village.IsValid()) { return; }
+		TArray<FSimFallen> States;
+		Me->PlacesOf(Parts, States);
+		int32 Hurt = 0;
+		for (const FSimFallen& F : States) { Hurt += NoteOldDamage(*Me->Village, F.Place, F.Missing, StateFromVoxels(Me->Village->Disaster, F.Margin, F.Roof)) ? 1 : 0; }
+		if (Hurt > 0) { Me->NoteVillageChanged(); }
+		UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | %d batiments relus dans les voxels, %d etats corriges"), Parts.Num(), Hurt);
+	});
 }
 
 void UNpcLandSubsystem::HandleBrushOp(const FVoxelBrushOp& Op)
@@ -541,7 +651,8 @@ void UNpcLandSubsystem::StrikeVillage(const FVoxelBrushOp& Op, int32 VoxCm, TArr
 	A.CenterCm = FInt64Vector((int64)Op.CenterVoxel.X * VoxCm, (int64)Op.CenterVoxel.Y * VoxCm, (int64)Op.CenterVoxel.Z * VoxCm);
 	A.RadiusCm = Op.RadiusVoxels * VoxCm;
 	A.Missing = MoveTemp(Missing);
-	A.Flags |= AttackFlag::Measured;                             // NoteHole a lu la forme exacte des batiments
+	A.Flags |= AttackFlag::Measured | (CollapsesAreTold() ? AttackFlag::Collapses : 0);
+	//                            // NoteHole a lu la forme exacte des batiments
 	if (const UNpcGatherSubsystem* Gather = UNpcGatherSubsystem::Get(GetWorld())) { Gather->WhereTheyStand(A.Gathered); }   // la ou on les voit, pas ailleurs
 	const FIntPoint Center(FMath::FloorToInt32(A.CenterCm.X / 100.0), FMath::FloorToInt32(A.CenterCm.Y / 100.0));
 	TArray<FSimSeenPlayer> Players;
@@ -570,6 +681,7 @@ void UNpcLandSubsystem::StrikeVillage(const FVoxelBrushOp& Op, int32 VoxCm, TArr
 	const double Start = FPlatformTime::Seconds();
 	const FAttackResult Hit = ApplyAttack(*Village, A);
 	Village->PlayersNear = MoveTemp(Before);
+	if (A.Author.IsValid() && Hit.Dead == 0 && Hit.Homes == 0) { LastStriker = A.Author; }   // phase 12B : la chute dira s'il y a crime
 	ReactionBatch = 0;
 	NoteVillageChanged();
 	UE_LOG(LogVoxelAI, Display, TEXT("VILLAGE SIMULE | destruction de %.1f m en (%d m, %d m) : %d morts, %d blesses, %d ensevelis, %d batiments touches, %d foyers sans toit, %d personnes choisissent quoi faire (%.2f ms)"),

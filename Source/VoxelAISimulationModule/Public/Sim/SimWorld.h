@@ -401,6 +401,7 @@ struct FSimWorld
 	TArray<FSimCrater>           Craters;           // phase 12A. Sauvegarde, comme tout ce bloc
 	uint32                       LastCrater = 0;
 	TArray<FSimBuildState>       BuildStates;       // tries par lieu ; intacts jamais touches : absents
+	TArray<FLocationId>          YieldAsked;        // jamais sauvegarde : phase 12B, le jeu doit dire ce qui tombe
 	TArray<FSimBuried>           BuriedPeople;      // tries par personne
 	TArray<FSimBody>             Bodies;
 	TArray<FSimReaction>         Reactions;         // tries par personne

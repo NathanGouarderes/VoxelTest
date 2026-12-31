@@ -115,6 +115,14 @@ private:
 	void StrikeVillage(const FVoxelBrushOp& Op, int32 VoxCm, TArray<TPair<FLocationId, int32>>&& Missing);   // phase 12A
 	// Pose par Attack pendant qu'il creuse : l'evenement du terrain ne dit ni qui, ni avec quoi.
 	const FSimAttack* Striking = nullptr;
+	// Phase 12B : ce que les voxels disent d'une chute, traduit pour la simulation.
+	void HandleCollapse(const struct FCollapseNews& News);
+	void AskOldStates();
+	void PlacesOf(TConstArrayView<struct FCollapsePart> Parts, TArray<struct FSimFallen>& Out) const;
+	bool CollapsesAreTold() const;
+	FDelegateHandle CollapseHandle;
+	FNpcId LastStriker;                                          // l'auteur du lot en cours, si son crime n'est pas deja dans le registre
+	double WaitSince = 0.0;
 	int32 ReactionBatch = 0;                                 // tant qu'il reste des gens a faire choisir, l'heure du village attend
 	int32 ApplyOp(const FVoxelBrushOp& Op);
 	// Phase 8C : qui a creuse ce trou ? Les habitants accusent le joueur qu'ils voient.

@@ -4,6 +4,8 @@
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/CustomVersion.h"
+#include "Algo/BinarySearch.h"
+#include "Collapse/VoxelCollapse.h"
 #include "UObject/ObjectVersion.h"
 #include "UObject/Class.h"                     // UScriptStruct
 #include "UObject/PropertyPortFlags.h"
@@ -28,7 +30,7 @@ namespace WorldJournalSaveDetail
 	constexpr int32 TerrainVersion = 1;
 
 	constexpr int32 BodyVersion = 1;
-	constexpr int32 BrushVersion = 2;   // 2 : + Type (sphere, cone, laser). La 1 se lit encore (Type = Sphere).
+	constexpr int32 BrushVersion = 3;   // 3 : + resultats d'effondrement (Patch). 2 : + Type (sphere, cone, laser). La 1 se lit encore (Type = Sphere).
 	constexpr int32 EditsVersion = 1;
 	constexpr int32 SettlementsVersion = 1;
 
@@ -53,6 +55,15 @@ namespace WorldJournalSaveDetail
 		Ar << Op.RadiusVoxels;
 		Ar << Op.MaterialId;
 		Ar << Op.Seq;
+		if (Version >= 3 && Op.Type == EVoxelBrushType::Patch)
+		{
+			// [Effondrement] Le resultat en voxels est la verite finale : un monde relu ne depend pas de l'algorithme.
+			Ar << Op.PatchFrom << Op.PatchTo << Op.PatchPart << Op.PatchVersion << Op.PatchCheck;
+			TSharedPtr<FVoxelPatch, ESPMode::ThreadSafe> Patch = MakeShared<FVoxelPatch, ESPMode::ThreadSafe>();
+			if (!Ar.IsLoading() && Op.Patch.IsValid()) { *Patch = *Op.Patch; }
+			Patch->Serialize(Ar);
+			if (Ar.IsLoading()) { Op.Patch = Patch; }
+		}
 	}
 
 	void SerializeBuilding(FArchive& Ar, FBuildingDesc& Building)
@@ -597,9 +608,16 @@ void FWorldJournalOps::SortForSave(TArray<FVoxelBrushOp>& Ops, TArray<FSavedPoin
 int32 FWorldJournalOps::RenumberBrushOps(TArray<FVoxelBrushOp>& Ops)
 {
 	Ops.Sort([](const FVoxelBrushOp& A, const FVoxelBrushOp& B) { return A.Seq < B.Seq; });
+	TArray<int32> Old;
+	for (const FVoxelBrushOp& Op : Ops) { Old.Add(Op.Seq); }
 	for (int32 i = 0; i < Ops.Num(); ++i)
 	{
 		Ops[i].Seq = i;
+		if (Ops[i].Type == EVoxelBrushType::Patch)
+		{
+			Ops[i].PatchFrom = Algo::LowerBound(Old, Ops[i].PatchFrom);      // [Effondrement] les renvois suivent les nouveaux numeros
+			Ops[i].PatchTo = Algo::UpperBound(Old, Ops[i].PatchTo) - 1;
+		}
 	}
 	return Ops.Num();
 }

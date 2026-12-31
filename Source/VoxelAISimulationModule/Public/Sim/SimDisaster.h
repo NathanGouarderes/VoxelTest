@@ -42,7 +42,22 @@ struct FSimAttack
 	/** Ou se tient VRAIMENT une foule, en metres, quand le jeu lui a choisi une place libre. Sinon : au lieu de la reunion. */
 	TArray<TPair<FLocationId, FIntPoint>> Gathered;
 };
-namespace AttackFlag { enum : uint8 { Masked = 1, OnlyHole = 2, Measured = 4 }; }   // OnlyHole : la terre seule, personne n'est touche. Measured : voir FSimAttack::Missing
+namespace AttackFlag { enum : uint8 { Masked = 1, OnlyHole = 2, Measured = 4, Collapses = 8 }; }   // Collapses : la chute sera dite par ApplyCollapse, on n'ensevelit personne ici   // OnlyHole : la terre seule, personne n'est touche. Measured : voir FSimAttack::Missing
+
+// ---------- Phase 12B : ce qui est tombe ----------
+/** Un batiment apres une chute, lu dans les voxels par le jeu. Quatre etages au plus. Des entiers seulement. */
+struct FSimFallen
+{
+	FLocationId Place;
+	int32 Missing = 0;                   // pour mille, trou et chute ensemble
+	int32 Margin = MAX_int32;            // appui / besoin du point le plus faible encore debout
+	int32 Roof = 0;                      // pour mille du toit parti
+	uint8 Floors = 1;
+	uint8 WarnSeconds = 0;               // il a craque avant de ceder : 0, ou 2 a 6
+	uint8 bFell = 0;                     // quelque chose est tombe ; sinon, seulement un etat
+	int16 Under[4] = {};                 // par etage : part de la surface couverte, pour mille
+	int16 DepthCm[4] = {};               // et hauteur moyenne de gravats au-dessus de celui qui s'y trouve
+};
 
 struct FAttackResult
 {
@@ -129,6 +144,14 @@ struct FDisasterRules
 	int32 HouseHalfCm[3] = { 500, 400, 600 };          // demi-largeur, demi-profondeur, hauteur
 	int32 WorkHalfCm[3] = { 600, 500, 600 };
 	int32 DamagedFrom = 20, UninhabitableFrom = 300, DestroyedFrom = 700;
+	int32 DangerousMargin = 1500;        // phase 12B : moins de 1,5 fois l'appui necessaire
+	int32 RoofOpenFrom = 150;            // un toit ouvert : inhabitable
+	int32 YieldPerMille = 10;            // par jour de pluie ou de crue, un batiment dangereux cede
+	int32 YieldRainMm = 5;
+	int32 YieldMissing = 500;            // sans voxels pour le dire (banc, village jamais visite)
+	bool  bVoxelsTell = false;           // le jeu le met : c'est lui qui dit ce qui tombe
+	int32 StepCmPerSecond = 150;         // pour sortir pendant les craquements
+	int32 ExitCm = 900, StairsCm = 450;  // le plus long chemin jusqu'a la porte, et par etage
 	int32 RepairDays = 20, RepairDaysPerMille = 250;   // avant la phase 12D : un batiment se repare avec le temps
 	// ---------- Ensevelis ----------
 	int32 BuryPerMille = 1300;           // x la part manquante du batiment
@@ -156,6 +179,7 @@ struct FDisasterRules
 struct FDisasterStats                    // jamais sauvegarde
 {
 	int32 Attacks = 0, Dead = 0, Buried = 0, Freed = 0, DiedUnder = 0, Missing = 0, Contagion = 0, Calmed = 0;
+	int32 Yielded = 0, GotOut = 0;       // phase 12B
 	int32 FalseAlarms = 0, FalseFled = 0, Recognised = 0, Wrong = 0, WrongPlace = 0, Untreated = 0, Trampled = 0;
 	int32 Reactions[(int32)EReaction::Count] = {}, FreeingHours = 0;
 	FString Parent, False, Freeing;      // des recits, pour le rapport
@@ -174,8 +198,13 @@ VOXELAISIMULATIONMODULE_API EBuildState BuildStateOf(const FDisasterRules& Rules
 VOXELAISIMULATIONMODULE_API bool DisasterOn(const FSimWorld& World);
 /** LA porte. Ordre : trou, victimes, batiments, ensevelis, temoins, peur. Une seule transaction. */
 VOXELAISIMULATIONMODULE_API FAttackResult ApplyAttack(FSimWorld& World, const FSimAttack& Attack);
+/** Phase 12B. Ce qui vient de tomber : l'etat des batiments, et qui est dessous. Jamais par le contact d'un morceau anime.
+ *  bAlarm : personne n'avait encore eu peur (un batiment qui cede tout seul). */
+VOXELAISIMULATIONMODULE_API FAttackResult ApplyCollapse(FSimWorld& World, TConstArrayView<FSimFallen> Fallen, FNpcId Author, bool bAlarm);
 /** Un degat ancien, d'avant ce village : le batiment prend son etat, ceux qui y vivaient ont deja un hote. Ni victime, ni perte, ni peur. Vrai si l'etat change. */
-VOXELAISIMULATIONMODULE_API bool NoteOldDamage(FSimWorld& World, FLocationId Place, int32 MissingPerMille);
+VOXELAISIMULATIONMODULE_API bool NoteOldDamage(FSimWorld& World, FLocationId Place, int32 MissingPerMille, EBuildState AtLeast = EBuildState::Intact);
+/** Ce que vaut un batiment lu dans les voxels, au-dela de la matiere qui manque : toit ouvert, appui trop faible. */
+VOXELAISIMULATIONMODULE_API EBuildState StateFromVoxels(const FDisasterRules& Rules, int32 Margin, int32 Roof);
 /** Fait choisir au plus Max personnes. AdvanceSimTo les fait toutes choisir d'abord : etaler ne change aucun resultat. Rend ce qui reste. */
 VOXELAISIMULATIONMODULE_API int32 PumpReactions(FSimWorld& World, int32 Max = MAX_int32);
 /** Un cri, un orage, un menteur. Rend le nombre de ceux qui y croient. */
