@@ -70,6 +70,12 @@ enum class EFactType : uint8
 	VotedAgainst = 49,        // phase 11C. Object : le seigneur
 	JoinedGroup = 50,         // Object : le groupe
 	JoinedSecret = 51,        // Object : le groupe. Connu des seuls membres
+	Exploit = 52,             // phase 11D. Object : EExploit
+	GodsAreMen = 53,          // il dit que les « dieux » sont des gens. On y voit de l'orgueil
+	WonContest = 54,          // Object : EContest
+	FeastedInDearth = 55,
+	Emptied = 56,             // il est tombe, sans fievre ni blessure
+	SaysMasterFell = 57,      // il raconte qu'un grand maitre est tombe
 	Count
 };
 

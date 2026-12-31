@@ -72,6 +72,9 @@ enum class EFeelingCause : uint8
 	Lacking = 39,        // phase 10A : froid, haillons ou toujours le meme pain
 	Sin = 40,            // phase 11A : il a brise un interdit de sa foi
 	Prayed = 41,         // phase 11A : une ceremonie
+	Feast = 42,          // phase 11D
+	Emptied = 43,        // phase 11D : celui qu'il prie lui a tout pris. Il ne comprend pas
+	MasterFell = 44,     // phase 11D : un grand maitre du ki est tombe
 	Count
 };
 

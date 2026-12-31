@@ -76,6 +76,39 @@ namespace
 	void NpcTradeGroups(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeGroups(*V)); }); }
 	void NpcTradeRanks(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s\n%s"), *DescribeRanks(*V), *DescribeBondage(*V)); }); }
 
+	void NpcTradeLegend(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V)
+		{
+			if (Args.Num() == 0) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeLegends(*V)); return; }
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeLegend(*V, FName(*Args[0])));
+			// La vraie force : a l'ecran de l'administrateur, JAMAIS dans le journal, qui est un fichier.
+			LoadLegendTruth(*V);
+			if (GEngine) { GEngine->AddOnScreenDebugMessage(INDEX_NONE, 15.0f, FColor::Orange, FString::Printf(TEXT("%s : %s"), *Args[0], *AdminLegendForce(*V, FName(*Args[0])))); }
+		});
+	}
+
+	void NpcTradeDrain(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V)
+		{
+			const int32 L = Args.Num() > 0 ? FindLegend(*V, FName(*Args[0])) : INDEX_NONE;
+			const int32 N = L != INDEX_NONE ? DrainFaithful(*V, L) : 0;
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), N > 0 ? *V->LegendStats.Drain : TEXT("Personne ne le prie ici. Usage : VoxelAI.Drain <cle de Legends.json>"));
+		});
+	}
+
+	void NpcTradeMasterFall(const TArray<FString>& Args, UWorld* World)
+	{
+		NpcTradeRun(World, [Args](FSimWorld* V)
+		{
+			const bool bDone = Args.Num() > 0 && MasterFall(*V, FName(*Args[0]));
+			UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), bDone ? *V->LegendStats.Fall : TEXT("Refuse : cle inconnue, place vide, ou deja tombe. Usage : VoxelAI.Master.Fall <cle de Masters.json>"));
+		});
+	}
+
+	void NpcTradeFeasts(const TArray<FString>&, UWorld* World) { NpcTradeRun(World, [](FSimWorld* V) { UE_LOG(LogNpcTradeCommand, Display, TEXT("%s"), *DescribeFeasts(*V)); }); }
+
 	void NpcTradeLaw(const TArray<FString>& Args, UWorld* World)
 	{
 		NpcTradeRun(World, [Args](FSimWorld* V)
@@ -139,6 +172,14 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeGroups));
 	FAutoConsoleCommandWithWorldAndArgs GNpcRanksCommand(TEXT("VoxelAI.Ranks"), TEXT("Phase 11C : les rangs, qui monte, qui tombe, et la servitude (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeRanks));
+	FAutoConsoleCommandWithWorldAndArgs GNpcLegendCommand(TEXT("VoxelAI.Legend"), TEXT("Phase 11D : ce que l'on raconte d'un « dieu » ou d'un grand maitre ; sa force, a l'ecran du serveur seulement. Usage : VoxelAI.Legend [cle]."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeLegend));
+	FAutoConsoleCommandWithWorldAndArgs GNpcDrainCommand(TEXT("VoxelAI.Drain"), TEXT("Phase 11D : il prend toute l'energie de ses fideles (serveur). Usage : VoxelAI.Drain <cle>."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeDrain));
+	FAutoConsoleCommandWithWorldAndArgs GNpcMasterFallCommand(TEXT("VoxelAI.Master.Fall"), TEXT("Phase 11D : un grand maitre du ki tombe. Decision du serveur. Usage : VoxelAI.Master.Fall <cle>."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeMasterFall));
+	FAutoConsoleCommandWithWorldAndArgs GNpcFeastsCommand(TEXT("VoxelAI.Feasts"), TEXT("Phase 11D : les fetes, les concours, les dettes pour paraitre (serveur)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeFeasts));
 	FAutoConsoleCommandWithWorldAndArgs GNpcTripsCommand(TEXT("VoxelAI.Trips"), TEXT("Phase 10D : les voyages, les aventuriers, et ou chacun se trouve (serveur)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&NpcTradeTrips));
 	FAutoConsoleCommandWithWorldAndArgs GNpcJobsCommand(TEXT("VoxelAI.Jobs"), TEXT("Phase 10 : les metiers, les places, l'embauche et les salaires par mois (serveur)."),

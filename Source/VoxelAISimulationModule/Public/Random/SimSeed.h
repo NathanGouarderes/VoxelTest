@@ -75,6 +75,7 @@ enum class ESeedDomain : uint64
 	Faith = 36,              // phase 11A : les ecoles, la foi, le clerge
 	Realm = 37,              // phase 11B : les pays, les lois, les cours
 	Society = 38,            // phase 11C : les groupes, l'assemblee, les rangs, la servitude
+	Legend = 39,             // phase 11D : l'energie, les legendes, les fetes
 	// Ajouts uniquement a la fin, avec un nouveau numero.
 };
 

@@ -38,7 +38,7 @@ namespace
 	// Une activite ou l'on peut se rencontrer, et ce que la rencontre y vaut.
 	bool BondShareable(ENpcActivity Type)
 	{
-		return Type == ENpcActivity::Relax || Type == ENpcActivity::Visit || Type == ENpcActivity::Work || Type == ENpcActivity::Ceremony || Type == ENpcActivity::Assembly;
+		return Type == ENpcActivity::Relax || Type == ENpcActivity::Visit || Type == ENpcActivity::Work || Type == ENpcActivity::Ceremony || Type == ENpcActivity::Assembly || Type == ENpcActivity::Feast;
 	}
 
 	bool BondIsField(const FSimWorld& World, FLocationId Location)
@@ -53,7 +53,7 @@ namespace
 		const FBondRules& B = World.Bond;
 		if (TypeA == ENpcActivity::Visit || TypeB == ENpcActivity::Visit) { return B.GainVisit; }
 		if (TypeA == ENpcActivity::Relax || TypeB == ENpcActivity::Relax) { return B.GainRelax; }
-		if (TypeA == ENpcActivity::Ceremony || TypeB == ENpcActivity::Ceremony || TypeA == ENpcActivity::Assembly || TypeB == ENpcActivity::Assembly) { return B.GainRelax; }
+		if (TypeA == ENpcActivity::Ceremony || TypeB == ENpcActivity::Ceremony || TypeA == ENpcActivity::Assembly || TypeB == ENpcActivity::Assembly || TypeA == ENpcActivity::Feast || TypeB == ENpcActivity::Feast) { return B.GainRelax; }
 		return BondIsField(World, Location) ? B.GainField : B.GainWork;
 	}
 

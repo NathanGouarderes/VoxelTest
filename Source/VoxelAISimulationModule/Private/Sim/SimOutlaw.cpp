@@ -149,6 +149,7 @@ namespace
 		if (End == EFightEnd::None || End == EFightEnd::BFled || End == EFightEnd::AFled || End == EFightEnd::AYielded || End == EFightEnd::ADown || End == EFightEnd::ADead) { ++S.Escaped; return; }
 		++S.Caught;
 		OutReturn(World, Npc, true);
+		if (bKilled) { NoteExploit(World, Man, EExploit::BeatBand); }   // phase 11D : il a ramene un tueur
 		if (bKilled && IsAllowedTarget(World, Man, Npc, EViolenceKind::Execute)) { KillNpc(World, Npc, EChronicleType::Execution); }
 	}
 

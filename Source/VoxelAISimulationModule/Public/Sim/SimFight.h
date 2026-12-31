@@ -46,6 +46,7 @@ struct FFightRules
 {
 	int32 MaxExchanges = 10;
 	int32 HitBase = 450, HitPerWound = 60, HitEdgeMax = 150, HitSurprise = 250, HitMin = 100, HitMax = 850;
+	int32 HeroEdgeMax = 300;           // phase 11D : ce que des prieres ajoutent a un heros, au plus. FightNow borne la force ordinaire a HitEdgeMax
 	int32 GoOnBase = 800, GoOnPerCourage = 2, GoOnPerWound = 130, GoOnPerDealt = 60, GoOnMax = 950;
 	int32 FleePerMille = 500;          // celui qui arrete fuit une fois sur deux ; sinon il se rend
 	int32 DownDiesPerMille = 250;      // intention Kill : un vaincu a terre ou qui s'est rendu

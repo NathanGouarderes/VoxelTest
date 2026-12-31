@@ -72,6 +72,12 @@ namespace
 		{ TEXT("a vote contre le seigneur"),  0,  500,  500,   730, ESimValue::Count,  false, false, false },
 		{ TEXT("a fonde un groupe"),          0,  100,  350,   365, ESimValue::Count,  false, false, false },
 		{ TEXT("est d'une societe secrete"),  0, 1000,    0,  3650, ESimValue::Count,  false, false, false },
+		{ TEXT("a fait un exploit"),         25,    0,  950,  7300, ESimValue::Count,  false, false, false },
+		{ TEXT("dit que les dieux sont des gens"), -6, 300, 500, 1095, ESimValue::Faith, false, false, false },
+		{ TEXT("a gagne un concours"),        8,    0,  600,  1095, ESimValue::Count,  false, false, false },
+		{ TEXT("a festoye en pleine disette"), -15, 100, 650,  1095, ESimValue::Count, false, false, false },
+		{ TEXT("est tombe sans raison"),      0,    0,  700,   365, ESimValue::Count,  false, false, false },
+		{ TEXT("annonce la chute d'un grand maitre"), 0, 100, 850, 1825, ESimValue::Count, false, false, false },
 	};
 	static_assert(UE_ARRAY_COUNT(TlkDefs) == (int32)EFactType::Count, "une ligne par type de fait");
 

@@ -309,6 +309,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 	const bool bFaith = World.Faiths.Num() > 0 && FaithOn(World);
 	if (bFaith && !IsBedridden(World, R.Identity.Id)) { AddFaithOptions(World, R, Options); }
 	if (World.Assembly.Day != 0) { AddAssemblyOptions(World, R, Options); }   // phase 11C
+	if (World.Feasts.Tonight.Day != 0 && !IsBedridden(World, R.Identity.Id)) { AddFeastOptions(World, R, Options); }   // phase 11D
 
 	// --- Ne rien faire : le plancher ---
 	{
@@ -329,7 +330,7 @@ void ScoreActivityOptions(const FSimWorld& World, const FNpcRecord& R, FActivity
 			return O.Option == EActivityOption::Craft || O.Option == EActivityOption::Field || O.Option == EActivityOption::Help
 				|| O.Option == EActivityOption::Cook || O.Option == EActivityOption::Carry || O.Option == EActivityOption::Trade
 				|| O.Option == EActivityOption::HireWait || O.Option == EActivityOption::Serve || O.Option == EActivityOption::School || O.Option == EActivityOption::Ceremony
-				|| O.Option == EActivityOption::Assembly;
+				|| O.Option == EActivityOption::Assembly || O.Option == EActivityOption::Feast;
 		});
 	}
 

@@ -299,6 +299,7 @@ namespace
 		const TArray<FNpcId> After = AdvReadyOf(World, C.Group);
 		for (const FNpcId Man : After) { AdvPay(World, World.Eco.Hall, Man, Won / After.Num()); }
 		AdvNote(World, C.Group, EContract::Hunt, Caught > 0);
+		if (Caught > 0 && After.Num() > 0) { NoteExploit(World, After[0], EExploit::BeatBand); }   // phase 11D
 		AdvStory(World, FString::Printf(TEXT("Jour %d : le groupe de %u chasse la bande du camp %u pour %d deniers et ramene %d hors-la-loi."), AdvToday(World), C.Group, C.Camp.Value, C.Price, Caught));
 		return true;
 	}

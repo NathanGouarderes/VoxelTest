@@ -47,6 +47,7 @@ enum class EOpinionReason : uint8
 	FaithGap      = 29,  // phase 11A : "son pouvoir est une insulte a ma foi"
 	Blamed        = 30,  // phase 11A : "mon malheur vient de lui"
 	Sermon        = 31,  // phase 11A : "on nous a demande de l'aider"
+	Feast         = 32,  // phase 11D : "il nous a bien recus", ou "il a gagne"
 	Count
 };
 

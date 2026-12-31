@@ -155,6 +155,15 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 	Config.Faith.bProofs = !FParse::Param(*Params, TEXT("noproof"));
 	Config.Realm.bEnabled = !FParse::Param(*Params, TEXT("norealm"));              // -norealm : la phase 11B coupee (doit refaire la 11A)
 	Config.Society.bEnabled = !FParse::Param(*Params, TEXT("nosociety"));          // -nosociety : la phase 11C coupee (doit refaire la 11B)
+	Config.Legend.bEnabled = !FParse::Param(*Params, TEXT("nolegend"));            // -nolegend : la phase 11D coupee (doit refaire la 11C)
+	Config.Feast.bEnabled = !FParse::Param(*Params, TEXT("nofeast"));
+	int32 Fake = 0;
+	if (FParse::Value(*Params, TEXT("legends="), Fake) && Fake > 0)                // -legends=3 : autant de fiches d'ESSAI remplies ; les vraies restent a l'utilisateur
+	{
+		const TSharedPtr<FLegendBook> Book = MakeShared<FLegendBook>(*LoadDefaultLegends());
+		for (int32 k = 0; k < Fake && k < Book->Legends.Num(); ++k) { Book->Legends[k].Name = FString::Printf(TEXT("Essai %d"), k + 1); Book->Legends[k].Power = (EPowerSource)(1 + k % ((int32)EPowerSource::Count - 1)); }
+		Config.Legends = Book;
+	}
 	Config.Realm.bCourts = !FParse::Param(*Params, TEXT("nocourt"));
 	Config.Realm.bPersecution = !FParse::Param(*Params, TEXT("nohunt"));
 	FParse::Value(*Params, TEXT("courtthreads="), Config.Realm.Threads);
@@ -321,6 +330,8 @@ int32 USimBenchCommandlet::Main(const FString& Params)
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFaith(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeRealm(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeSociety(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeLegends(World));
+		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFeasts(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeFraud(World));
 		UE_LOG(LogSimBench, Display, TEXT("%s"), *DescribeOrders(World));
 		UE_LOG(LogSimBench, Display, TEXT("Verdicts : %lld justes, %lld innocents condamnes (dont tromperies %lld) ; tavernes %lld, morts de plaies nommees %lld"), (long long)World.PlotStats.RightVerdicts, (long long)World.PlotStats.WrongVerdicts, (long long)World.PlotStats.WrongCheats, (long long)World.PlotStats.Tavern, (long long)World.PlotStats.WoundDeaths);

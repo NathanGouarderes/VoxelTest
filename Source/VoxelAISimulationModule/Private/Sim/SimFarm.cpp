@@ -831,6 +831,8 @@ void ExecuteVillageDay(FSimWorld& World)
 	RealmVillageDay(World, Date);                              // phase 11B : les cours, les lois, les voisins
 	SocietyVillageDay(World, Date);                            // phase 11C : les groupes, l'assemblee, la servitude
 	FaithVillageDay(World, Date);                              // phase 11A : la foi, le clerge, la ceremonie du jour de repos
+	LegendVillageDay(World, Date);                             // phase 11D : apres la foi : elle lit l'energie et la foi de chacun
+	FeastVillageDay(World, Date);                              // phase 11D : ce que l'on fete ce soir
 	OutlawVillageDay(World);                                   // phase 9C : haro, camps
 	ConflictVillageDay(World);                                 // phase 9 : le premier du mois, envies et griefs
 	TradeVillageDay(World, Date);                              // phase 10A : metiers, ateliers, projets

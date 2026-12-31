@@ -312,6 +312,42 @@ namespace
 				{ TEXT("{S} aurait fondé un groupe, à ce qu'il paraît."), TEXT("They say {S} founded a group.") },
 				{ TEXT("Nous avons fondé un groupe. Nous nous aidons entre nous."), TEXT("We founded a group. We help one another.") },
 				{ TEXT("On raconte que tu as fondé un groupe."), TEXT("They say you founded a group.") } });
+			Add(EFactType::Exploit, {
+				{ TEXT("Ce que {S} a fait, peu de gens l'auraient fait. J'y étais."), TEXT("What {S} did, few would have done. I was there.") },
+				{ TEXT("Ce que {S} a fait, peu de gens l'auraient fait. On me l'a raconté."), TEXT("What {S} did, few would have done. I was told about it.") },
+				{ TEXT("{S} aurait fait une chose que personne ne fait, à ce qu'il paraît."), TEXT("They say {S} did something nobody does.") },
+				{ TEXT("On me regarde autrement, depuis ce jour-là. Je n'ai fait que ce qu'il fallait."), TEXT("People look at me differently since that day. I only did what had to be done.") },
+				{ TEXT("On raconte partout ce que tu as fait."), TEXT("Everyone tells what you did.") } });
+			Add(EFactType::GodsAreMen, {
+				{ TEXT("{S} dit que les dieux sont des gens comme nous. Quel orgueil !"), TEXT("{S} says the gods are people like us. What pride!") },
+				{ TEXT("{S} dit que les dieux sont des gens comme nous, on me l'a rapporté."), TEXT("{S} says the gods are people like us, or so I was told.") },
+				{ TEXT("{S} dirait que les dieux sont des gens comme nous, à ce qu'il paraît."), TEXT("They say {S} claims the gods are people like us.") },
+				{ TEXT("Ceux que l'on appelle dieux sont des gens. Puissants, mais des gens."), TEXT("Those we call gods are people. Powerful, but people.") },
+				{ TEXT("Tu dis que les dieux sont des gens. Qui te croira ?"), TEXT("You say the gods are people. Who will believe you?") } });
+			Add(EFactType::WonContest, {
+				{ TEXT("{S} a gagné le concours de la fête, je l'ai vu de mes yeux."), TEXT("{S} won the contest at the feast, I saw it myself.") },
+				{ TEXT("{S} a gagné le concours de la fête, on me l'a dit."), TEXT("{S} won the contest at the feast, or so I was told.") },
+				{ TEXT("{S} aurait gagné le concours de la fête, à ce qu'il paraît."), TEXT("They say {S} won the contest at the feast.") },
+				{ TEXT("J'ai gagné le concours de la fête !"), TEXT("I won the contest at the feast!") },
+				{ TEXT("Tu as gagné le concours de la fête, on ne parle que de ça."), TEXT("You won the contest at the feast, everyone talks about it.") } });
+			Add(EFactType::FeastedInDearth, {
+				{ TEXT("{S} a festoyé pendant que nous comptions nos sacs. Je l'ai vu."), TEXT("{S} feasted while we counted our sacks. I saw it.") },
+				{ TEXT("{S} a festoyé en pleine disette, on me l'a dit."), TEXT("{S} feasted in the middle of the dearth, or so I was told.") },
+				{ TEXT("{S} aurait festoyé en pleine disette, à ce qu'il paraît."), TEXT("They say {S} feasted in the middle of the dearth.") },
+				{ TEXT("Oui, j'ai donné une fête, même cette année-là. On ne vit pas que de prudence."), TEXT("Yes, I held a feast, even that year. One does not live on caution alone.") },
+				{ TEXT("On raconte que tu as festoyé en pleine disette."), TEXT("They say you feasted in the middle of the dearth.") } });
+			Add(EFactType::Emptied, {
+				{ TEXT("{S} s'est effondré d'un coup, sans fièvre ni blessure. Je l'ai vu."), TEXT("{S} collapsed all at once, with no fever and no wound. I saw it.") },
+				{ TEXT("{S} s'est effondré d'un coup, sans fièvre ni blessure, on me l'a dit."), TEXT("{S} collapsed all at once, with no fever and no wound, or so I was told.") },
+				{ TEXT("{S} se serait effondré d'un coup, sans raison, à ce qu'il paraît."), TEXT("They say {S} collapsed all at once, for no reason.") },
+				{ TEXT("Mes forces m'ont quitté d'un coup. Je ne comprends pas."), TEXT("My strength left me all at once. I do not understand.") },
+				{ TEXT("On raconte que tu t'es effondré d'un coup, sans raison."), TEXT("They say you collapsed all at once, for no reason.") } });
+			Add(EFactType::SaysMasterFell, {
+				{ TEXT("{S} raconte qu'un grand maître du ki est tombé. Je l'ai entendu."), TEXT("{S} says a great ki master has fallen. I heard it.") },
+				{ TEXT("{S} raconte qu'un grand maître du ki est tombé, à ce qu'on m'a dit."), TEXT("{S} says a great ki master has fallen, or so I was told.") },
+				{ TEXT("Il paraît que {S} parle d'un grand maître du ki qui serait tombé."), TEXT("They say {S} speaks of a great ki master who has fallen.") },
+				{ TEXT("Un grand maître du ki est tombé. Je n'en dors plus."), TEXT("A great ki master has fallen. I cannot sleep.") },
+				{ TEXT("C'est toi qui racontes qu'un grand maître du ki est tombé ?"), TEXT("Are you the one saying a great ki master has fallen?") } });
 			// Seuls les membres le savent, et son importance est nulle : personne n'en parle de lui-meme. Ces phrases ne nomment rien.
 			Add(EFactType::JoinedSecret, {
 				{ TEXT("{S} est des nôtres. N'en parle à personne."), TEXT("{S} is one of us. Tell no one.") },

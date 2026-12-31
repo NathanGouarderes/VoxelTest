@@ -456,6 +456,7 @@ namespace
 		(Won >= 0 ? World.JourneyStats.Profit : World.JourneyStats.Losses) += FMath::Abs(Won);
 		J.State = EJourneyState::Selling;
 		J.HomeDay = JnyToday(World);
+		if (Won > 0) { AskFeast(World, EFeast::Return, J.Npc); }   // phase 11D
 		J.StepSeq = 0;
 		EndEscort(World, J, !J.bRobbed);                            // les gardes d'abord
 		J.Guards[0] = J.Guards[1] = FNpcId();

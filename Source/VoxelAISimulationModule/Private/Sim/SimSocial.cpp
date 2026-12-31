@@ -93,6 +93,7 @@ namespace
 		case EOpinionReason::FaithGap:      return TEXT("FaithGap");
 		case EOpinionReason::Blamed:        return TEXT("Blamed");
 		case EOpinionReason::Sermon:        return TEXT("Sermon");
+		case EOpinionReason::Feast:         return TEXT("Feast");
 		case EOpinionReason::Count:         break;
 		}
 		return TEXT("?");

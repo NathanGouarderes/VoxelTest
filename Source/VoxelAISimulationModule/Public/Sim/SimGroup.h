@@ -24,6 +24,7 @@ enum class EGroupKind : uint8                // SAUVEGARDE : on ajoute a la fin
 	Adventurers = 5,                         // Id : le NpcId de celui qui l'a forme
 	AdventurerGuild = 6,                     // aucun membre ecrit : ils le sont tous
 	Builders = 7,                            // vont de chantier en chantier
+	Branch = 8,                              // phase 11D : une religion nee d'un exploit. School : l'ecole dont elle vient
 	Count
 };
 enum class EGroupRole : uint8 { Member = 0, Head = 1, Pupil = 2, Count };

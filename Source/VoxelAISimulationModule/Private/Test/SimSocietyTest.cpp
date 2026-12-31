@@ -203,6 +203,29 @@ bool FSocTestVote::RunTest(const FString&)
 }
 
 // Le meme village dans deux pays : le lien n'existe que dans l'un. Et si la loi change, tous sont libres le lendemain.
+// Le messager arrive a neuf heures avec une loi qui interdit la servitude : libres a neuf heures, pas la nuit suivante.
+SOC_TEST(FSocTestLawHour, "LawFreesTheSameHour")
+bool FSocTestLawHour::RunTest(const FString&)
+{
+	FSimWorld World;
+	SocTestWorld(World, 5231, 50, true, true, [](FSimWorldConfig& C) { C.Realm.HidePerMille = 0; C.Realm.IgnorePerMille = 0; });
+	SocTestDays(World, 3);
+	World.Realm.Here.Def.Learning = World.Realm.States[World.Realm.Mine].Def.Learning = 32;      // juste sous le seuil : cinq points suffisent
+	const uint32 Id = DecideLaw(World, World.Realm.Mine, ELaw::School, 80, ELawReason::Command);
+	const FSimLaw* L = World.Realm.Laws.FindByPredicate([Id](const FSimLaw& O) { return O.Id == Id; });
+	if (!TestTrue(TEXT("une loi est partie"), Id != 0 && L)) { return false; }
+	const int32 Comes = L->ArrivesDay;
+	AdvanceSimTo(World, (FSimTime)Comes * SimTime::Day + 8 * SimTime::Hour);                     // une heure avant le messager
+	TArray<FNpcId> Who;
+	SocTestAdults(World, 2, Who);
+	if (!TestEqual(TEXT("deux adultes"), Who.Num(), 2) || !TestTrue(TEXT("liee"), BindPerson(World, Who[0], Who[1], EBondKind::Slave, EBondCause::Sentence))) { return false; }
+	AdvanceSimTo(World, World.Now + 2 * SimTime::Hour);
+	TestFalse(TEXT("ce pays ne le permet plus"), BondageAllowed(World));
+	TestEqual(TEXT("plus aucun lien, tout de suite"), World.Bonds.Num(), 0);
+	TestTrue(TEXT("compte : la loi a change"), World.BondStats.Out[(int32)EBondEnd::LawChanged] > 0);
+	return SocTestOk(*this, World);
+}
+
 SOC_TEST(FSocTestBarb, "BondOnlyBarbarous")
 bool FSocTestBarb::RunTest(const FString&)
 {

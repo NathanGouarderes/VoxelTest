@@ -134,6 +134,8 @@ struct FFaithRules
 	// ---------- Porteurs ----------
 	int32 BearerPotential = 60, BearerFaith = 70;
 	int32 SignPerMille = 25;             // par mois et par porteur
+	int32 OwnSignPerMille = 15;          // par mois : il le sent en lui, et n'en doute plus. Sans cela, il faudrait un porteur pour en faire un autre
+	int32 OwnSignFaith = 50;             // encore faut-il y croire deja un peu
 	int32 ProofPull = 520;
 
 	// ---------- Clerge et lieu sacre ----------

@@ -93,6 +93,7 @@ namespace
 		RlmSetSlider(World.RealmRules, World.Realm.Here, Law, L.To, L.Target);
 		ApplyCountry(World);
 		ApplyFaithRules(World);
+		BondageLawChanged(World);                                  // le messager arrive en plein jour : personne n'attend la nuit pour etre libre
 		++World.RealmStats.LawsHere;
 		World.RealmStats.Law = LawText(World, L);
 		if (Law == ELaw::Persecution) { PersecutionLaw(World, Was, L.To); }

@@ -42,6 +42,8 @@
 #include "Sim/SimFaith.h"
 #include "Sim/SimRealm.h"
 #include "Sim/SimSociety.h"
+#include "Sim/SimLegend.h"
+#include "Sim/SimFeast.h"
 
 // Regles de la vie sociale. Configuration : NON sauvegardee.
 struct FSimRules
@@ -103,6 +105,9 @@ struct FSimWorldConfig
 	FFaithRules        Faith;
 	FRealmRules        Realm;                   // phase 11B
 	FSocietyRules      Society;                 // phase 11C
+	FLegendRules       Legend;                  // phase 11D
+	FFeastRules        Feast;                   // phase 11D
+	TSharedPtr<const FLegendBook> Legends;      // phase 11D. Nul : les fichiers livres
 	FName              Country;                 // vide : celui de la carte. Les bancs et les essais en choisissent un
 	TSharedPtr<const FSchoolBook> Schools;      // phase 11A. Nul : le fichier livre
 	TArray<FTownSeed>  TownSeeds;               // phase 10D : les autres villes. Vide : aucune, et personne ne voyage
@@ -195,6 +200,10 @@ struct FSimWorld
 	FFaithRules          FaithRules;
 	FRealmRules          RealmRules;
 	FSocietyRules        Society;
+	FLegendRules         LegendRules;
+	FFeastRules          FeastRules;
+	TSharedPtr<const FLegendBook> LegendBook; // phase 11D : ce que tout le monde raconte
+	TSharedPtr<const FLegendTruth> LegendTruth;   // phase 11D : LA VRAIE FORCE. Sur le serveur, jamais sauvegardee, jamais envoyee. Lire SimLegendTruth.h
 	TSharedPtr<const FSchoolBook> Schools;    // phase 11A : les ecoles ; une sauvegarde les ecrit par leur nom
 	TArray<FTownSeed>    TownSeeds;                 // configuration, jamais sauvegarde : ne sert qu'une fois
 	TSharedPtr<const FCountryBook> Countries;  // les fiches ; le monde sauve le NOM du sien
@@ -383,6 +392,8 @@ struct FSimWorld
 	TArray<FSimBond>             Bonds;             // la servitude, triee par personne. Vide hors des pays barbares. Sauvegarde
 	TArray<FSimRank>             Ranks;             // ceux qui ne sont pas du commun, tries par personne. Sauvegarde
 	int32                        RankYear = 0;
+	FSimLegends                  Legends;           // phase 11D : l'energie, les prieres, les branches. Sauvegarde
+	FSimFeasts                   Feasts;            // phase 11D. Sauvegarde
 
 	// ---------- Statistiques et journal : transitoires, ni sauvegardes ni dans l'empreinte ----------
 	int32                        DailyActions[(int32)ENpcActivity::Count] = {};   // activites demarrees aujourd'hui
@@ -424,6 +435,8 @@ struct FSimWorld
 	FAssemblyStats               AssemblyStats;
 	FBondStats                   BondStats;
 	FRankStats                   RankStats;
+	FLegendStats                 LegendStats;
+	FFeastStats                  FeastStats;
 	TArray<FSimTalkRecord>       TalkLog;           // phase 8C : le journal des conversations, si Talk.bRecordTalks
 	TArray<FSimScene>            Scenes;            // phase 8D : ce qui s'est dit dans les rencontres, si Talk.bRecordScenes. Le jeu vide la liste
 	uint32                       SceneSerial = 0;   // transitoire

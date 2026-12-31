@@ -121,6 +121,7 @@ enum class ENpcActivity : uint8
 	Serve = 23,              // domestique, dans la maison de son patron (phase 10B)
 	Ceremony = 24,           // phase 11A : au lieu sacre, le jour de repos
 	Assembly = 25,           // phase 11C : sur la place, une fois par saison
+	Feast = 26,              // phase 11D : a une fete
 	Count
 };
 

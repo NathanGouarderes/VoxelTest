@@ -255,12 +255,15 @@ void BondageOnDeath(FSimWorld& World, FNpcId Dead)
 	}
 }
 
+void BondageLawChanged(FSimWorld& World)
+{
+	if (World.Bonds.Num() == 0 || BondageAllowed(World)) { return; }
+	while (World.Bonds.Num() > 0) { FreePerson(World, World.Bonds.Last().Person, EBondEnd::LawChanged); }
+}
+
 void BondageVillageDay(FSimWorld& World, const FSimDate& Date)
 {
-	if (World.Bonds.Num() > 0 && !BondageAllowed(World))             // la loi a change : tous libres, le jour meme
-	{
-		while (World.Bonds.Num() > 0) { FreePerson(World, World.Bonds.Last().Person, EBondEnd::LawChanged); }
-	}
+	BondageLawChanged(World);
 	if (!BondageAllowed(World)) { return; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(Sim_Bondage);
 	TArray<FNpcId> There;
@@ -396,7 +399,13 @@ bool ValidateBonds(const FSimWorld& World, FString& OutError)
 		const FNpcRecord* R = World.FindNpc(B.Person);
 		if (i > 0 && World.Bonds[i - 1].Person.Value >= B.Person.Value) { OutError = TEXT("Servitude : liens non tries"); return false; }
 		if (!R || R->GetAgeYears(World.Now) < 16) { OutError = FString::Printf(TEXT("Servitude : %u a moins de 16 ans"), B.Person.Value); return false; }
-		if (!IsBarbarous(CountryOf(World))) { OutError = TEXT("Servitude : un lien dans un pays qui l'interdit"); return false; }
+		if (!IsBarbarous(CountryOf(World)))
+		{
+			const FCountryDef& C = CountryOf(World);
+			OutError = FString::Printf(TEXT("Servitude : un lien dans un pays qui l'interdit (%s : savoir %d, tolerance %d ; %d liens, celui de %u depuis le jour %d, nous sommes le %d ; phase %d)"),
+				*C.Id.ToString(), C.Learning, C.Tolerance, World.Bonds.Num(), B.Person.Value, B.SinceDay, BdgToday(World), SocietyOn(World) ? 1 : 0);
+			return false;
+		}
 	}
 	return true;
 }

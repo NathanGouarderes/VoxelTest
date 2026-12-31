@@ -177,9 +177,24 @@ bool FDeaOrderTest::RunTest(const FString&)
 	const int64 Money = MoneyWithoutMint(World);
 	// Un artisan qui fait des chaussures, et n'en a plus.
 	int32 Seller = INDEX_NONE;
+	int32 Reseller = INDEX_NONE;                                            // il en vend, mais n'en fait pas
 	for (int32 i = 0; i < World.Sellers.Num(); ++i)
 	{
-		if (World.Sellers[i].Good == World.Eco.LackGood[1] && World.Sellers[i].Place != World.Eco.Hall) { Seller = i; break; }
+		const FGoodIndex Shoes = World.Eco.LackGood[1];
+		if (World.Sellers[i].Good != Shoes || World.Sellers[i].Place == World.Eco.Hall) { continue; }
+		const FSimLocation* L = FindLocation(World, World.Sellers[i].Place);
+		const FSimJobDef* Job = L && L->Job.IsValid() ? FindJob(World, L->Job) : nullptr;
+		const bool bMakes = Job && Job->CatalogJobIndex.IsValid() && World.Catalog->Job(Job->CatalogJobIndex).Recipes.ContainsByPredicate([&World, Shoes](FRecipeIndex RI)
+		{
+			return World.Catalog->Recipe(RI).Outputs.ContainsByPredicate([Shoes](const FSimQuantity& Q) { return Q.Good == Shoes; });
+		});
+		int32& Found = bMakes ? Seller : Reseller;
+		if (Found == INDEX_NONE) { Found = i; }
+	}
+	if (Reseller != INDEX_NONE)
+	{
+		const FNpcId Id = DeaHeads(World, 1)[0];
+		TestFalse(TEXT("on ne commande pas a qui revend sans savoir faire"), PlaceOrder(World, *SimStock::Find(World, DeaHome(World, Id)), *World.FindNpc(Id), Reseller, 1, 700));
 	}
 	if (!TestTrue(TEXT("un cordonnier"), Seller != INDEX_NONE)) { return false; }
 	const FLocationId ShopId = World.Sellers[Seller].Place;

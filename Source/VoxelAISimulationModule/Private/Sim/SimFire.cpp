@@ -87,6 +87,12 @@ namespace
 			{
 				if (IsInPlace(R, Home, World.Now)) { Inside.Add(R.Identity.Id); }
 			}
+			if (Inside.Num() > 0 && Helpers.Num() > 0)             // phase 11D : le plus courageux de ceux qui sont venus
+			{
+				FNpcId Bold = Helpers[0];
+				for (const FNpcId H : Helpers) { if (PersonalityAt(World, *World.FindNpc(H), EPersonalityAxis::Courage) > PersonalityAt(World, *World.FindNpc(Bold), EPersonalityAxis::Courage)) { Bold = H; } }
+				NoteExploit(World, Bold, EExploit::SavedFromFire);
+			}
 			for (const FNpcId Id : Inside)
 			{
 				const FNpcRecord* R = World.FindNpc(Id);

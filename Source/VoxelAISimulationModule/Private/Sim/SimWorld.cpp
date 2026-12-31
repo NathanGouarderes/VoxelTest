@@ -48,6 +48,7 @@ namespace
 		SimWorldFaith = 22,                                   // + la foi de chacun, le lieu sacre
 		SimWorldRealm = 23,                                   // + les pays, les lois, les cours
 		SimWorldSociety = 24,                                 // + les groupes, l'assemblee, les rangs, la servitude
+		SimWorldLegend = 25,                                  // + l'energie, les legendes, les branches, les fetes. Jamais la vraie force
 		// ---- ajouter les nouvelles versions JUSTE AU-DESSUS ----
 		SimWorldLatestPlusOne,
 		SimWorldLatest = SimWorldLatestPlusOne - 1
@@ -331,6 +332,7 @@ namespace
 		EmotionOnBirth(W, Id);                                     // apres tout le reste : une rupture d'un parent ne touche plus Population
 		TalkOnBirth(W, Id, MotherId, FatherId);                    // phase 8 : la nouvelle
 		FamilyAfterBirth(W, Id);                                   // phase 8 : filiation, risque de la mere
+		AskFeast(W, EFeast::Birth, Id);                            // phase 11D
 	}
 
 	// Menage annuel : retire ce qui ne sert plus, met a jour les metiers, se reprogramme.
@@ -418,6 +420,9 @@ void CreateSimWorld(FSimWorld& World, const FPopulationGenParams& Params, const 
 	World.FaithRules = Config.Faith;
 	World.RealmRules = Config.Realm;
 	World.Society = Config.Society;
+	World.LegendRules = Config.Legend;
+	World.FeastRules = Config.Feast;
+	World.LegendBook = Config.Legends.IsValid() ? Config.Legends : LoadDefaultLegends();
 	if (!Config.Country.IsNone()) { World.Country = Config.Country; }
 	World.Schools = Config.Schools;
 	World.TownSeeds = Config.TownSeeds;
@@ -584,6 +589,7 @@ void MarryCouple(FSimWorld& W, FNpcId SeekerId, FNpcId PartnerId, FSimRandom& Rn
 	EmotionOnMarriage(W, SeekerId, PartnerId);
 	TalkOnMarriage(W, SeekerId, PartnerId);
 	FaithOnMarriage(W, SeekerId, PartnerId);                   // phase 11A : le moins croyant y pense
+	AskFeast(W, EFeast::Wedding, SeekerId);                    // phase 11D
 	ConflictOnMarriage(W, SeekerId, PartnerId);                // phase 9 : celui qui aimait l'un des deux
 }
 
@@ -663,6 +669,7 @@ int32 AdvanceSimTo(FSimWorld& World, FSimTime Target)
 		case ESimEventType::Ceremony:        ExecuteCeremony(World);                    break;
 		case ESimEventType::LawArrives:      ExecuteLawArrives(World);                  break;
 		case ESimEventType::Assembly:        ExecuteAssembly(World);                    break;
+		case ESimEventType::Feast:           ExecuteFeast(World);                       break;
 		case ESimEventType::Brawl:           ExecuteBrawl(World, Event.Primary, Event.Secondary, FLocationId()); break;
 		default:                             checkNoEntry();                            break;
 		}
@@ -1069,6 +1076,10 @@ bool SerializeSimWorld(FArchive& Ar, FSimWorld& World)
 	// --- Version 24 : la phase 11C. Plus ancien : aucun groupe, puis les bandes d'apres les camps ; le village fonde les siens la nuit prochaine. ---
 	if (Version >= SimWorldSociety) { SerializeSocietyBlock(Ar, World); }
 	else if (Ar.IsLoading()) { SyncBands(World); }                // les groupes d'aventuriers viennent d'etre relus avec la version 20
+
+	// --- Version 25 : la phase 11D. Plus ancien : chacun recoit son energie la nuit prochaine. ---
+	if (Version >= SimWorldLegend) { SerializeLegendBlock(Ar, World); SerializeFeasts(Ar, World); }
+	else if (Ar.IsLoading()) { World.Legends = FSimLegends(); World.Feasts = FSimFeasts(); if (!World.LegendBook.IsValid()) { World.LegendBook = LoadDefaultLegends(); } }
 
 	if (Ar.IsLoading() && !Ar.IsError())
 	{

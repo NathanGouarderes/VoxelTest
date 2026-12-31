@@ -1,0 +1,9 @@
+[
+	{"Key": "Master1", "Name": "Julien", "Rank": 1, "bCanFall": false},
+	{"Key": "Master2", "Name": "Franck", "Rank": 2, "bCanFall": false},
+	{"Key": "Master3", "Name": "Thomartin", "Rank": 3, "bCanFall": false},
+	{"Key": "Master4", "Name": "", "Rank": 4, "bCanFall": true},
+	{"Key": "Master5", "Name": "", "Rank": 5, "bCanFall": true},
+	{"Key": "Master6", "Name": "", "Rank": 6, "bCanFall": true},
+	{"Key": "Master7", "Name": "", "Rank": 7, "bCanFall": true}
+]

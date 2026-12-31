@@ -36,6 +36,7 @@ namespace
 		case ENpcActivity::Serve: return Rules.RatesWork;
 		case ENpcActivity::Ceremony: return Rules.RatesRelax;  // phase 11A
 		case ENpcActivity::Assembly: return Rules.RatesRelax;  // phase 11C
+		case ENpcActivity::Feast: return Rules.RatesRelax;     // phase 11D
 		case ENpcActivity::School: return Rules.RatesRelax;    // phase 10C : assis, au chaud
 		case ENpcActivity::Trade: return Rules.RatesRelax;     // phase 10B : debout, mais l'on parle
 		case ENpcActivity::Carry: return Rules.RatesWork;      // porter quarante kilos est un travail
@@ -979,7 +980,7 @@ bool CheckSimInvariants(const FSimWorld& World, FString& OutError)
 	}
 
 	if (!ValidateCouples(World, OutError)) { return false; }     // phase 8 : des adultes, une seule frequentation chacun
-	if (!ValidateFaith(World, OutError) || !ValidateRealm(World, OutError) || !ValidateSociety(World, OutError)) { return false; }
+	if (!ValidateFaith(World, OutError) || !ValidateRealm(World, OutError) || !ValidateSociety(World, OutError) || !ValidateLegends(World, OutError) || !ValidateFeasts(World, OutError)) { return false; }
 	if (!ValidateHealth(World, OutError) || !ValidateFamily(World, OutError) || !ValidateTalk(World, OutError) || !ValidateConflicts(World, OutError) || !ValidateInjuries(World, OutError) || !ValidateTheft(World, OutError) || !ValidateFires(World, OutError) || !ValidatePlots(World, OutError) || !ValidateJustice(World, OutError) || !ValidateOutlaws(World, OutError) || !ValidateCraft(World, OutError) || !ValidateAnimals(World, OutError) || !ValidateTrades(World, OutError) || !ValidateDebts(World, OutError) || !ValidateMarket(World, OutError) || !ValidateHires(World, OutError) || !ValidateOrders(World, OutError) || !ValidateLord(World, OutError) || !ValidateCrisis(World, OutError) || !ValidateCountry(World, OutError) || !ValidateTowns(World, OutError) || !ValidateJourneys(World, OutError) || !ValidateAdventure(World, OutError) || !ValidatePlayers(World, OutError) || !ValidatePlayerTrade(World, OutError)) { return false; }
 
 	// 3) Poignees valides, un seul endroit a la fois, une activite pour chaque PNJ quand la vie quotidienne tourne.
@@ -1162,6 +1163,7 @@ const TCHAR* ActivityName(ENpcActivity Activity)
 	case ENpcActivity::Serve:    return TEXT("Servir");
 	case ENpcActivity::Ceremony: return TEXT("Ceremonie");
 	case ENpcActivity::Assembly: return TEXT("Assemblee");
+	case ENpcActivity::Feast:    return TEXT("Fete");
 	default:                  return TEXT("?");
 	}
 }

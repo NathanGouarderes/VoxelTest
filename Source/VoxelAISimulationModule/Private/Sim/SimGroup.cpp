@@ -30,7 +30,7 @@ namespace
 
 const TCHAR* GroupKindName(EGroupKind Kind)
 {
-	static const TCHAR* Names[] = { TEXT("guilde de metier"), TEXT("confrerie"), TEXT("ecole de pensee"), TEXT("societe secrete"), TEXT("bande"), TEXT("aventuriers"), TEXT("guilde d'aventuriers"), TEXT("compagnie de batisseurs") };
+	static const TCHAR* Names[] = { TEXT("guilde de metier"), TEXT("confrerie"), TEXT("ecole de pensee"), TEXT("societe secrete"), TEXT("bande"), TEXT("aventuriers"), TEXT("guilde d'aventuriers"), TEXT("compagnie de batisseurs"), TEXT("branche") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EGroupKind::Count, "un nom par sorte de groupe");
 	return Names[(int32)Kind < (int32)EGroupKind::Count ? (int32)Kind : 0];
 }

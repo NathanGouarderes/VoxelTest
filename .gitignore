@@ -372,3 +372,6 @@ Saved/
 LLM/bin/
 LLM/models/
 *.gguf
+
+# La vraie force des legendes : reste sur le serveur, jamais envoyee
+Content/SimServer/LegendSecrets.json

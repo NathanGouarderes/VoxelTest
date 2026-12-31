@@ -25,6 +25,7 @@ enum class ESimEventType : uint8
 	Ceremony    = 16,      // phase 11A : la fin de la ceremonie, une fois par semaine. Aucun personnage.
 	LawArrives  = 17,      // phase 11B : un messager arrive de la capitale. Aucun personnage.
 	Assembly    = 18,      // phase 11C : la fin de l'assemblee, le vote. Aucun personnage.
+	Feast       = 19,      // phase 11D : la fin d'une fete. Aucun personnage.
 	Count
 };
 

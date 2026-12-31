@@ -74,6 +74,8 @@ VOXELAISIMULATIONMODULE_API bool BindPerson(FSimWorld& World, FNpcId Person, FNp
 VOXELAISIMULATIONMODULE_API bool FreePerson(FSimWorld& World, FNpcId Person, EBondEnd How);
 /** Ce qu'il donne vraiment au travail impose, pour mille. Il peut ralentir ; personne ne l'en empeche tout a fait. */
 VOXELAISIMULATIONMODULE_API int32 ThrallWorkPerMille(const FSimWorld& World, const FNpcRecord& Record);
+/** La loi vient de changer : si ce pays interdit la servitude, tous sont libres, a l'heure meme. */
+VOXELAISIMULATIONMODULE_API void BondageLawChanged(FSimWorld& World);
 VOXELAISIMULATIONMODULE_API void BondageVillageDay(FSimWorld& World, const FSimDate& Date);
 /** Le detenteur est mort : son testament libere, ou l'heritier reprend le contrat. */
 VOXELAISIMULATIONMODULE_API void BondageOnDeath(FSimWorld& World, FNpcId Dead);

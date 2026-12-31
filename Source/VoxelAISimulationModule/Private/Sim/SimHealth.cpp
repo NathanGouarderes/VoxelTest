@@ -325,6 +325,7 @@ void ExecuteIllnessEnd(FSimWorld& World, FNpcId Id)
 	}
 	World.Illnesses.RemoveAt(At);
 	HeaImmunise(World, Id, I.Disease, D.ImmunityDays);
+	if (I.Severity == (uint8)EIllnessSeverity::Grave && I.CareHours == 0) { NoteExploit(World, Id, EExploit::SurvivedAlone); }   // phase 11D
 }
 
 void HealthOnLeave(FSimWorld& World, FNpcId Id)

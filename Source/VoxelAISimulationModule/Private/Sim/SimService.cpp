@@ -195,6 +195,7 @@ void AddService(FSimWorld& World, FNpcId Owner, FNpcId Helper, EServiceKind Kind
 {
 	Weight = FMath::Clamp(Weight, 0, 100);
 	if (!ServicesOn(World) || !Owner.IsValid() || !Helper.IsValid() || Owner == Helper || Weight == 0) { return; }
+	if (Kind == EServiceKind::Food && World.Legends.bSeeded && GrainPlenty(World) < World.FeastRules.DearthBelow) { NoteExploit(World, Helper, EExploit::FedTheHungry); }   // phase 11D : il partage quand personne n'a rien
 	const FServiceRules& Rules = World.Service;
 	const int32 Today = ServToday(World);
 	if (const TArray<int32>* Mine = World.ServicesByOwner.Find(Owner.Value))

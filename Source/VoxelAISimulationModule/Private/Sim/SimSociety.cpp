@@ -305,7 +305,7 @@ void SocietyMeeting(FSimWorld& World, FNpcId A, FNpcId B)
 	for (const FSimMember& M : Mine)
 	{
 		const FSimGroup* G = FindGroup(World, M.Group);
-		if (!G || G->Kind == (uint8)EGroupKind::Band || G->Kind == (uint8)EGroupKind::Adventurers) { continue; }
+		if (!G || G->Kind == (uint8)EGroupKind::Band || G->Kind == (uint8)EGroupKind::Adventurers || G->Kind == (uint8)EGroupKind::Branch) { continue; }
 		if (G->Kind == (uint8)EGroupKind::Secret && GetOpinion(World, A, B, World.Now) < 40) { continue; }
 		const uint32 Id = G->Id;
 		const bool bSecret = G->Kind == (uint8)EGroupKind::Secret;

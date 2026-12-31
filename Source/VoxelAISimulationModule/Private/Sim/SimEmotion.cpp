@@ -267,6 +267,9 @@ namespace
 		case EFeelingCause::Lacking:          return 30;
 		case EFeelingCause::Sin:              return 15;
 		case EFeelingCause::Prayed:           return 4;
+		case EFeelingCause::Feast:            return 6;
+		case EFeelingCause::Emptied:          return 40;
+		case EFeelingCause::MasterFell:       return 60;
 		case EFeelingCause::Contagion:
 			// Recue d'un proche : elle dure comme une emotion « de seconde main ».
 			switch (Type)
@@ -1021,6 +1024,7 @@ void EmotionOnDeath(FSimWorld& World, FNpcId DeadId, bool bFamine)
 	}
 
 	FaithOnBurial(World, DeadId);
+	AskFeast(World, EFeast::Funeral, DeadId);                  // phase 11D
 	for (const FMourner& M : Mourners)
 	{
 		const FNpcRecord* O = World.FindNpc(M.Id);
@@ -1874,7 +1878,7 @@ const TCHAR* FeelingCauseName(EFeelingCause C)
 		TEXT("bonne recolte"), TEXT("mauvaise recolte"), TEXT("terre obtenue"), TEXT("terre refusee"), TEXT("defrichement fini"), TEXT("reveil le ventre vide"),
 		TEXT("aumone demandee"), TEXT("aide recue"), TEXT("famille pas vue"), TEXT("veuvage"), TEXT("semences mangees"), TEXT("a fui en laissant un enfant"),
 		TEXT("n'a pas aide le voisin"), TEXT("dispute"), TEXT("un proche de la maison"), TEXT("commande"), TEXT("un amour fini"), TEXT("separation"), TEXT("le jeu"), TEXT("un metier refuse"),
-		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute"), TEXT("la reussite d'un autre"), TEXT("une menace"), TEXT("on l'a vole ou saccage"), TEXT("sa maison a brule"), TEXT("a tue quelqu'un"), TEXT("il manque de tout"), TEXT("un interdit brise"), TEXT("une ceremonie") };
+		TEXT("la conversation d'un ami"), TEXT("croit a une liaison"), TEXT("un acte qui le degoute"), TEXT("la reussite d'un autre"), TEXT("une menace"), TEXT("on l'a vole ou saccage"), TEXT("sa maison a brule"), TEXT("a tue quelqu'un"), TEXT("il manque de tout"), TEXT("un interdit brise"), TEXT("une ceremonie"), TEXT("une fete"), TEXT("vide de son energie"), TEXT("un grand maitre est tombe") };
 	static_assert(UE_ARRAY_COUNT(Names) == (int32)EFeelingCause::Count, "un nom par cause");
 	return (int32)C < (int32)EFeelingCause::Count ? Names[(int32)C] : TEXT("?");
 }

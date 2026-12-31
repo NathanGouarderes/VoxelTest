@@ -1,6 +1,6 @@
 # Phase 11 — journal
 
-État : **11A à 11C faites ; 11D et 11E à faire**.
+État : **11A à 11D faites ; 11E à faire**.
 
 ## 11A : croire
 
@@ -60,4 +60,34 @@ Sauvegarde version 24. Commandes `VoxelAI.Assembly`, `VoxelAI.Groups`, `VoxelAI.
 - **les chutes ne sont pas deux à quatre fois plus nombreuses que les montées.** Le document prévoit que cela dépend du surplus d'enfants des familles aisées : il compte +17 pour mille par an, le village en montre 0 à 9. Il demande alors moins de chutes, « sinon le haut se vide ». C'est ce qui se passe. J'ai utilisé les trois réglages permis.
 
 **À déclarer.** Ce contenu (servitude) doit être déclaré à une boutique avant une publication, et peut relever l'âge conseillé.
+
+## 11D : les légendes et les fêtes
+
+**Fait** : une énergie de naissance que l'on hérite ; des fiches pour les « dieux » et les grands maîtres, **laissées vides** quand le document ne dit rien ; des prières qui renforcent, par une racine cubique ; des exploits, des prêcheurs, des branches qui naissent et s'éteignent ; des fidèles vidés tous au même instant ; un héros que l'on prie ; neuf sortes de fête et quatre concours ; la vraie force dans un fichier du serveur, jamais envoyée.
+Sauvegarde version 25. Commandes `VoxelAI.Legend`, `VoxelAI.Drain`, `VoxelAI.Master.Fall`, `VoxelAI.Feasts`. Options du banc : `-nolegend`, `-nofeast`, `-legends=N`.
+
+**Vérifié** : 251 essais réussis sur 252. Le seul échec venait de l'essai lui-même (il commandait des chaussures à un revendeur) : corrigé, les 22 essais du commerce repassent. Avec la correction de la servitude, les 23 essais de la société et des pays passent aussi.
+- **sans la phase** : neuf villages de vingt ans donnent, jour par jour, les mêmes 72 colonnes que la 11C ;
+- **sur un siècle, quatre villages** : aucun mort de faim, 5 à 8 % d'habitants d'une autre religion, 0 à 4 branches nées et toutes éteintes ;
+- **sur soixante ans, vingt villages** : population finale entre 1,23 et 1,79 fois celle du départ (le document accepte 0,6 à 1,8), aucun mort de faim. Un village s'était arrêté sur un vrai défaut de la 11C : il est corrigé et ce village a été refait en entier ; les dix-neuf autres ont tourné avant la correction ;
+- **temps de calcul** : pas encore mesuré.
+
+**Un défaut de la 11C, corrigé ici**
+- une loi peut interdire la servitude. Le messager la lit à neuf heures, mais les personnes liées n'étaient libérées qu'à trois heures, la nuit suivante. Le document dit « le jour même » ;
+- trouvé au jour 19 835 d'un village, à Rochenoire : le savoir du pays venait de passer à 35, et un lien vieux de trois ans et demi existait encore ;
+- maintenant, tous sont libres à l'heure où la loi est lue. L'essai `VoxelSim.Society.LawFreesTheSameHour` le garde.
+
+**Écarts avec le document**
+- les familles changent de rang moins souvent que demandé : 1,1 à 1,6 descente pour une montée, au lieu de 2 à 4 ;
+- une branche est un groupe qui garde l'école dont elle vient, pas une école de plus ;
+- mourir d'épuisement est écrit comme une maladie dans la chronique ;
+- « un gagnant de concours gagne parfois un maître » n'est pas fait ;
+- pas de fête de victoire : il n'y a pas encore de guerre ;
+- quelqu'un qui voit un signe en lui-même le prend pour une preuve : sa foi monte à 70.
+
+**À remplir par toi** : `Docs/Legendes_a_remplir.md`. **Garde une copie de `LegendSecrets.json` ailleurs** : il n'est pas envoyé sur le dépôt.
+
+**À confirmer par toi** : les trois grands maîtres ne peuvent pas tomber (`bCanFall` à `false`), sauf par `VoxelAI.Master.Fall`.
+
+**Avant une publication** : les noms de pouvoirs repris d'œuvres existantes doivent être remplacés. Ils ne sont que dans `Names_fr.csv` et `Names_en.csv`.
 

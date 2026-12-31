@@ -76,7 +76,7 @@ const FFightWeaponDef& FightWeaponDef(EFightWeapon Weapon) { return FgtWeapons[(
 
 int32 FightHitPerMille(const FFightRules& Rules, int32 AttackerWounds, int32 Edge, bool bSurprise)
 {
-	const int32 Hit = Rules.HitBase - Rules.HitPerWound * AttackerWounds + FMath::Clamp(Edge, -Rules.HitEdgeMax, Rules.HitEdgeMax) + (bSurprise ? Rules.HitSurprise : 0);
+	const int32 Hit = Rules.HitBase - Rules.HitPerWound * AttackerWounds + FMath::Clamp(Edge, -Rules.HitEdgeMax - Rules.HeroEdgeMax, Rules.HitEdgeMax + Rules.HeroEdgeMax) + (bSurprise ? Rules.HitSurprise : 0);
 	return FMath::Clamp(Hit, Rules.HitMin, Rules.HitMax);
 }
 

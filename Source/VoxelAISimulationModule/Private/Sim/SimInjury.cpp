@@ -274,6 +274,12 @@ EFightEnd FightNow(FSimWorld& World, FNpcId A, FNpcId B, FLocationId Where, EFig
 	F.StartMinute = InjMinute(World);
 	const int32 PA = InjPower(*RA), PB = InjPower(*RB);
 	F.EdgeA = (int16)FMath::Clamp((PA - PB) * 300 / FMath::Max(1, PA + PB), -World.Conflict.Fight.HitEdgeMax, World.Conflict.Fight.HitEdgeMax);
+	if (World.Legends.Branches.Num() > 0)                      // phase 11D : un heros que l'on prie
+	{
+		const int32 Hero = HeroFightEdge(World, A) - HeroFightEdge(World, B);
+		F.EdgeA = (int16)(F.EdgeA + Hero);
+		World.LegendStats.HeroFights += Hero != 0 ? 1 : 0;
+	}
 	F.CourageA = (int8)FMath::Clamp(PersonalityAt(World, *RA, EPersonalityAxis::Courage), -100, 100);
 	F.CourageB = (int8)FMath::Clamp(PersonalityAt(World, *RB, EPersonalityAxis::Courage), -100, 100);
 	F.Intent = (uint8)Intent;

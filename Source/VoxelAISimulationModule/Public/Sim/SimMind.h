@@ -39,6 +39,7 @@ enum class EActivityOption : uint8
 	School,                                     // phase 10C
 	Ceremony,                                   // phase 11A
 	Assembly,                                   // phase 11C
+	Feast,                                      // phase 11D
 	Count
 };
 

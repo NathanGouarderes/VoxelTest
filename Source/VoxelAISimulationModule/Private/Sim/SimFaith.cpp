@@ -133,6 +133,13 @@ namespace
 			FSimFaith F;
 			F.Faith = (uint8)FMath::Clamp(BirthValue(World, R, ESimValue::Faith), 0, 100);
 			F.Potential = FthPotential(World, R.Identity.Seed);
+			if (World.Legends.bSeeded)                             // phase 11D : l'energie vient des parents
+			{
+				const FSimFaith* M = FthOf(World, R.Identity.Mother);
+				const FSimFaith* D = FthOf(World, R.Identity.Father);
+				const uint64 Seed = SimSeed::Combine(SimSeed::Combine(World.WorldSeed, (uint64)ESeedDomain::Legend), R.Identity.Seed);
+				F.Potential = (uint8)(M && D ? BornPotential(World.LegendRules, M->Potential, D->Potential, Seed) : SettledPotential(World.LegendRules, Seed));
+			}
 			const FSimFaith* Best = nullptr;
 			for (const FNpcId P : { R.Identity.Mother, R.Identity.Father })
 			{
@@ -168,7 +175,9 @@ namespace
 			World.FaithStats.AdultYears += Age >= 16 ? 1 : 0;
 			F.Flags &= (uint8)~FaithFlag::Changed;
 			const int32 Gap = Sum[h] / Num[h] - F.Faith;
-			if (FMath::Abs(Gap) > World.FaithRules.HomeGap) { F.Faith = (uint8)(F.Faith + (Gap > 0 ? 1 : -1)); }
+			if (FMath::Abs(Gap) > World.FaithRules.HomeGap && !(World.Legends.bSeeded && F.Has(FaithFlag::Bearer))) {   // phase 11D : un porteur sait, les siens ne le font plus douter
+				F.Faith = (uint8)(F.Faith + (Gap > 0 ? 1 : -1));
+			}
 			if (Age == 14)
 			{
 				const FSimFaith* M = R.Identity.Mother.IsValid() ? FthOf(World, R.Identity.Mother) : nullptr;
@@ -192,7 +201,15 @@ namespace
 			if (F.Potential < X.BearerPotential && !F.Has(FaithFlag::Bearer)) { continue; }
 			const FNpcRecord& R = World.Population[i];
 			const FNpcId Id = R.Identity.Id;
-			const bool bIs = IsSimulatedNpc(R) && F.Potential >= X.BearerPotential && F.Faith >= X.BearerFaith && SchoolDef(World, F.School) && R.GetAgeYears(World.Now) >= 16;
+			const bool bGifted = IsSimulatedNpc(R) && F.Potential >= X.BearerPotential && SchoolDef(World, F.School) && R.GetAgeYears(World.Now) >= 16;
+			// Phase 11D : il a vu une preuve, chez un autre ou en lui-meme.
+			if (bGifted && F.Faith >= X.OwnSignFaith && !F.Has(FaithFlag::Pretends) && X.bProofs && World.Legends.bSeeded && !F.Has(FaithFlag::SawProof) && FthDraw(World, 10, Id.Value, (uint64)FthToday(World)) < X.OwnSignPerMille)
+			{
+				F.Flags |= FaithFlag::SawProof;
+				F.Faith = (uint8)FMath::Max<int32>(F.Faith, X.BearerFaith);
+			}
+			const bool bCould = bGifted && F.Faith >= X.BearerFaith;
+			const bool bIs = bCould && (!World.Legends.bSeeded || F.Has(FaithFlag::SawProof));
 			F.Flags = (uint8)(bIs ? F.Flags | FaithFlag::Bearer : F.Flags & ~FaithFlag::Bearer);
 			if (!bIs || !X.bProofs || FthDraw(World, 3, Id.Value, (uint64)FthToday(World)) >= X.SignPerMille) { continue; }
 			++World.FaithStats.Signs;
@@ -375,7 +392,7 @@ int32 TabooCost(const FSimWorld& World, const FNpcRecord& R, ETaboo Act)
 	if (World.Faiths.Num() == 0 || !FaithOn(World)) { return 0; }
 	const FSimFaith* F = FaithOf(World, R);
 	const FSchoolDef* S = F ? SchoolDef(World, F->School) : nullptr;
-	const int32 Weight = S ? S->TabooWeight[(int32)Act] : 0;
+	const int32 Weight = S ? BranchTabooWeight(World, R.Identity.Id, Act, S->TabooWeight[(int32)Act]) : 0;   // phase 11D : une branche change une ou deux regles
 	if (Weight == 0) { return 0; }
 	// Plein poids au milieu des siens ; la moitie au moins, car lui, il sait.
 	const int32 Seen = F->School == World.Cult.Dominant ? 500 + World.Cult.DominantShare / 2 : 500;
